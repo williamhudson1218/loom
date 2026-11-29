@@ -647,7 +647,7 @@ async function newChat(ctx: RouteCtx): Promise<void> {
   }
   let r;
   try {
-    r = await deps.start({ project, prompt, images });
+    r = await deps.start({ project, prompt: prompt ? tagFromPhone(prompt) : prompt, images });
   } catch (e) {
     return ctx.json(500, { ok: false, detail: (e as Error).message });
   }
@@ -774,6 +774,19 @@ async function uploadImage(ctx: RouteCtx): Promise<void> {
   ctx.json(200, { ok: true, id });
 }
 
+/**
+ * Everything typed on the phone reaches the agent tagged, so it knows Will is
+ * away from the Mac: nothing it opens there (an AWS sign-in tab, a browser)
+ * reaches him, and replies should be short with tappable links. The agent's own
+ * rules say what to do with it. A slash command or `!` shell escape is passed
+ * through untouched, because a prefix would stop it being one.
+ */
+export const MOBILE_TAG = '[mobile]';
+export function tagFromPhone(text: string): string {
+  if (text.startsWith('/') || text.startsWith('!')) return text;
+  return text ? `${MOBILE_TAG} ${text}` : MOBILE_TAG;
+}
+
 async function reply(ctx: RouteCtx): Promise<void> {
   me(ctx);
   const b = await ctx.body();
@@ -790,7 +803,9 @@ async function reply(ctx: RouteCtx): Promise<void> {
   if (text.length > 8000) return ctx.json(400, { ok: false, detail: 'text is too long' });
   const c = claudePane(ctx, b?.key);
   if (!c) return;
+  const command = text.startsWith('/') || text.startsWith('!');
   if (paths.length) text = (paths.map(shellEscapePath).join(' ') + ' ' + text).trim();
+  if (!command) text = tagFromPhone(text);
   const r = deps.send(c.live.pane_id, text, c.agent);
   ctx.json(r.ok ? 200 : 500, r);
 }

@@ -470,7 +470,12 @@ describe('what a paired phone can do', () => {
     sent.length = 0;
     tmuxCalls.length = 0;
     expect((await raw('POST', '/m/api/reply', ph(), JSON.stringify({ key: 'claude:s1', text: 'yes, ship it' }))).status).toBe(200);
-    expect(sent).toEqual([{ pane: '%7', text: 'yes, ship it' }]);
+    expect(sent).toEqual([{ pane: '%7', text: '[mobile] yes, ship it' }]);
+    // A slash command or shell escape stays one: no tag.
+    sent.length = 0;
+    await raw('POST', '/m/api/reply', ph(), JSON.stringify({ key: 'claude:s1', text: '/launch' }));
+    await raw('POST', '/m/api/reply', ph(), JSON.stringify({ key: 'claude:s1', text: '! tp-login' }));
+    expect(sent.map((x) => x.text)).toEqual(['/launch', '! tp-login']);
     expect((await raw('POST', '/m/api/interrupt', ph(), JSON.stringify({ key: 'claude:s1' }))).status).toBe(200);
     expect(tmuxCalls.at(-1)).toEqual(['send-keys', '-t', '%7', 'Escape']);
     expect((await raw('POST', '/m/api/reply', ph(), JSON.stringify({ key: 'claude:gone', text: 'x' }))).status).toBe(409);
@@ -617,7 +622,7 @@ describe('what a paired phone can do', () => {
       const r = await post('/m/api/new', { project: '/work/alpha', prompt: ' fix the bug ', images: [up.body.id] });
       expect(r.body).toEqual({ ok: true, detail: 'started', pane_id: '%12' });
       expect(started).toHaveLength(1);
-      expect(started[0]).toMatchObject({ project: '/work/alpha', prompt: 'fix the bug' });
+      expect(started[0]).toMatchObject({ project: '/work/alpha', prompt: '[mobile] fix the bug' });
       expect(started[0].images[0].type).toBe('image/png');
       expect(Buffer.from(started[0].images[0].data, 'base64').equals(PNG)).toBe(true);
     });
