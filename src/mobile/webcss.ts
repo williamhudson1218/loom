@@ -196,7 +196,7 @@ button.attachbtn { position: absolute; left: 1px; bottom: 1px; z-index: 1; width
 .thumbx { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 11px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font-size: 15px; line-height: 1; padding: 0; display: flex; align-items: center; justify-content: center; }
 .tinput:focus, .field:focus { border-color: var(--accent); }
 
-.tabbar { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 6px 0 env(safe-area-inset-bottom); min-height: calc(56px + env(safe-area-inset-bottom)); background: var(--tabbar); border-top: 1px solid var(--border); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.tabbar { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 6px 0 env(safe-area-inset-bottom); min-height: calc(56px + env(safe-area-inset-bottom)); background: var(--tabbar); border-top: 1px solid var(--border); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
 .tab { position: relative; border: 0; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: 50px; font-size: 11px; font-weight: 600; color: var(--muted); }
 .tab.on { color: var(--accent); }
 .badge { position: absolute; top: -2px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--primary); color: #fff; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
