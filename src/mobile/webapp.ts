@@ -126,6 +126,7 @@ var ICONS = {
   outbox: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13l3-8h12l3 8M3 13v6h18v-6M3 13h5l1.5 2.5h5L16 13h5"></path></svg>',
   settings: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg>',
   newchat: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"></rect><path d="M12 8v8M8 12h8"></path></svg>',
+  plus: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>',
   back: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg>',
   stop: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor"></rect></svg>',
   send: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"></path></svg>',
@@ -323,12 +324,12 @@ function buildShell() {
   [['sessions', 'Sessions'], ['outbox', 'Outbox'], ['settings', 'Settings']].forEach(function (t) {
     var badge = h('span', { class: 'badge' });
     badge.style.display = 'none';
-    var b = h('button', { class: 'tab', 'aria-label': t[1], on: { click: function () { location.hash = '#' + t[0]; } } }, icon(t[0]), t[1], t[0] === 'settings' ? null : badge);
+    var b = h('button', { class: 'tab', 'aria-label': t[1], on: { click: function () { location.hash = '#' + t[0]; } } }, icon(t[0]), t[0] === 'settings' ? null : badge);
     tabBtns[t[0]] = { btn: b, badge: badge };
     tabbarEl.appendChild(b);
   });
   // An action, not a screen: it opens the New chat sheet over whatever is showing.
-  tabbarEl.appendChild(h('button', { class: 'tab', 'aria-label': 'New chat', on: { click: function () { newChatSheet(); } } }, icon('newchat'), 'New chat'));
+  tabbarEl.appendChild(h('button', { class: 'tab', 'aria-label': 'New chat', on: { click: function () { newChatSheet(); } } }, icon('newchat')));
   app.appendChild(screenEl);
   app.appendChild(tabbarEl);
   shellUp = true;
@@ -899,15 +900,15 @@ function detailScreen(r) {
   var earlierEl = h('button', { class: 'm-earlier', style: 'display:none' });
   var emptyEl = h('div', { class: 'empty', text: 'No messages yet.', style: 'display:none' });
   var pillEl = h('button', { class: 'newpill', style: 'display:none', text: '↓ New messages' });
-  var scroller = h('div', { class: 'scroll noover' }, h('div', { class: 'msgs-top' }, earlierEl), msgsEl, emptyEl, optEl, liveEl, h('div', { class: 'pillwrap' }, pillEl));
+  var scroller = h('div', { class: 'scroll noover dscroll' }, h('div', { class: 'msgs-top' }, earlierEl), msgsEl, emptyEl, optEl, liveEl, h('div', { class: 'pillwrap' }, pillEl));
   var ta = h('textarea', { class: 'tinput', rows: '1', placeholder: 'Reply', enterkeyhint: 'send', 'aria-label': 'Reply' });
   var sendBtn = h('button', { class: 'sendbtn', 'aria-label': 'Send reply' }, icon('send'));
   var stopBtn = h('button', { class: 'stopbtn', 'aria-label': 'Interrupt (sends Esc)', title: 'Interrupt (Esc)' }, icon('stop'));
   var quick = h('div', { class: 'quick' });
-  var attachBtn = h('button', { class: 'attachbtn', 'aria-label': 'Attach photos', title: 'Attach photos' }, icon('image'));
+  var attachBtn = h('button', { class: 'attachbtn', 'aria-label': 'Attach photos', title: 'Attach photos' }, icon('plus'));
   var fileIn = h('input', { type: 'file', accept: 'image/*', multiple: 'multiple', class: 'filein', 'aria-hidden': 'true', tabindex: '-1' });
   var thumbs = h('div', { class: 'thumbs' });
-  var composer = h('div', { class: 'composer' }, quick, thumbs, h('div', { class: 'crow' }, stopBtn, h('div', { class: 'tbox' }, attachBtn, ta), sendBtn, fileIn));
+  var composer = h('div', { class: 'composer' }, quick, thumbs, h('div', { class: 'crow' }, attachBtn, h('div', { class: 'tbox' }, ta), stopBtn, sendBtn, fileIn));
   var pending = [];
   var canReply = true, lastSig = '', busy = false, alive = true;
   // The live row: while the chat works (or for a minute after a reply, before the board catches
@@ -1257,12 +1258,17 @@ function detailScreen(r) {
     if (follow) toBottom();
   }
 
-  screenEl.appendChild(h('div', { class: 'scr' },
+  var dtop = h('div', { class: 'dtop' },
     h('header', { class: 'dhdr' },
-      h('button', { class: 'iconbtn', 'aria-label': 'Back to sessions', on: { click: function () { location.hash = '#sessions'; } } }, icon('back')),
-      h('div', { class: 'dtitle' }, title, sub), chip, talkBtn, moreBtn),
-    h('div', { class: 'band' }, status, pane),
-    scroller, dock, composer));
+      h('button', { class: 'iconbtn dback', 'aria-label': 'Back to sessions', on: { click: function () { location.hash = '#sessions'; } } }, icon('back')),
+      h('div', { class: 'dtitle' }, title, sub), h('div', { class: 'gpill' }, talkBtn, moreBtn)),
+    h('div', { class: 'band' }, chip, status, pane));
+  var dscr = h('div', { class: 'scr dscr' }, dtop, scroller, dock, composer);
+  screenEl.appendChild(dscr);
+  // The header floats over the transcript, so the scroller pads its top by the header's height.
+  function fitTop() { var t = dtop.offsetHeight; if (t > 0) dscr.style.setProperty('--dtop', t + 'px'); }
+  fitTop();
+  if (window.ResizeObserver) new ResizeObserver(fitTop).observe(dtop);
   talkBtn.addEventListener('click', function () {
     if (!canReply) { toast('This session isn’t live on your Mac'); return; }
     if (!window.LoomTalk) { toast('Conversation mode didn’t load'); return; }
