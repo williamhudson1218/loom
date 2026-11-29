@@ -85,7 +85,7 @@ html.dragging, html.dragging body { overscroll-behavior: none; }
 .newbtn { width: 32px; justify-content: center; padding: 0; }
 .newbtn > span { font-size: 20px; line-height: 1; }
 .nsel, .ninput { width: 100%; min-height: 44px; margin-bottom: 10px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font-size: 16px; }
-.ninput { resize: vertical; }
+.ninput { resize: vertical; min-height: 120px; line-height: 1.4; }
 .nlab { display: block; margin: 8px 0 4px; font-size: 12px; color: var(--muted); }
 .prow { cursor: default; }
 .prow.bad .stopic { color: var(--danger); }
@@ -109,7 +109,8 @@ html.dragging, html.dragging body { overscroll-behavior: none; }
 .st-blocked { color: var(--st-blocked-fg); background: var(--st-blocked-bg); }
 .sbody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .sline { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-.stopic { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.udot { flex: none; align-self: center; width: 9px; height: 9px; margin-right: -2px; border-radius: 50%; background: var(--primary); }
+.stopic { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sage { flex: none; font-size: 13px; color: var(--muted); }
 .smeta { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); min-width: 0; }
 .pill { font-family: var(--mono); font-size: 12px; padding: 1px 6px; border-radius: 6px; background: var(--surface2); color: var(--text2); flex: none; }
@@ -149,7 +150,30 @@ html.dragging, html.dragging body { overscroll-behavior: none; }
 .m-earlier { align-self: center; padding: 6px 14px; border-radius: 16px; font-size: 13px; color: var(--accent); background: var(--surface); border: 1px solid var(--border); }
 .m-event { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
 .m-event::before, .m-event::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
-.m-asst { font-size: 15px; line-height: 1.5; padding: 12px 14px; border-radius: 14px; white-space: pre-wrap; word-break: break-word; background: var(--surface); border: 1px solid var(--border); }
+.m-asst { font-size: 15px; line-height: 1.5; padding: 12px 14px; border-radius: 14px; overflow-wrap: anywhere; min-width: 0; background: var(--surface); border: 1px solid var(--border); }
+/* Rendered markdown in agent replies (src/mobile/mdparse.ts). Paragraphs keep their single line breaks. */
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.m-agent.md { white-space: normal; }
+.md p { margin: 0 0 10px; white-space: pre-wrap; }
+.md .md-h { margin: 14px 0 6px; font-weight: 700; line-height: 1.3; }
+.md .md-h1 { font-size: 17px; }
+.md .md-h2 { font-size: 16px; }
+.md .md-h3 { font-size: 15px; }
+.md ul, .md ol { margin: 0 0 10px; padding-left: 22px; }
+.md li { margin: 3px 0; }
+.md li > ul, .md li > ol { margin: 3px 0 0; }
+.md code { font-family: var(--mono); font-size: .88em; padding: 1px 5px; border-radius: 5px; background: var(--surface2); word-break: break-word; }
+.md pre { margin: 0 0 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface2); font-family: var(--mono); font-size: 12.5px; line-height: 1.45; white-space: pre; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.md blockquote { margin: 0 0 10px; padding: 2px 0 2px 12px; border-left: 3px solid var(--border); color: var(--text2); }
+.md hr { border: 0; border-top: 1px solid var(--border); margin: 12px 0; }
+.md strong { font-weight: 700; }
+.md-tbl { margin: 0 0 10px; overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--border); border-radius: 10px; }
+.md table { border-collapse: collapse; font-size: 13px; line-height: 1.4; min-width: 100%; }
+.md th, .md td { padding: 6px 10px; text-align: left; vertical-align: top; border-top: 1px solid var(--border); max-width: 260px; overflow-wrap: break-word; }
+.md thead th { border-top: 0; background: var(--surface2); font-weight: 600; white-space: nowrap; }
+.md .al-r { text-align: right; }
+.md .al-c { text-align: center; }
 .composer { padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--border); background: var(--bg); }
 .quick { display: flex; gap: 8px; overflow-x: auto; }
 .qbtn { flex: none; height: 36px; padding: 0 14px; border-radius: 18px; font-size: 14px; background: var(--surface); border: 1px solid var(--border); }
@@ -269,6 +293,8 @@ button.attachbtn { position: absolute; left: 1px; bottom: 1px; z-index: 1; width
 
 .overlay { position: absolute; inset: 0; z-index: 20; background: rgba(0,0,0,.5); display: flex; flex-direction: column; justify-content: flex-end; }
 .sheet { border-radius: 20px 20px 0 0; padding: 20px 20px calc(20px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px; background: var(--sheet); color: var(--text); max-height: 90%; overflow-y: auto; }
+/* A tall sheet scrolls; without this its fields shrink to their min-height instead (the New chat prompt box got crushed). */
+.sheet > * { flex-shrink: 0; }
 .sheet .ttl { font-size: 19px; font-weight: 700; }
 .sheet .prev { font-size: 14px; line-height: 1.45; padding: 10px 12px; border-radius: 10px; max-height: 110px; overflow: hidden; background: var(--surface2); color: var(--text2); white-space: pre-wrap; }
 .sheet .newm { font-size: 14px; line-height: 1.4; padding: 8px 10px; border-radius: 10px; background: var(--surface2); color: var(--text2); }

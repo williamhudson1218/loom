@@ -7,6 +7,7 @@
 
 import { GROUPING_JS } from '../grouping.ts';
 import { SCROLLFOLLOW_JS } from './scrollfollow.ts';
+import { MDPARSE_JS } from './mdparse.ts';
 
 export const APP_JS =
   String.raw`
@@ -15,6 +16,7 @@ export const APP_JS =
 ` +
   GROUPING_JS +
   SCROLLFOLLOW_JS +
+  MDPARSE_JS +
   String.raw`
 
 var app = document.getElementById('app');
@@ -44,6 +46,64 @@ function linked(text) {
   if (i < s.length) f.appendChild(document.createTextNode(s.slice(i)));
   return f;
 }
+// An agent reply as elements: mdBlocks/mdInline (src/mobile/mdparse.ts) parse, this builds with
+// textContent only. Text spans still go through linked(), so bare and Slack-style links tap.
+function mdSpans(text) {
+  var f = document.createDocumentFragment();
+  mdInline(text).forEach(function (sp) {
+    if (sp.t === 'text') f.appendChild(linked(sp.v));
+    else if (sp.t === 'code') f.appendChild(h('code', { text: sp.v }));
+    else if (sp.t === 'a') f.appendChild(h('a', { href: sp.href, target: '_blank', rel: 'noopener noreferrer', class: 'lnk', text: sp.v }));
+    else { var el = document.createElement(sp.t === 'b' ? 'strong' : 'em'); el.appendChild(mdSpans(sp.v)); f.appendChild(el); }
+  });
+  return f;
+}
+function mdList(b) {
+  var el = document.createElement(b.ordered ? 'ol' : 'ul');
+  if (b.ordered && b.start !== 1) el.setAttribute('start', String(b.start));
+  b.items.forEach(function (it) {
+    var li = document.createElement('li');
+    li.appendChild(mdSpans(it.text));
+    if (it.sub) li.appendChild(mdList(it.sub));
+    el.appendChild(li);
+  });
+  return el;
+}
+function mdCell(tag, v, al) {
+  var c = document.createElement(tag);
+  if (al) c.className = 'al-' + al;
+  c.appendChild(mdSpans(v));
+  return c;
+}
+function mdNodes(blocks) {
+  var f = document.createDocumentFragment();
+  blocks.forEach(function (b) {
+    if (b.t === 'p') { var p = document.createElement('p'); p.appendChild(mdSpans(b.text)); f.appendChild(p); }
+    else if (b.t === 'h') { var hd = document.createElement('div'); hd.className = 'md-h md-h' + Math.min(b.level, 3); hd.appendChild(mdSpans(b.text)); f.appendChild(hd); }
+    else if (b.t === 'pre') f.appendChild(h('pre', { text: b.text }));
+    else if (b.t === 'hr') f.appendChild(document.createElement('hr'));
+    else if (b.t === 'quote') { var q = document.createElement('blockquote'); q.appendChild(mdNodes(b.blocks)); f.appendChild(q); }
+    else if (b.t === 'list') f.appendChild(mdList(b));
+    else if (b.t === 'table') {
+      var t = document.createElement('table');
+      if (b.head) {
+        var tr = document.createElement('tr');
+        b.head.forEach(function (c, i) { tr.appendChild(mdCell('th', c, b.align[i])); });
+        t.appendChild(h('thead', {}, tr));
+      }
+      var tb = document.createElement('tbody');
+      b.rows.forEach(function (r) {
+        var row = document.createElement('tr');
+        r.forEach(function (c, i) { row.appendChild(mdCell('td', c, b.align[i])); });
+        tb.appendChild(row);
+      });
+      t.appendChild(tb);
+      f.appendChild(h('div', { class: 'md-tbl' }, t));
+    }
+  });
+  return f;
+}
+function mdView(text) { return mdNodes(mdBlocks(text)); }
 function h(tag, props) {
   var el = document.createElement(tag);
   if (props) {
@@ -465,7 +525,25 @@ function relayout() {
   S.groups = groups;
   S.sections = secs;
   S.sessions = [].concat.apply([], secs.map(function (x) { return x.sessions || []; }));
+  if (S.sessions.length) { var sm = seenMap(); saveSeen(sm || seenSeed(S.sessions)); }
 }
+// Unread dots (rules in src/mobile/scrollfollow.ts): per device, keyed on the server's last_active_at.
+var SEEN = null;
+function seenMap() {
+  if (SEEN) return SEEN;
+  try { SEEN = JSON.parse(ls('loom.seen') || 'null'); } catch (e) { SEEN = null; }
+  return SEEN;
+}
+function saveSeen(m) {
+  // Keep only chats still on the board, so the map can't grow forever.
+  var live = {};
+  (S.sessions || []).forEach(function (s) { live[s.key] = true; });
+  var o = {};
+  Object.keys(m).forEach(function (k) { if (live[k] || !S.sessions || !S.sessions.length) o[k] = m[k]; });
+  SEEN = o; ls('loom.seen', JSON.stringify(o));
+}
+function markSeen(key, at) { var n = seenAfter(seenMap() || {}, key, at); if (n) { SEEN = n; ls('loom.seen', JSON.stringify(n)); } }
+function isUnread(s) { var m = seenMap(); return !!m && chatUnread(s.group, s.last_active_at, m[s.key]); }
 function redraw() { relayout(); if (S.onSessions) S.onSessions(); }
 function groupName(id) { var g = S.groups.filter(function (x) { return x.id === id; })[0]; return g ? g.name : 'group'; }
 function moveChat(key, gid, from) {
@@ -582,7 +660,7 @@ function sessionsScreen() {
           } } },
             glyphEl(s),
             h('span', { class: 'sbody' },
-              h('span', { class: 'sline' }, h('span', { class: 'stopic', text: s.topic || s.name || s.key }), h('span', { class: 'sage', text: ago(s.last_active_at) })),
+              h('span', { class: 'sline' }, isUnread(s) ? h('span', { class: 'udot', role: 'img', 'aria-label': 'Unread' }) : null, h('span', { class: 'stopic', text: s.topic || s.name || s.key }), h('span', { class: 'sage', text: ago(s.last_active_at) })),
               h('span', { class: 'smeta' }, h('span', { class: 'pill', text: s.name || '' }), h('span', { text: s.project || '' })),
               s.tail ? h('span', { class: 'stail' }, h('span', { class: 'pfx', text: statusInfo(s.group).prefix }), ' ' + s.tail) : null));
           // Swipe left on a live chat (one with a pane) shows a Close button behind it.
@@ -933,12 +1011,12 @@ function detailScreen(r) {
   }
   function msgKey(m) { return m.role + '\u0001' + (m.src ? m.src.kind + ':' + m.src.label : '') + '\u0001' + m.text; }
   function msgEl(m) {
-    if (m.role === 'user' && m.src) return h('div', { class: 'm-agent k-' + m.src.kind }, h('div', { class: 'm-from', text: m.src.kind === 'agent' ? 'from ' + m.src.label : m.src.label }), linked(m.text));
+    if (m.role === 'user' && m.src) return h('div', { class: 'm-agent k-' + m.src.kind + (m.src.kind === 'agent' ? ' md' : '') }, h('div', { class: 'm-from', text: m.src.kind === 'agent' ? 'from ' + m.src.label : m.src.label }), m.src.kind === 'agent' ? mdView(m.text) : linked(m.text));
     if (m.role === 'user') return h('div', { class: 'm-user' }, linked(m.text));
     if (m.role === 'thinking') return thinkingRow(m.text);
     if (m.role === 'event') return h('div', { class: 'm-event', role: 'separator' }, h('span', { text: m.text }));
     if (m.role === 'tool') return h('div', { class: 'm-tool' }, h('span', { 'aria-hidden': 'true', text: '▸' }), h('span', { text: m.text }));
-    return h('div', { class: 'm-asst' }, linked(m.text));
+    return h('div', { class: 'm-asst md' }, mdView(m.text));
   }
   function paintMsgs(msgs) {
     var keys = msgs.map(msgKey);
@@ -1043,7 +1121,7 @@ function detailScreen(r) {
       if (!alive) return;
       if (x.status === 404) { toast0('That session has ended'); location.hash = '#sessions'; return; }
       if (!x.ok) return;
-      if (x.json.session) sess = x.json.session;
+      if (x.json.session) { sess = x.json.session; markSeen(key, sess.last_active_at); }
       canReply = x.json.can_reply !== false;
       lastMsgs = x.json.messages || [];
       histStart = typeof x.json.start === 'number' ? x.json.start : 0;

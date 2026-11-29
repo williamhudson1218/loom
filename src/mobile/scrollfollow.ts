@@ -32,4 +32,12 @@ function dockTake(mem,ids){var seen=Array.isArray(mem&&mem.seen)?mem.seen:[];var
 var PULL_AT=90;
 function pullDist(dy,scrollTop){if(scrollTop>0||dy<=0)return 0;return Math.min(dy*0.5,PULL_AT*0.9);}
 function pullArmed(dy,scrollTop){return scrollTop<=0&&dy>=PULL_AT;}
+// Unread: the chat has a turn newer than the last one this device showed, and it isn't still
+// working (a working chat's turn is not a response yet). Saved chats never flag. 'at' and 'seen' are
+// both the server's last_active_at, so the phone's clock never enters into it.
+function chatUnread(group,at,seen){return group!=='working'&&group!=='saved'&&(at||0)>(seen||0);}
+// The seen map after this device shows a chat at 'at' (never moves backward). Returns null when unchanged.
+function seenAfter(map,key,at){var m=map||{};if(!key||!(at>(m[key]||0)))return null;var o={};Object.keys(m).forEach(function(k){o[k]=m[k];});o[key]=at;return o;}
+// First run on a device: everything already on the board counts as seen, so the list doesn't open all blue.
+function seenSeed(rows){var o={};(rows||[]).forEach(function(r){if(r&&r.key)o[r.key]=r.last_active_at||0;});return o;}
 `;

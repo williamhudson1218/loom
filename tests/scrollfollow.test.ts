@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SCROLLFOLLOW_JS } from '../src/mobile/scrollfollow.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const lib = new Function(`${SCROLLFOLLOW_JS}; return { nearBottom, scrollBusy, ownScroll, followAfterScroll, afterPaint, firstChange, dockTake, FOLLOW_IDLE_MS, PULL_AT, pullDist, pullArmed };`)() as any;
+const lib = new Function(`${SCROLLFOLLOW_JS}; return { nearBottom, scrollBusy, ownScroll, followAfterScroll, afterPaint, firstChange, dockTake, FOLLOW_IDLE_MS, PULL_AT, pullDist, pullArmed, chatUnread, seenAfter, seenSeed };`)() as any;
 
 describe('phone chat scroll follow', () => {
   it('follows only near the bottom', () => {
@@ -67,5 +67,26 @@ describe('phone pull to refresh', () => {
     expect(lib.pullDist(1000, 0)).toBeLessThan(lib.PULL_AT);
     expect(lib.pullDist(-30, 0)).toBe(0);
     expect(lib.pullDist(80, 5)).toBe(0);
+  });
+});
+
+describe('unread dots', () => {
+  it('flags a finished turn newer than the last one seen, never a working or saved chat', () => {
+    expect(lib.chatUnread('turn', 200, 100)).toBe(true);
+    expect(lib.chatUnread('turn', 100, 100)).toBe(false);
+    expect(lib.chatUnread('waiting', 200, undefined)).toBe(true);
+    expect(lib.chatUnread('working', 200, 100)).toBe(false);
+    expect(lib.chatUnread('saved', 200, 100)).toBe(false);
+  });
+
+  it('only moves the seen mark forward', () => {
+    expect(lib.seenAfter({ a: 100 }, 'a', 200)).toEqual({ a: 200 });
+    expect(lib.seenAfter({ a: 100 }, 'a', 50)).toBeNull();
+    expect(lib.seenAfter(null, 'b', 5)).toEqual({ b: 5 });
+  });
+
+  it('seeds a first run with everything already seen', () => {
+    const m = lib.seenSeed([{ key: 'a', last_active_at: 10, group: 'turn' }]);
+    expect(lib.chatUnread('turn', 10, m.a)).toBe(false);
   });
 });
