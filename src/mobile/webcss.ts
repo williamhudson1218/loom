@@ -291,7 +291,9 @@ button.attachbtn { position: absolute; left: 1px; bottom: 1px; z-index: 1; width
 .push-prev .bdy { font-size: 14px; line-height: 1.4; color: var(--text2); }
 .waiting { font-size: 14px; display: flex; align-items: center; gap: 8px; color: var(--muted); }
 
-.overlay { position: absolute; inset: 0; z-index: 20; background: rgba(0,0,0,.5); display: flex; flex-direction: column; justify-content: flex-end; }
+/* The dim is a backdrop filter, not a background colour: iOS tints the status bar from coloured
+   elements at the top edge and sometimes kept the grey after the sheet closed. */
+.overlay { position: absolute; inset: 0; z-index: 20; background: transparent; -webkit-backdrop-filter: brightness(.5); backdrop-filter: brightness(.5); display: flex; flex-direction: column; justify-content: flex-end; }
 .sheet { border-radius: 20px 20px 0 0; padding: 20px 20px calc(20px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px; background: var(--sheet); color: var(--text); max-height: 90%; overflow-y: auto; }
 /* A tall sheet scrolls; without this its fields shrink to their min-height instead (the New chat prompt box got crushed). */
 .sheet > * { flex-shrink: 0; }

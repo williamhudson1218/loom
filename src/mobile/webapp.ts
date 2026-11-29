@@ -172,11 +172,17 @@ function shortDate(v) {
 
 // ---- theme -----------------------------------------------------------------------
 function getTheme() { var t = ls('loom.theme'); return t === 'light' || t === 'dark' ? t : 'system'; }
+// Re-adds the tag rather than editing it: iOS repaints the status bar when a theme-color tag
+// appears, but can keep a colour it sampled from the page (a sheet's dim) after an attribute change.
 function syncThemeColor() {
   var m = document.querySelector('meta[name="theme-color"]');
   if (!m) return;
   var c = getComputedStyle(ROOT).getPropertyValue('--bg').trim();
-  if (c) m.setAttribute('content', c);
+  if (!c) return;
+  var n = document.createElement('meta');
+  n.setAttribute('name', 'theme-color');
+  n.setAttribute('content', c);
+  m.parentNode.replaceChild(n, m);
 }
 function applyTheme(t) {
   if (t === 'light' || t === 'dark') ROOT.setAttribute('data-theme', t); else ROOT.removeAttribute('data-theme');
@@ -283,7 +289,7 @@ function openSheet(build, onClose) {
   var sheet = h('div', { class: 'sheet', role: 'dialog' });
   ov.appendChild(sheet);
   ov.addEventListener('click', function (e) { if (e.target === ov) close(); });
-  function close() { ov.remove(); if (onClose) onClose(); }
+  function close() { ov.remove(); syncThemeColor(); if (onClose) onClose(); }
   build(sheet, close);
   app.appendChild(ov);
   return close;
