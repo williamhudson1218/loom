@@ -270,8 +270,9 @@ function toast(msg, undo) {
   if (toastEl) { toastEl.remove(); toastEl = null; }
   clearTimeout(toastTimer);
   var btn = undo ? h('button', { text: 'Undo', on: { click: function () { hideToast(); undo(); } } }) : null;
-  // Top of the screen, so it never covers the composer or the tab bar; a tap anywhere on it dismisses.
-  toastEl = h('div', { class: 'toast', role: 'status', on: { click: function (e) { if (!e.target.closest('button')) hideToast(); } } }, h('span', { text: msg }), btn);
+  // Top of the screen, so it never covers the composer or the tab bar. Taps pass straight through it
+  // (only Undo catches them), so it never stands between a thumb and the back button under it.
+  toastEl = h('div', { class: 'toast', role: 'status' }, h('span', { text: msg }), btn);
   app.appendChild(toastEl);
   toastTimer = setTimeout(hideToast, undo ? 4000 : 2000);
 }
@@ -425,8 +426,8 @@ function newChatSheet() {
         thumbs.appendChild(h('div', { class: 'thumb' + (p.err ? ' bad' : p.id ? '' : ' up') }, h('img', { src: p.url, alt: '' }), rm));
       });
     }
-    fileIn.addEventListener('change', function () {
-      Array.prototype.forEach.call(fileIn.files || [], function (f) {
+    function addFiles(files) {
+      Array.prototype.forEach.call(files || [], function (f) {
         if (!/^image\//.test(f.type) || pending.length >= 10) return;
         var p = { url: URL.createObjectURL(f), id: '', err: false };
         pending.push(p); paintThumbs();
@@ -439,7 +440,11 @@ function newChatSheet() {
             paintThumbs();
           });
       });
-      fileIn.value = '';
+    }
+    fileIn.addEventListener('change', function () { addFiles(fileIn.files); fileIn.value = ''; });
+    ta.addEventListener('paste', function (e) {
+      var fs = pastedImages(e);
+      if (fs.length) { e.preventDefault(); addFiles(fs); }
     });
     go.addEventListener('click', function () {
       if (busy) return;
@@ -478,6 +483,16 @@ function loadSessions() {
   });
 }
 // ---- groups: optimistic moves, held over polls until the server agrees (grouping.ts) ----
+// Images on a paste event: files when the browser fills them in, else the image items (iOS Safari).
+function pastedImages(e) {
+  var cd = e.clipboardData, out = [];
+  if (!cd) return out;
+  Array.prototype.forEach.call(cd.files || [], function (f) { if (/^image\//.test(f.type)) out.push(f); });
+  if (!out.length) Array.prototype.forEach.call(cd.items || [], function (it) {
+    if (it.kind === 'file' && /^image\//.test(it.type)) { var f = it.getAsFile(); if (f) out.push(f); }
+  });
+  return out;
+}
 function shrink(file) {
   if (file.type === 'image/gif' || !window.createImageBitmap) return Promise.resolve(file);
   return createImageBitmap(file).then(function (bm) {
@@ -976,8 +991,8 @@ function detailScreen(r) {
   attachBtn.addEventListener('click', function () { fileIn.click(); });
   fileIn.addEventListener('change', function () { addFiles(fileIn.files); fileIn.value = ''; });
   ta.addEventListener('paste', function (e) {
-    var fs = e.clipboardData && e.clipboardData.files;
-    if (fs && fs.length) { e.preventDefault(); addFiles(fs); }
+    var fs = pastedImages(e);
+    if (fs.length) { e.preventDefault(); addFiles(fs); }
   });
 
   function paintHead() {
@@ -1152,7 +1167,6 @@ function detailScreen(r) {
         follow = true; showPill(false); sentAt = Date.now(); liveOn = true;
         sess = Object.assign({}, sess, { group: 'working', tail: '' });
         paintHead(); paintLive(null);
-        toast('Sent to ' + (sess.name || 'session'));
         setTimeout(load, 700);
         return;
       }
