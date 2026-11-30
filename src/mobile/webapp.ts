@@ -901,7 +901,7 @@ function detailScreen(r) {
   var emptyEl = h('div', { class: 'empty', text: 'No messages yet.', style: 'display:none' });
   var pillEl = h('button', { class: 'newpill', style: 'display:none', text: '↓ New messages' });
   var scroller = h('div', { class: 'scroll noover dscroll' }, h('div', { class: 'msgs-top' }, earlierEl), msgsEl, emptyEl, optEl, liveEl, h('div', { class: 'pillwrap' }, pillEl));
-  var ta = h('textarea', { class: 'tinput', rows: '1', placeholder: 'Reply', enterkeyhint: 'send', 'aria-label': 'Reply' });
+  var ta = h('textarea', { class: 'tinput', rows: '1', placeholder: 'Reply', enterkeyhint: 'enter', 'aria-label': 'Reply' });
   var sendBtn = h('button', { class: 'sendbtn', 'aria-label': 'Send reply' }, icon('send'));
   var stopBtn = h('button', { class: 'stopbtn', 'aria-label': 'Interrupt (sends Esc)', title: 'Interrupt (Esc)' }, icon('stop'));
   var quick = h('div', { class: 'quick' });
@@ -964,6 +964,12 @@ function detailScreen(r) {
     scheduleIdle();
   }, { passive: true });
   scroller.addEventListener('touchstart', function () { touching = true; }, { passive: true });
+  // Closing the keyboard: a tap or a drag on the transcript drops focus from the reply box (the
+  // draft stays), the way iOS chat apps dismiss it. Return in the box is a newline; Send sends.
+  var kbY = null;
+  scroller.addEventListener('touchstart', function (e) { kbY = document.activeElement === ta && e.touches[0] ? e.touches[0].clientY : null; }, { passive: true });
+  scroller.addEventListener('touchmove', function (e) { if (kbY !== null && e.touches[0] && Math.abs(e.touches[0].clientY - kbY) > 12) { kbY = null; ta.blur(); } }, { passive: true });
+  scroller.addEventListener('touchend', function () { if (kbY !== null) { kbY = null; ta.blur(); } }, { passive: true });
   function touchEnd() { touching = false; lastScrollAt = Date.now(); scheduleIdle(); }
   scroller.addEventListener('touchend', touchEnd, { passive: true });
   scroller.addEventListener('touchcancel', touchEnd, { passive: true });
