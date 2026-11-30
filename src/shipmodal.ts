@@ -40,6 +40,7 @@ export const SHIPMODAL_CSS = `
   .smcard.miss { border-color:var(--sm-amber); }
   .smct { display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--sm-muted); }
   .smct .sdot { margin-top:0; }
+  .smct .smagent { height:24px; padding:0 10px; font-size:12px; margin-left:2px; }
   .smct .nm { color:var(--sm-text2); font-weight:600; cursor:pointer; } .smct .nm:hover { text-decoration:underline; }
   .smct .pn { font:12px ui-monospace,SFMono-Regular,Menlo,monospace; }
   .smct .spacer { flex:1; }
@@ -126,6 +127,12 @@ function smLoad(){SM.loading=true;fetch('/api/ship/detail?repo='+encodeURICompon
 function openShipModal(repo,confirm){SM.open=true;SM.repo=repo;SM.d=null;SM.lab={};SM.exp={};SM.diffs={};SM.more={};SM.view=confirm?'confirm':'review';SM.err='';SM.failed='';SM.busy=false;SM.started=null;$('#shipmodal').hidden=false;smRender();smLoad();}
 function closeShipModal(){SM.open=false;$('#shipmodal').hidden=true;}
 function smOpenChat(key){const i=key.indexOf(':');closeShipModal();selectChat(key.slice(i+1),key.slice(0,i));}
+// The chat that owns a card: its terminal when live, the resume picker when stale (the chat menu's Open/Resume).
+function smAgentBtn(key){const c=chatByKey(key);if(!c)return '';const live=!!DATA.live[key];
+  return '<button class="smbtn smagent" data-smagent="'+esc(key)+'" title="'+(live?'Open this chat’s terminal':'Resume this chat in a pane')+'">'+(live?'Open':'Resume')+'</button>';}
+function smOpenAgent(key){const c=chatByKey(key);if(!c)return;closeShipModal();
+  if(typeof parkedOf==='function'&&parkedOf(c)&&parkedOf(c).state==='replied'){doParkResume(c);return;}
+  if(DATA.live[key]){selectChat(c.session_id,c.agent,null);if(TERM_TOKEN)mtab='terminal';renderMain();}else startLaunch(c,'resume');}
 function smPathHtml(p){const i=p.lastIndexOf('/');return '<span class="smp" dir="ltr">'+(i<0?'':'<span>'+esc(p.slice(0,i+1))+'</span>')+'<b>'+esc(p.slice(i+1))+'</b></span>';}
 function smFile(f,side){const id=side+':'+f.path;const on=!!SM.exp[id];
   let h='<div class="smf"><button class="smfh'+(on?' on':'')+'" data-smdiff="'+esc(id)+'" title="'+esc(f.path)+'"><span class="smv">›</span>'+smPathHtml(f.path)+(side==='unstaged'?'<span class="smtag">'+(f.state==='partial'?'also unstaged':esc(f.state))+'</span>':'')+'<span class="smn">'+(f.state==='untracked'?'<span class="dsub">new</span>':smN(f))+'</span></button>';
@@ -151,7 +158,7 @@ function smHeadHtml(d){
   return '<div class="grow"><h2 id="smtitle">Launch staged work</h2><div class="sub"><span>'+esc(d.repo.split('/').pop())+'</span><span class="sep">·</span><span>'+(d.onMain?esc(d.base||'main'):'not on '+esc(d.base||'main'))+'</span><span class="sep">·</span><span>'+smPlural(d.totals.staged,'file','files')+'</span><span class="a">+'+d.totals.added+'</span><span class="d">−'+d.totals.deleted+'</span><span class="sep">·</span><span>'+smPlural(d.chats.length,'chat','chats')+'</span></div></div>'+smCloseBtn();}
 function smChatHtml(c,d){const pane=smPane(c.key);const cur=SM.lab[c.key]!==undefined?SM.lab[c.key]:smSaved(c);const miss=d.labelRequired&&!cur.trim();
   const id='smlab-'+esc(smSid(c.key));
-  let h='<div class="smcard'+(miss?' miss':'')+'" data-smcard="'+esc(c.key)+'"><div class="smct"><span class="sdot '+smDot(c.key)+'"></span><span class="nm" data-smchat="'+esc(c.key)+'">'+esc(smChatName(c.key))+'</span>'+(pane?'<span class="pn">'+esc(pane)+'</span>':'')+'<span class="spacer"></span><span>'+smPlural(c.staged.length,'file','files')+'</span></div>';
+  let h='<div class="smcard'+(miss?' miss':'')+'" data-smcard="'+esc(c.key)+'"><div class="smct"><span class="sdot '+smDot(c.key)+'"></span><span class="nm" data-smchat="'+esc(c.key)+'">'+esc(smChatName(c.key))+'</span>'+(pane?'<span class="pn">'+esc(pane)+'</span>':'')+'<span class="spacer"></span><span>'+smPlural(c.staged.length,'file','files')+'</span>'+smAgentBtn(c.key)+'</div>';
   h+='<div class="smlab"><label for="'+id+'">Launch label'+(d.labelRequired?'<span class="smreq">Required</span>':'')+'</label><input id="'+id+'" data-smlabel="'+esc(c.key)+'" value="'+esc(cur)+'" maxlength="200" placeholder="Describe this change in one line" autocomplete="off"'+(TERM_TOKEN?'':' disabled')+'>'+
     (c.title?'<span class="smhint">Chat title is “'+esc(c.title)+'”. <button class="smlink" data-smusetitle="'+esc(c.key)+'">Use it</button></span>':'')+'</div>';
   h+=c.staged.map(f=>smFile(f,'staged')).join('');
@@ -169,7 +176,7 @@ function smUnHtml(d){const list=d.unattributed.filter(f=>f.state==='staged'||f.s
   return '<div class="smown"><h3>Needs an owner <span>· '+smPlural(list.length,'file','files')+' no chat claims</span></h3>'+smUnRows(list)+'</div>';}
 function smUnStagedCount(d){return d.unattributed.filter(f=>f.state==='staged'||f.state==='partial').length;}
 function smNotStagedChat(c){const pane=smPane(c.key);
-  return '<div class="smcard" data-smns="'+esc(c.key)+'"><div class="smct"><span class="sdot '+smDot(c.key)+'"></span><span class="nm" data-smchat="'+esc(c.key)+'">'+esc(smChatName(c.key))+'</span>'+(pane?'<span class="pn">'+esc(pane)+'</span>':'')+'<span class="spacer"></span><span>'+smPlural(c.unstaged.length,'file','files')+'</span></div>'+c.unstaged.map(f=>smFile(f,'unstaged')).join('')+'</div>';}
+  return '<div class="smcard" data-smns="'+esc(c.key)+'"><div class="smct"><span class="sdot '+smDot(c.key)+'"></span><span class="nm" data-smchat="'+esc(c.key)+'">'+esc(smChatName(c.key))+'</span>'+(pane?'<span class="pn">'+esc(pane)+'</span>':'')+'<span class="spacer"></span><span>'+smPlural(c.unstaged.length,'file','files')+'</span>'+smAgentBtn(c.key)+'</div>'+c.unstaged.map(f=>smFile(f,'unstaged')).join('')+'</div>';}
 function smNotStagedHtml(d){const n=d.notStaged||{chats:[],unknown:[]};if(!n.chats.length&&!n.unknown.length)return '';
   const total=n.chats.reduce((a,c)=>a+c.unstaged.length,0)+n.unknown.length;
   let h='<div class="smown"><h3>Not staged <span>· '+smPlural(total,'file','files')+' in progress, won’t launch</span></h3>'+n.chats.map(smNotStagedChat).join('');
@@ -232,10 +239,10 @@ function smOpenSession(){const pane=SM.started&&SM.started.pane;closeShipModal()
 function smSelectLaunched(pane,n){refresh();setTimeout(()=>{const k=Object.keys(DATA.live).find(x=>DATA.live[x].pane_id===pane);if(k){const i=k.indexOf(':');selectChat(k.slice(i+1),k.slice(0,i));return;}if(n<20)smSelectLaunched(pane,n+1);},1500);}
 function wireShipModal(){const m=$('#shipmodal');
   m.addEventListener('mousedown',e=>{if(e.target.id==='shipmodal'&&SM.view!=='confirm')closeShipModal();});
-  m.addEventListener('click',e=>{const t=e.target.closest('[data-smclose],[data-smdiff],[data-smmore],[data-smchat],[data-smassign],[data-smrefresh],[data-smship],[data-smback],[data-smgo],[data-smopen],[data-smusetitle]');if(!t)return;
+  m.addEventListener('click',e=>{const t=e.target.closest('[data-smclose],[data-smdiff],[data-smmore],[data-smchat],[data-smassign],[data-smrefresh],[data-smship],[data-smback],[data-smgo],[data-smopen],[data-smusetitle],[data-smagent]');if(!t)return;
     if(t.dataset.smclose)closeShipModal();else if(t.dataset.smdiff)smToggleDiff(t.dataset.smdiff);
     else if(t.dataset.smmore){SM.more[t.dataset.smmore]=(SM.more[t.dataset.smmore]||SM_CAP)+600;smRender();}
-    else if(t.dataset.smchat)smOpenChat(t.dataset.smchat);else if(t.dataset.smassign)smAssign(t.dataset.smassign,t.dataset.smkey);
+    else if(t.dataset.smagent)smOpenAgent(t.dataset.smagent);else if(t.dataset.smchat)smOpenChat(t.dataset.smchat);else if(t.dataset.smassign)smAssign(t.dataset.smassign,t.dataset.smkey);
     else if(t.dataset.smusetitle)smUseTitle(t.dataset.smusetitle);
     else if(t.dataset.smrefresh){SM.diffs={};smLoad();}else if(t.dataset.smship){smFlushLabels();SM.view='confirm';SM.err='';smRender();}
     else if(t.dataset.smback){SM.view='review';SM.err='';smRender();}else if(t.dataset.smgo)smGo();else if(t.dataset.smopen)smOpenSession();});
