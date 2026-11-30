@@ -1741,9 +1741,16 @@ var pendingToast = '';
 function toast0(m) { pendingToast = m; }
 
 // ---- offline ---------------------------------------------------------------------
-function showOffline() {
+// status 0: nothing answered (the Mac is asleep or off, or Tailscale is off on one side).
+// 502-504: Tailscale on the Mac answered but nothing listens behind it, so Loom isn't running.
+function showOffline(status) {
   shellUp = false; clear(app);
-  app.appendChild(h('div', { class: 'center' }, h('h1', { text: 'Can’t reach Loom' }), h('p', { text: 'Check that Loom is running on your Mac and that Phone access is on.' }),
+  var gw = status === 502 || status === 503 || status === 504;
+  var head = gw ? 'Loom isn’t running on your Mac' : 'Can’t reach your Mac';
+  var body = gw ? 'Your Mac is reachable over Tailscale, but Loom isn’t answering. It may have quit or crashed. Open Loom on the Mac, then try again.'
+    : status ? 'Loom answered with an error (' + status + '). Try again in a moment.'
+    : 'Nothing answered. The Mac may be asleep or off, or Tailscale is off on this phone or the Mac.';
+  app.appendChild(h('div', { class: 'center' }, h('h1', { text: head }), h('p', { text: body }),
     h('button', { class: 'btn pri', text: 'Try again', on: { click: boot } })));
 }
 
@@ -1769,7 +1776,7 @@ function boot() {
   applyTheme(getTheme());
   api('/m/api/me', { pub: true }).then(function (r) {
     if (r.status === 401) return showPairing();
-    if (!r.ok) return showOffline();
+    if (!r.ok) return showOffline(r.status);
     S.me = r.json; S.bootVersion = S.version = r.json.version || ''; startApp();
   });
 }

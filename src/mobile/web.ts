@@ -70,10 +70,14 @@ self.addEventListener('fetch', function (e) {
   if (req.method !== 'GET') return;
   var u = new URL(req.url);
   if (u.origin !== self.location.origin || u.pathname.indexOf('/m/') !== 0 || u.pathname.indexOf('/m/api/') === 0) return;
+  // With Loom down, tailscale serve still answers, with a 502 and no body: that is a white page,
+  // so a 5xx falls back to the cached shell exactly like a network error, and the app explains.
+  function cached() { return caches.match(req).then(function (m) { return m || caches.match('/m/'); }); }
   e.respondWith(fetch(req).then(function (res) {
     if (res && res.ok) { var copy = res.clone(); caches.open(CACHE).then(function (c) { c.put(req, copy); }); }
+    if (res && res.status >= 500) return cached().then(function (m) { return m || res; });
     return res;
-  }).catch(function () { return caches.match(req).then(function (m) { return m || caches.match('/m/'); }); }));
+  }).catch(cached));
 });
 self.addEventListener('push', function (e) {
   var d = {};
