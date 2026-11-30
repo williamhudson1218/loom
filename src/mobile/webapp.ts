@@ -1513,7 +1513,15 @@ var TOGGLES = [
 function prefsNow() { var p = Object.assign({}, DEFAULT_PREFS, (S.me && S.me.prefs) || {}); return p; }
 // Reload to the newest app: drop the shell cache, ask the service worker to update (it is not
 // unregistered: that would end the push subscription), then reload from the network.
+// Only once Loom answers: dropping the shell cache while Loom is down left nothing for the
+// service worker to fall back on, and the reload came up as a blank page.
 function hardReload() {
+  api('/m/api/me', { pub: true }).then(function (r) {
+    if (r.ok || r.status === 401) return reloadFresh();
+    showOffline(r.status);
+  });
+}
+function reloadFresh() {
   var done = function () { location.reload(); };
   var jobs = [];
   try { if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); })); } catch (e) {}
