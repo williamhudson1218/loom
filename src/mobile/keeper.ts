@@ -18,8 +18,8 @@ import { readServerJson } from '../serverjson.ts';
 //   POST /m/wake/start    the phone's loom_device cookie, verified against
 //                         devices.json by DeviceStore.verify (the same hash and
 //                         constant-time compare Loom's own gate uses); rate-limited.
-//                         Loom down: `open -a <Loom.app>`, then wait up to 30 s for
-//                         /api/health to answer.
+//                         Loom down: `open -a <Loom.app>` (again every 8 s), then wait
+//                         up to 45 s for /api/health to answer.
 //
 // Node built-ins only. Every dependency is injected so tests never run `open`.
 
@@ -28,7 +28,11 @@ export const KEEPER_PORT = 4316;
 export const WAKE_MOUNT = '/m/wake';
 export const STATUS_PATH = WAKE_MOUNT + '/status';
 export const START_PATH = WAKE_MOUNT + '/start';
-export const START_WAIT_MS = 30_000;
+// Under Safari's 60 s request timeout, with the reply's trip back over Tailscale to spare.
+export const START_WAIT_MS = 45_000;
+/** While Loom isn't up, `open -a` again this often: an open that lands while a quitting Loom
+ * is still on its way out only activates the dying process, and nothing new starts. */
+export const START_REOPEN_MS = 8_000;
 export const START_POLL_MS = 1_000;
 
 /** Every POST to /start, valid or not: at most this many a minute. */
@@ -115,10 +119,16 @@ export function createKeeper(deps: KeeperDeps): Keeper {
       return { status: 502, body: { ok: false, loom: 'down', detail } };
     }
     const deadline = deps.now() + START_WAIT_MS;
+    let reopenAt = deps.now() + START_REOPEN_MS;
     while (deps.now() < deadline) {
       if (await deps.loomUp()) {
         deps.log('Loom answered /api/health');
         return { status: 200, body: { ok: true, loom: 'running', started: true } };
+      }
+      if (deps.now() >= reopenAt) {
+        reopenAt = deps.now() + START_REOPEN_MS;
+        deps.log('Loom not up yet: opening it again');
+        await deps.open(deps.app);
       }
       await deps.sleep(START_POLL_MS);
     }

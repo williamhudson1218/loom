@@ -1810,7 +1810,7 @@ function showOffline(status) {
 }
 function wakeLoom(seq, btn, p) {
   btn.disabled = true; btn.textContent = 'Starting…';
-  p.textContent = 'Opening Loom on your Mac. This can take up to half a minute.';
+  p.textContent = 'Opening Loom on your Mac. This can take up to a minute.';
   function failed(msg) {
     if (seq !== offlineSeq) return;
     btn.disabled = false; btn.textContent = 'Start Loom';
@@ -1820,9 +1820,13 @@ function wakeLoom(seq, btn, p) {
     if (seq !== offlineSeq) return;
     if (r.status === 401) return failed('This phone isn’t paired with Loom on this Mac, so it can’t start it. Open Loom on the Mac instead.');
     if (r.status === 429) return failed('Too many tries. Wait a few minutes, then try again.');
-    if (!r.ok) return failed(errText(r, 'Loom didn’t start') + '. Try again, or open Loom on the Mac.');
-    // The keeper saw /api/health answer; poll the app's own door until it lets us in.
-    var tries = 0;
+    // 504 (opened, not up yet) or a dropped request (0): Loom may still be on its way, so keep
+    // checking for another minute before calling it a failure.
+    var slow = r.status === 504 || r.status === 0;
+    if (!r.ok && !slow) return failed(errText(r, 'Loom didn’t start') + '. Try again, or open Loom on the Mac.');
+    if (slow) p.textContent = 'Loom is taking a while to open. Still waiting…';
+    // Poll the app's own door until it lets us in.
+    var tries = slow ? -40 : 0;
     (function check() {
       if (seq !== offlineSeq) return;
       api('/m/api/me', { pub: true }).then(function (m) {

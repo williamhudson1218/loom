@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { DeviceStore, setDeviceStore } from '../src/mobile/devices.ts';
-import { AUTH_FAIL_RATE, START_WAIT_MS, createKeeper, type KeeperDeps } from '../src/mobile/keeper.ts';
+import { AUTH_FAIL_RATE, START_REOPEN_MS, START_WAIT_MS, createKeeper, type KeeperDeps } from '../src/mobile/keeper.ts';
 import { KEEPER_LABEL, installWake, keeperLaunchFor, keeperPlist, removeWake, type KeeperLaunch, type WakeDeps } from '../src/mobile/wake.ts';
 import { applyWakeServe, clearLeftoverServe, serveIsLoomOnly, type TailscaleDeps } from '../src/mobile/tailscale.ts';
 import { phoneAccessView, phoneWakeView, reapplyPhoneAccess, resetPhoneAccessCache, setMobileDeps, setPhoneAccess, setPhoneWake, type MobileDeps } from '../src/mobile/api.ts';
@@ -174,6 +174,8 @@ describe('the keeper (Start Loom from the phone)', () => {
     const b = await start({ cookie: `loom_device=${cookie}` });
     expect(b.status).toBe(504);
     expect(clock - t0).toBeGreaterThanOrEqual(START_WAIT_MS);
+    // A Loom that isn't up is opened again every START_REOPEN_MS (an open during a quit is lost).
+    expect(opens.length - 2).toBe(Math.floor(START_WAIT_MS / START_REOPEN_MS));
   });
 
   it('runs one start at a time', async () => {
