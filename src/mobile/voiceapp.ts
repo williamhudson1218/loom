@@ -10,6 +10,8 @@
 // Speaking (tap to skip) -> Listening. The mic is released while the agent works and while the
 // summary plays, so iOS routes the voice to the speaker at full volume rather than the earpiece.
 // One <audio> element, unlocked inside the Talk tap, plays every summary.
+// Mute stops the mic until unmuted (the agent's turns and summaries go on). Push to talk (a
+// per-phone choice) replaces the voice detector: hold the orb to record, let go to send.
 
 export const VOICE_JS = String.raw`
 (function () {
@@ -91,31 +93,48 @@ function earcon(ctx) {
 
 // ---- the overlay -----------------------------------------------------------------------
 var LABEL = { idle: 'Tap to talk', listening: 'Listening…', heard: 'Listening…', transcribing: 'Transcribing…', sending: 'Sending…', working: 'Agent working…',
-  summarizing: 'Summarizing…', speaking: 'Speaking', setup: 'Voice isn’t set up', error: 'Something went wrong' };
+  summarizing: 'Summarizing…', speaking: 'Speaking', setup: 'Voice isn’t set up', error: 'Something went wrong', muted: 'Muted', ptt: 'Hold to talk', holding: 'Listening…' };
 var HINT = { idle: 'Tap the circle and speak', listening: 'Speak. Pause to send, or tap to send now.', heard: 'Pause to send, or tap to send now.', transcribing: '', sending: 'Tap to cancel',
-  working: 'You’ll hear a summary when its turn ends', summarizing: '', speaking: 'Tap to skip', setup: 'Set up voice on your Mac: Settings › Devices › Conversation mode', error: '' };
+  working: 'You’ll hear a summary when its turn ends', summarizing: '', speaking: 'Tap to skip', setup: 'Set up voice on your Mac: Settings › Devices › Conversation mode', error: '',
+  muted: 'The mic is off. Tap the circle or Unmute to talk.', ptt: 'Hold the circle while you speak. Let go to send.', holding: 'Let go to send' };
+// Push to talk is a lasting choice (this phone); mute lasts for one conversation.
+function pttPref() { try { return localStorage.getItem('loom.talk.ptt') === '1'; } catch (e) { return false; } }
+function savePtt(on) { try { localStorage.setItem('loom.talk.ptt', on ? '1' : '0'); } catch (e) {} }
 
 function open(opts) {
   if (T) close();
   unlockAudio();
-  var t = T = { key: opts.key, name: opts.name || 'session', state: '', alive: true, log: [], poll: 0, timers: [], mic: null, ctx: null, node: null, lock: null, sent: '', seenWorking: false, idleStreak: 0, sentAt: 0, onClose: opts.onClose };
+  var t = T = { key: opts.key, name: opts.name || 'session', state: '', alive: true, log: [], poll: 0, timers: [], mic: null, ctx: null, node: null, lock: null, sent: '', seenWorking: false, idleStreak: 0, sentAt: 0, onClose: opts.onClose, muted: false, ptt: pttPref(), held: false };
   try { var AC = window.AudioContext || window.webkitAudioContext; t.ctx = new AC(); if (t.ctx.resume) t.ctx.resume(); } catch (e) { t.ctx = null; }
   t.ov = el('div', 'talk'); t.ov.setAttribute('role', 'dialog'); t.ov.setAttribute('aria-label', 'Conversation with ' + t.name);
   var top = el('div', 'talktop');
   top.appendChild(el('div', 'talkname', t.name));
-  t.catchBtn = btn('talkchip', 'Catch me up', function () { if (t.state === 'listening' || t.state === 'idle' || t.state === 'error') { stopMic(t); summarize(t); } });
+  t.catchBtn = btn('talkchip', 'Catch me up', function () { if (t.state === 'listening' || t.state === 'idle' || t.state === 'error' || t.state === 'muted' || t.state === 'ptt') { stopMic(t); summarize(t); } });
   top.appendChild(t.catchBtn);
   top.appendChild(btn('talkend', 'End', close, 'End conversation'));
   t.orb = btn('talkorb', '', function () { orbTap(t); }, 'Talk');
   t.ring = el('span', 'talkring'); t.orb.appendChild(t.ring);
+  t.orb.addEventListener('pointerdown', function (e) { if (!t.ptt) return; e.preventDefault(); try { t.orb.setPointerCapture(e.pointerId); } catch (x) {} pttStart(t); });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (ev) { t.orb.addEventListener(ev, function () { if (t.ptt) pttEnd(t); }); });
+  t.orb.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  t.muteBtn = btn('talkchip talkmute', 'Mute', function () { setMuted(t, !t.muted); }, 'Mute the microphone');
+  t.freeBtn = btn('talkseg', 'Hands-free', function () { setPtt(t, false); });
+  t.pttBtn = btn('talkseg', 'Push to talk', function () { setPtt(t, true); });
+  var seg = el('div', 'talksegs'); seg.appendChild(t.freeBtn); seg.appendChild(t.pttBtn);
+  var ctl = el('div', 'talkctl'); ctl.appendChild(t.muteBtn); ctl.appendChild(seg);
   t.label = el('div', 'talklabel'); t.status = el('div', 'talkstatus'); t.hint = el('div', 'talkhint'); t.live = el('div', 'talklive');
   t.stopBtn = btn('talkchip', 'Stop agent', function () { req('/m/api/interrupt', { json: { key: t.key } }); }, 'Interrupt the agent (sends Esc)');
   t.logEl = el('div', 'talklog');
   var mid = el('div', 'talkmid'); mid.appendChild(t.orb); mid.appendChild(t.label); mid.appendChild(t.status); mid.appendChild(t.hint); mid.appendChild(t.live); mid.appendChild(t.stopBtn);
-  t.ov.appendChild(top); t.ov.appendChild(mid); t.ov.appendChild(t.logEl);
+  t.ov.appendChild(top); t.ov.appendChild(mid); t.ov.appendChild(ctl); t.ov.appendChild(t.logEl);
+  paintCtl(t);
   document.body.appendChild(t.ov);
   wake(t);
-  t.onVis = function () { if (!document.hidden && T === t) { wake(t); if (t.state === 'listening' || t.state === 'heard') { stopMic(t); listen(t); } } };
+  t.onVis = function () {
+    if (T !== t) return;
+    if (document.hidden) { if (t.state === 'holding') { t.held = false; t.rec = null; stopMic(t); listen(t); } return; }
+    wake(t); if (t.state === 'listening' || t.state === 'heard') { stopMic(t); listen(t); }
+  };
   document.addEventListener('visibilitychange', t.onVis);
   set(t, 'transcribing'); t.label.textContent = 'Starting…';
   req('/m/api/voice/status').then(function (r) {
@@ -136,8 +155,8 @@ function set(t, state, hint) {
   if (state !== 'working') t.status.textContent = '';
   t.hint.textContent = hint != null ? hint : (HINT[state] || '');
   t.stopBtn.style.display = state === 'working' ? '' : 'none';
-  t.catchBtn.style.display = state === 'listening' || state === 'idle' ? '' : 'none';
-  if (state !== 'heard' && state !== 'listening') t.ring.style.transform = '';
+  t.catchBtn.style.display = state === 'listening' || state === 'idle' || state === 'muted' || state === 'ptt' ? '' : 'none';
+  if (state !== 'heard' && state !== 'listening' && state !== 'holding') t.ring.style.transform = '';
 }
 function later(t, fn, ms) { var id = setTimeout(function () { if (t.alive) fn(); }, ms); t.timers.push(id); return id; }
 function say(t, who, text) {
@@ -167,6 +186,9 @@ function close() {
 }
 
 function orbTap(t) {
+  if (t.state === 'muted') return setMuted(t, false);
+  // Push to talk: pointerdown/up drive the mic; a tap only cancels a pending send.
+  if (t.ptt) { if (t.state === 'sending') { t.timers.forEach(clearTimeout); t.timers = []; say(t, 'you', '(cancelled) ' + t.pendingText); t.pendingText = ''; listen(t); } return; }
   if (t.state === 'heard') return finish(t);
   if (t.state === 'listening') return; // nothing said yet
   if (t.state === 'idle' || t.state === 'error') { if (t.ctx && t.ctx.resume) t.ctx.resume(); return listen(t); }
@@ -181,7 +203,55 @@ function stopMic(t) {
   if (t.mic) { t.mic.getTracks().forEach(function (k) { k.stop(); }); t.mic = null; }
 }
 
+// ---- mute and push to talk ---------------------------------------------------------------
+function paintCtl(t) {
+  t.muteBtn.textContent = t.muted ? 'Unmute' : 'Mute';
+  t.muteBtn.setAttribute('aria-pressed', t.muted ? 'true' : 'false');
+  t.muteBtn.style.display = t.ptt ? 'none' : '';
+  t.freeBtn.setAttribute('aria-pressed', t.ptt ? 'false' : 'true');
+  t.pttBtn.setAttribute('aria-pressed', t.ptt ? 'true' : 'false');
+  t.ov.setAttribute('data-ptt', t.ptt ? '1' : '0');
+}
+// The mic is only ever open in these states; anywhere else a change waits for the next turn.
+function micState(t) { return t.state === 'listening' || t.state === 'heard' || t.state === 'muted' || t.state === 'ptt' || t.state === 'idle' || t.state === 'holding'; }
+function setMuted(t, on) {
+  t.muted = !!on; paintCtl(t);
+  if (micState(t)) { t.rec = null; stopMic(t); listen(t); }
+}
+function setPtt(t, on) {
+  t.ptt = !!on; t.muted = false; savePtt(t.ptt); paintCtl(t);
+  if (micState(t)) { t.held = false; t.rec = null; stopMic(t); listen(t); }
+}
+function pttStart(t) {
+  if (!(t.state === 'ptt' || t.state === 'idle' || t.state === 'error' || t.state === 'speaking')) return;
+  if (t.state === 'speaking') { try { AUD.pause(); } catch (e) {} t.live.textContent = ''; }
+  t.held = true;
+  set(t, 'holding');
+  if (!t.ctx || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { t.held = false; set(t, 'error', 'This browser can’t record audio.'); return; }
+  if (t.ctx.resume) t.ctx.resume();
+  navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (stream) {
+    if (!t.alive || !t.held || t.state !== 'holding') { stream.getTracks().forEach(function (k) { k.stop(); }); return; }
+    t.mic = stream;
+    capture(t, stream, true);
+  }, function () {
+    if (!t.alive) return;
+    t.held = false;
+    set(t, 'ptt', 'Allow the microphone for Loom in Settings, then hold the circle again.');
+  });
+}
+function pttEnd(t) {
+  if (!t.held) return;
+  t.held = false;
+  if (t.state !== 'holding') return;
+  var rec = t.rec;
+  if (rec && rec.ms() >= 400) return finish(t);
+  t.rec = null; stopMic(t);
+  set(t, 'ptt', 'Hold the circle the whole time you speak.');
+}
+
 function listen(t) {
+  if (t.muted && !t.ptt) { stopMic(t); set(t, 'muted'); return; }
+  if (t.ptt) { stopMic(t); set(t, 'ptt'); return; }
   set(t, 'listening');
   if (!t.ctx || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { set(t, 'error', 'This browser can’t record audio.'); return; }
   if (t.ctx.resume) t.ctx.resume();
@@ -196,20 +266,28 @@ function listen(t) {
   });
 }
 
-function capture(t, stream) {
+function capture(t, stream, ptt) {
   var ctx = t.ctx, rate = ctx.sampleRate, size = 4096, msPer = size / rate * 1000;
   var src = ctx.createMediaStreamSource(stream), node = ctx.createScriptProcessor(size, 1, 1), mute = ctx.createGain();
   mute.gain.value = 0; src.connect(node); node.connect(mute); mute.connect(ctx.destination);
   t.src = src; t.node = node;
   var pre = [], chunks = [], floor = 0, nCal = 0, speech = 0, quiet = 0, started = false, total = 0;
   var preMax = Math.ceil(VAD.preRollMs / msPer);
-  t.rec = { rate: rate, chunks: chunks, started: function () { return started; } };
+  if (ptt) started = true;
+  t.rec = { rate: rate, chunks: chunks, started: function () { return started; }, ms: function () { return chunks.length * msPer; } };
   node.onaudioprocess = function (e) {
     if (t.node !== node) return;
     var d = new Float32Array(e.inputBuffer.getChannelData(0)), s = 0;
     for (var i = 0; i < d.length; i++) s += d[i] * d[i];
     var rms = Math.sqrt(s / d.length);
     total += msPer;
+    // Push to talk: everything between press and release is the utterance, no voice detection.
+    if (ptt) {
+      chunks.push(d);
+      t.ring.style.transform = 'scale(' + (1 + Math.min(0.5, rms * 6)).toFixed(3) + ')';
+      if (chunks.length * msPer >= VAD.maxMs) { t.held = false; finish(t); }
+      return;
+    }
     if (total <= VAD.calibrateMs) { floor = (floor * nCal + rms) / (++nCal); pre.push(d); return; }
     var th = Math.max(VAD.minThresh, floor * VAD.floorK);
     t.ring.style.transform = 'scale(' + (1 + Math.min(0.5, rms * 6)).toFixed(3) + ')';
@@ -320,6 +398,16 @@ export const VOICE_CSS = String.raw`
 .talkring { position:absolute; inset:-10px; border-radius:50%; border:3px solid rgba(122,168,255,.55); transition:transform .08s linear; pointer-events:none; }
 .talk[data-state="heard"] .talkorb { background:radial-gradient(circle at 35% 30%, #8ee6a1, #2ea043 70%); box-shadow:0 10px 40px rgba(46,160,67,.35); }
 .talk[data-state="heard"] .talkring { border-color:rgba(142,230,161,.6); }
+.talk[data-state="holding"] .talkorb { background:radial-gradient(circle at 35% 30%, #8ee6a1, #2ea043 70%); box-shadow:0 10px 40px rgba(46,160,67,.35); transform:scale(.96); }
+.talk[data-state="holding"] .talkring { border-color:rgba(142,230,161,.6); }
+.talk[data-state="muted"] .talkorb { background:radial-gradient(circle at 35% 30%, #8a93a6, #4b5263 70%); box-shadow:none; }
+.talk[data-state="muted"] .talkring, .talk[data-state="ptt"] .talkring { display:none; }
+.talk[data-ptt="1"] .talkorb { touch-action:none; -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+.talkctl { flex:none; display:flex; align-items:center; justify-content:center; gap:10px; padding:10px 0 12px; }
+.talkmute[aria-pressed="true"] { background:#d9443a; border-color:#d9443a; color:#fff; }
+.talksegs { display:flex; border:1px solid var(--border); border-radius:999px; padding:2px; }
+.talkseg { border:0; background:transparent; color:var(--muted, #9aa3b5); border-radius:999px; padding:6px 12px; font:500 13px/1 inherit; }
+.talkseg[aria-pressed="true"] { background:var(--border); color:var(--text, #e8eaf0); }
 .talk[data-state="working"] .talkorb, .talk[data-state="transcribing"] .talkorb, .talk[data-state="summarizing"] .talkorb { background:radial-gradient(circle at 35% 30%, #f3d27a, #e8b04a 70%); box-shadow:0 10px 40px rgba(232,176,74,.3); animation:talkpulse 1.4s ease-in-out infinite; }
 .talk[data-state="speaking"] .talkorb { background:radial-gradient(circle at 35% 30%, #c9a6ff, #8b5cf6 70%); box-shadow:0 10px 40px rgba(139,92,246,.35); animation:talkpulse 1s ease-in-out infinite; }
 .talk[data-state="sending"] .talkorb { background:radial-gradient(circle at 35% 30%, #9fb4d8, #55698f 70%); }
