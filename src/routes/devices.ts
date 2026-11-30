@@ -1,5 +1,5 @@
 import type { RouteCtx, RouteDef } from './index.ts';
-import { phoneAccessView, setPhoneAccess } from '../mobile/api.ts';
+import { phoneAccessView, phoneWakeView, setPhoneAccess, setPhoneWake } from '../mobile/api.ts';
 import { tailscaleSetup } from '../mobile/tailscale.ts';
 import { deviceStore, formatCode } from '../mobile/devices.ts';
 import { startVoiceInstall, voiceSetupView } from '../mobile/voice-setup.ts';
@@ -12,6 +12,7 @@ import { startVoiceInstall, voiceSetupView } from '../mobile/voice-setup.ts';
 // only one that can read the response).
 //   GET  /api/devices                    { phoneAccess, setup, devices, pending, pairing }
 //   POST /api/devices/phone-access {on}  same shape
+//   POST /api/devices/phone-wake {on}    "Let my phone start Loom" (mobile/wake.ts); same shape
 //   POST /api/devices/pair-start         { code, url, expires_at }
 //   POST /api/devices/approve {id} | deny {id} | revoke {id}
 //   POST /api/devices/voice-install      starts the Conversation mode install; same shape
@@ -28,6 +29,8 @@ async function view() {
   const devs = s.devices();
   return {
     phoneAccess,
+    // The keeper that lets a paired phone start Loom: { on, available, detail?, approveUrl? }.
+    phoneWake: phoneWakeView(),
     // The Set up your phone checklist reads these; each is a plain fact, never a secret.
     setup: { ...ts, phoneAccess: phoneAccess.state === 'on', paired: devs.length > 0, notifications: devs.some((d) => !!d.push) },
     devices: devs.map((d) => ({ id: d.id, name: d.name, created_at: d.created_at, last_seen_at: d.last_seen_at, push: !!d.push })),
@@ -46,6 +49,14 @@ async function postPhoneAccess(ctx: RouteCtx): Promise<void> {
   const b = await ctx.body();
   if (typeof b?.on !== 'boolean') return ctx.json(400, { ok: false, detail: 'on must be true or false' });
   await setPhoneAccess(b.on);
+  ctx.json(200, await view());
+}
+
+async function postPhoneWake(ctx: RouteCtx): Promise<void> {
+  const b = await ctx.body();
+  if (typeof b?.on !== 'boolean') return ctx.json(400, { ok: false, detail: 'on must be true or false' });
+  const r = await setPhoneWake(b.on);
+  if (!r.ok && b.on && !deviceStore().phoneAccess().on) return ctx.json(409, { ok: false, detail: r.detail });
   ctx.json(200, await view());
 }
 
@@ -72,6 +83,7 @@ const byId = (fn: (id: string) => boolean, missing: string) => async (ctx: Route
 export const routes: RouteDef[] = [
   { method: 'GET', path: '/api/devices', kind: 'read', handler: getDevices },
   { method: 'POST', path: '/api/devices/phone-access', kind: 'browser', handler: postPhoneAccess },
+  { method: 'POST', path: '/api/devices/phone-wake', kind: 'browser', handler: postPhoneWake },
   { method: 'POST', path: '/api/devices/pair-start', kind: 'browser', handler: postPairStart },
   { method: 'POST', path: '/api/devices/voice-install', kind: 'browser', handler: postVoiceInstall },
   { method: 'POST', path: '/api/devices/approve', kind: 'browser', handler: byId((id) => !!deviceStore().approve(id), 'no such pending request') },

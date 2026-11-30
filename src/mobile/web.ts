@@ -53,7 +53,7 @@ export const MOBILE_MANIFEST = JSON.stringify({
 });
 
 // The service worker: push display, notification taps, and an offline fallback for the app
-// shell. It never touches /m/api/*. Plain string, no template pieces.
+// shell. It never touches /m/api/* or /m/wake/*. Plain string, no template pieces.
 export const MOBILE_SW = String.raw`
 var CACHE = 'loom-m-shell-1';
 var SHELL = ['/m/', '/m/app.js', '/m/app.css', '/m/manifest.webmanifest', '/m/icon-192.png'];
@@ -70,6 +70,8 @@ self.addEventListener('fetch', function (e) {
   if (req.method !== 'GET') return;
   var u = new URL(req.url);
   if (u.origin !== self.location.origin || u.pathname.indexOf('/m/') !== 0 || u.pathname.indexOf('/m/api/') === 0) return;
+  // The keeper's /m/wake/* (Start Loom) is live state: never cached, never the shell fallback.
+  if (u.pathname.indexOf('/m/wake/') === 0) return;
   // With Loom down, tailscale serve still answers, with a 502 and no body: that is a white page,
   // so a 5xx falls back to the cached shell exactly like a network error, and the app explains.
   function cached() { return caches.match(req).then(function (m) { return m || caches.match('/m/'); }); }

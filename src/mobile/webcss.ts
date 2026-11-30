@@ -320,6 +320,7 @@ button.attachbtn { flex: none; width: 40px; height: 40px; padding: 0; border-rad
 .toast button { pointer-events: auto; border: 0; background: transparent; font-size: 14px; font-weight: 700; color: #9cc3ff; }
 .center { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; }
 .center p { color: var(--muted); font-size: 15px; line-height: 1.5; }
+.wake-actions { display: flex; flex-direction: column; align-items: stretch; gap: 10px; min-width: 200px; }
 
 .scroll.noover { overscroll-behavior-y: contain; }
 .ptr { height: 0; overflow: hidden; display: flex; align-items: flex-end; justify-content: center; color: var(--muted); font-size: 13px; }

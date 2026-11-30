@@ -79,6 +79,7 @@ function sxDevices(){var d=DEV.d;
   else if(st==='logged-out')h+=sxNote('Tailscale is installed but signed out. Open it, sign in, then turn Phone access on.'+(pa.detail?' <span class="def">'+sxEsc(pa.detail)+'</span>':''),'warn');
   else if(st==='error')h+=sxNote(sxEsc(pa.detail||'Phone access failed to start.'),'err');
   else if(pa.detail&&st!=='off')h+=sxNote(sxEsc(pa.detail));
+  if(pa.on)h+=devWakeRow(d.phoneWake||{});
   h+=sxGrp('Pair a phone');
   var p=d.pairing,live=p&&p.code&&devMs(p.expires_at)>Date.now()-1000&&DEV.hide!==p.code;
   if(live){var exp=devMs(p.expires_at);
@@ -146,10 +147,18 @@ function devChecklist(d){var steps=devSteps(d);if(!steps)return '';
      +(open||isCur?'<div class="devtxt">'+sxEsc(st.x)+'</div>'+(st.a?'<div class="sxrow">'+st.a+'</div>':''):'')+'</div></div>';});
   if(cur<0)h+='<div class="sxrow"><span class="def">Everything is done.</span>'+sxBtn('dev_all','Hide steps',{ghost:true})+'</div>';
   return h+'</div>';}
+// The phone_wake keeper (src/mobile/wake.ts): a checkbox, shown while Phone access is on.
+function devWakeRow(pw){var dis=DEV.busy||pw.available===false;
+  var h=sxRow('Let my phone start Loom when it isn’t running','Installs a small helper that macOS keeps running. It only opens Loom, and only for a paired phone.',
+    '<label class="tg"><input type="checkbox" data-devwake="1"'+(pw.on?' checked':'')+(dis?' disabled':'')+'><i></i></label>');
+  if(pw.available===false)h+=sxNote('Only the installed Loom app can run the helper.');
+  if(pw.detail)h+=sxNote(sxEsc(pw.detail)+(pw.approveUrl?' '+devLink(pw.approveUrl,'Approve Serve for your tailnet'):''),'err');
+  return h;}
 function devApply(j){if(j&&j.phoneAccess){DEV.d=j;DEV.sig=JSON.stringify(j);}}
 function devAct(a,arg,btn){
   var fail=function(j){sxBad(sxErr(j));return devLoad();};
   if(a==='dev_access'){DEV.busy=true;sxRerender(true);sxPost('/api/devices/phone-access',{on:arg==='on'}).then(function(j){DEV.busy=false;if(j&&j.phoneAccess){devApply(j);sxRerender(true);}else fail(j).then(function(){sxRerender(true);});});return;}
+  if(a==='dev_wake'){DEV.busy=true;sxRerender(true);sxPost('/api/devices/phone-wake',{on:arg==='on'}).then(function(j){DEV.busy=false;if(j&&j.phoneAccess){devApply(j);sxRerender(true);}else fail(j).then(function(){sxRerender(true);});});return;}
   if(a==='dev_pair'){DEV.busy=true;sxRerender(true);sxPost('/api/devices/pair-start',{}).then(function(j){DEV.busy=false;DEV.hide='';if(j&&j.code){if(DEV.d)DEV.d.pairing={code:j.code,url:j.url,expires_at:j.expires_at};}else sxBad(sxErr(j));devLoad().then(function(){sxRerender(true);});});return;}
   if(a==='dev_voice'){DEV.busy=true;sxRerender(true);sxPost('/api/devices/voice-install',{}).then(function(j){DEV.busy=false;if(j&&j.phoneAccess){devApply(j);sxRerender(true);}else fail(j).then(function(){sxRerender(true);});});return;}
   if(a==='dev_step'){DEV.exp[arg]=!DEV.exp[arg];sxRerender(true);return;}

@@ -1743,15 +1743,58 @@ function toast0(m) { pendingToast = m; }
 // ---- offline ---------------------------------------------------------------------
 // status 0: nothing answered (the Mac is asleep or off, or Tailscale is off on one side).
 // 502-504: Tailscale on the Mac answered but nothing listens behind it, so Loom isn't running.
+// When Loom isn't running, the Mac's keeper (src/mobile/keeper.ts, its own tailscale serve
+// path /m/wake/) may still answer: then the screen offers Start Loom. No keeper (404, or a
+// 502 from serve with nothing behind it) leaves the plain text.
+var offlineSeq = 0;
 function showOffline(status) {
   shellUp = false; clear(app);
+  var seq = ++offlineSeq;
   var gw = status === 502 || status === 503 || status === 504;
   var head = gw ? 'Loom isn’t running on your Mac' : 'Can’t reach your Mac';
   var body = gw ? 'Your Mac is reachable over Tailscale, but Loom isn’t answering. It may have quit or crashed. Open Loom on the Mac, then try again.'
     : status ? 'Loom answered with an error (' + status + '). Try again in a moment.'
     : 'Nothing answered. The Mac may be asleep or off, or Tailscale is off on this phone or the Mac.';
-  app.appendChild(h('div', { class: 'center' }, h('h1', { text: head }), h('p', { text: body }),
-    h('button', { class: 'btn pri', text: 'Try again', on: { click: boot } })));
+  var p = h('p', { text: body });
+  var retry = h('button', { class: 'btn pri', text: 'Try again', on: { click: boot } });
+  var actions = h('div', { class: 'wake-actions' }, retry);
+  app.appendChild(h('div', { class: 'center' }, h('h1', { text: head }), p, actions));
+  if (!gw) return;
+  api('/m/wake/status', { pub: true }).then(function (r) {
+    if (seq !== offlineSeq || !r.ok || !r.json || typeof r.json.loom !== 'string') return;
+    if (r.json.loom === 'running') return boot();
+    p.textContent = 'Your Mac is reachable over Tailscale, but Loom isn’t running. You can start it from here.';
+    var start = h('button', { class: 'btn pri', text: 'Start Loom' });
+    start.addEventListener('click', function () { wakeLoom(seq, start, p); });
+    retry.className = 'btn';
+    actions.insertBefore(start, retry);
+  });
+}
+function wakeLoom(seq, btn, p) {
+  btn.disabled = true; btn.textContent = 'Starting…';
+  p.textContent = 'Opening Loom on your Mac. This can take up to half a minute.';
+  function failed(msg) {
+    if (seq !== offlineSeq) return;
+    btn.disabled = false; btn.textContent = 'Start Loom';
+    p.textContent = msg;
+  }
+  api('/m/wake/start', { method: 'POST', pub: true }).then(function (r) {
+    if (seq !== offlineSeq) return;
+    if (r.status === 401) return failed('This phone isn’t paired with Loom on this Mac, so it can’t start it. Open Loom on the Mac instead.');
+    if (r.status === 429) return failed('Too many tries. Wait a few minutes, then try again.');
+    if (!r.ok) return failed(errText(r, 'Loom didn’t start') + '. Try again, or open Loom on the Mac.');
+    // The keeper saw /api/health answer; poll the app's own door until it lets us in.
+    var tries = 0;
+    (function check() {
+      if (seq !== offlineSeq) return;
+      api('/m/api/me', { pub: true }).then(function (m) {
+        if (seq !== offlineSeq) return;
+        if (m.ok || m.status === 401) return boot();
+        if (++tries >= 20) return failed('Loom started but isn’t answering the phone yet. Try again in a moment.');
+        setTimeout(check, 1500);
+      });
+    })();
+  });
 }
 
 // ---- boot ------------------------------------------------------------------------

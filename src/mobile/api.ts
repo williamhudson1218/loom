@@ -13,6 +13,8 @@ import { readTranscript } from '../transcript.ts';
 import { clearCookieHeader, deviceCookie, deviceStore, setCookieHeader, type Device } from './devices.ts';
 import { applyServe, clearLeftoverServe, realTailscaleDeps, tailscaleStatus, type PhoneAccess, type TailscaleDeps } from './tailscale.ts';
 import { portRange, preferredPort } from '../serverport.ts';
+import { KEEPER_PORT } from './keeper.ts';
+import { installWake, keeperLaunch, realWakeDeps, removeWake, wakeInstalled, type KeeperLaunch, type WakeDeps, type WakeResult } from './wake.ts';
 import { loadVapidKeys, validSubscription } from './webpush.ts';
 import { mobileFile } from './web.ts';
 import { VOICE_ROUTES, setVoiceDeps } from './voice.ts';
@@ -103,6 +105,10 @@ export interface MobileDeps {
   /** Where phone photo uploads land (0700). Tests point it at a temp dir. */
   uploadsDir(): string;
   tailscale: TailscaleDeps;
+  /** launchctl + the LaunchAgents folder + tailscale, for the phone_wake keeper (wake.ts). Tests inject a fake. */
+  wake: WakeDeps;
+  /** Where the packaged app's keeper is (app/main.ts sets it); null in a dev run, so the helper can't be installed. */
+  keeper(): KeeperLaunch | null;
   /** The desktop updater (routes/update.ts UpdateHost); null outside the Loom app. Tests stub it: never a real restart. */
   update(): UpdateHost | null;
 }
@@ -139,6 +145,8 @@ let deps: MobileDeps = {
   port: () => 4317,
   uploadsDir: () => path.join(TOOL_DIR, 'uploads', 'mobile'),
   tailscale: realTailscaleDeps,
+  wake: realWakeDeps,
+  keeper: keeperLaunch,
   update: () => null,
 };
 
@@ -167,17 +175,71 @@ export async function setPhoneAccess(on: boolean): Promise<PhoneAccess> {
   const r = await applyServe(on, deps.port(), deps.tailscale);
   const prev = deviceStore().phoneAccess();
   deviceStore().setPhoneAccess({ on, host: r.host ?? prev.host });
+  // Turning Phone access on ticks "Let my phone start Loom" (the default for anyone
+  // who sets the phone up); an install that already had it on keeps its own choice.
+  if (on && !prev.on) deviceStore().setPhoneWake(true);
   lastAccess = r.access;
   lastCheckAt = Date.now();
+  // Off removes the keeper and its serve path; on (and serving) installs them when wanted.
+  if (!on) await syncWake(true);
+  else if (r.access.state === 'on') await syncWake(false);
   return r.access;
+}
+
+/* ------------------------------------------------------------------ phone wake */
+
+// The keeper (keeper.ts) that lets a paired phone start Loom: a LaunchAgent and
+// its own /m/wake serve mapping (wake.ts). Wanted while Phone access and the
+// phone_wake setting are both on.
+
+let lastWake: WakeResult | null = null;
+
+/** Install or remove the keeper to match the settings. `force` removes even when no plist is left (its serve path may be). */
+async function syncWake(force: boolean): Promise<WakeResult | null> {
+  const s = deviceStore();
+  if (s.phoneAccess().on && s.phoneWake()) {
+    const l = deps.keeper();
+    lastWake = l ? await installWake(l, deps.wake) : { ok: false, detail: 'Only the installed Loom app can run the helper (this is a development run).' };
+  } else if (force || wakeInstalled(deps.wake)) {
+    lastWake = await removeWake(deps.wake);
+  } else {
+    lastWake = null;
+  }
+  return lastWake;
+}
+
+/** Settings › Devices' checkbox. Turning it on needs Phone access on. */
+export async function setPhoneWake(on: boolean): Promise<WakeResult> {
+  if (on && !deviceStore().phoneAccess().on) return { ok: false, detail: 'Turn Phone access on first.' };
+  deviceStore().setPhoneWake(on);
+  return (await syncWake(true)) ?? { ok: true };
+}
+
+export interface PhoneWakeView {
+  on: boolean;
+  /** False in a dev run: there is no app bundle for the LaunchAgent to run. */
+  available: boolean;
+  detail?: string;
+  approveUrl?: string;
+}
+
+export function phoneWakeView(): PhoneWakeView {
+  const w = lastWake && !lastWake.ok ? lastWake : null;
+  return {
+    on: deviceStore().phoneWake(),
+    available: !!deps.keeper(),
+    ...(w?.detail ? { detail: w.detail } : {}),
+    ...(w?.approveUrl ? { approveUrl: w.approveUrl } : {}),
+  };
 }
 
 /** Startup: re-apply serve for the port this run picked, when Phone access was left on. */
 export async function reapplyPhoneAccess(): Promise<PhoneAccess | null> {
   if (!deviceStore().phoneAccess().on) {
-    // Off: a serve on 443 that an earlier run left pointing at Loom is turned off; anything else is left alone.
+    // Off: a serve on 443 that an earlier run left pointing at Loom (and its keeper) is turned off; anything else is left alone.
     const ports = [...new Set([...portRange(preferredPort()), deps.port()])];
-    await clearLeftoverServe(ports, deps.tailscale);
+    await clearLeftoverServe(ports, deps.tailscale, KEEPER_PORT);
+    if (wakeInstalled(deps.wake)) await syncWake(true);
     return null;
   }
   return setPhoneAccess(true);
@@ -201,6 +263,7 @@ export async function phoneAccessView(): Promise<PhoneAccess> {
 export function resetPhoneAccessCache(): void {
   lastAccess = null;
   lastCheckAt = 0;
+  lastWake = null;
 }
 
 /* ------------------------------------------------------------------ sessions */

@@ -53,6 +53,12 @@ export interface PhoneAccessWish {
 interface FileShape {
   devices: Device[];
   phone_access?: PhoneAccessWish;
+  /**
+   * "Let my phone start Loom when it isn't running" (src/mobile/wake.ts). Absent
+   * reads as false, so an install from before the setting keeps it off until the
+   * user ticks it; turning Phone access on sets it true.
+   */
+  phone_wake?: boolean;
 }
 
 export interface PendingRequest {
@@ -139,6 +145,7 @@ export class DeviceStore {
       data = {
         devices: Array.isArray(raw.devices) ? raw.devices.filter((d) => d && typeof d.id === 'string' && typeof d.hash === 'string').map((d) => ({ ...d, prefs: { ...DEFAULT_PREFS, ...(d.prefs ?? {}) } })) : [],
         ...(raw.phone_access && typeof raw.phone_access === 'object' ? { phone_access: { on: raw.phone_access.on === true, ...(typeof raw.phone_access.host === 'string' ? { host: raw.phone_access.host } : {}) } } : {}),
+        ...(typeof raw.phone_wake === 'boolean' ? { phone_wake: raw.phone_wake } : {}),
       };
     } catch {
       /* missing or corrupt: no devices (fail closed) */
@@ -243,6 +250,17 @@ export class DeviceStore {
   setPhoneAccess(w: PhoneAccessWish): void {
     this.mutate((f) => {
       f.phone_access = { on: w.on, ...(w.host ? { host: w.host } : {}) };
+    });
+  }
+
+  /** The phone_wake setting; absent (an install from before it) is false. */
+  phoneWake(): boolean {
+    return this.read().phone_wake === true;
+  }
+
+  setPhoneWake(on: boolean): void {
+    this.mutate((f) => {
+      f.phone_wake = on;
     });
   }
 

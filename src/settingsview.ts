@@ -472,6 +472,7 @@ function sxClick(e){var t=e.target;
   var b=t.closest&&t.closest('[data-act]');if(!b||b.disabled)return;sxAct(b.dataset.act,b.dataset.arg,b);}
 function sxChange(e){var t=e.target;
   if(cnChange(t,function(){sxRerender(true);}))return;
+  if(t.dataset.devwake){devAct('dev_wake',t.checked?'on':'off');return;}
   if(t.dataset.chsel){fetch('/api/slack/channel-projects',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({channel:t.dataset.chsel,project:t.value})}).then(function(r){return r.json();}).then(function(j){if(!j.ok)sxBad(sxErr(j));sxLoadSettings();});return;}
   if(t.dataset.pname){sxPost('/api/projects/update',{id:+t.dataset.pname,name:t.value}).then(function(j){if(!j.ok)sxBad(sxErr(j));else{sxProjRefresh();}});return;}
   if(t.dataset.ship){var f=t.dataset.f,v=t.type==='checkbox'?t.checked:t.value;var o={project_dir:t.dataset.ship};o[f]=v;sxPost('/api/ship/projects/update',o).then(function(j){if(!j.ok)sxBad(sxErr(j));sxLoad('ship',true);});return;}

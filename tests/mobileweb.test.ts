@@ -81,12 +81,14 @@ describe('index html under the CSP', () => {
     // innerHTML is used once, for its own static icon strings.
     expect([...APP_JS.matchAll(/innerHTML/g)].length).toBe(1);
     // Every request goes to /m/ paths.
-    for (const m of APP_JS.matchAll(/api\('([^']+)'/g)) expect(m[1].startsWith('/m/api/'), m[1]).toBe(true);
+    // /m/wake/ is the keeper's (Start Loom when Loom is down): its own two routes, nothing else.
+    for (const m of APP_JS.matchAll(/api\('([^']+)'/g)) expect(m[1].startsWith('/m/api/') || ['/m/wake/status', '/m/wake/start'].includes(m[1]), m[1]).toBe(true);
     expect(APP_CSS).not.toMatch(/url\(\s*['"]?https?:/);
   });
 
   it('the service worker never caches the API', () => {
     expect(MOBILE_SW).toContain("indexOf('/m/api/') === 0) return");
+    expect(MOBILE_SW).toContain("indexOf('/m/wake/') === 0) return");
     expect(MOBILE_SW).toContain("addEventListener('push'");
     expect(MOBILE_SW).toContain("addEventListener('notificationclick'");
   });

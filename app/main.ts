@@ -67,6 +67,7 @@ import { setUpdateHost } from '../src/routes/update.ts';
 import { installAppLog, installCrashGuard, setBuildInfo } from '../src/diagnostics.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { clearPidFile, noticeText, takeNotice } from '../src/watchdog.ts';
+import { keeperLaunchFor, setKeeperLaunch } from '../src/mobile/wake.ts';
 
 // Loom's own log ($LOOM_HOME/loom.log): the packaged app has no terminal, so the
 // console is teed there for Copy details and Copy diagnostics (src/diagnostics.ts).
@@ -736,6 +737,11 @@ function stopWatchdog(): void {
   }
   clearPidFile(TOOL_DIR, w.pid);
 }
+// The phone's keeper (src/mobile/wake.ts): when Settings › Devices says so, a
+// LaunchAgent runs dist/keeper.js under this bundle's binary so a paired phone can
+// start Loom while it is down. Only a packaged app has a bundle for `open -a`.
+setKeeperLaunch(app.isPackaged ? keeperLaunchFor(process.execPath, bundleOf(process.execPath), TOOL_DIR) : null);
+
 /** The restart notice a watchdog (or `chat-manager restart`) left for this launch. */
 function announceRestart(): void {
   const n = takeNotice(TOOL_DIR);
