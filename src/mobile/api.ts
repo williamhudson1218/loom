@@ -177,6 +177,8 @@ export function setMobileDeps(over: Partial<MobileDeps>): MobileDeps {
 
 let lastAccess: PhoneAccess | null = null;
 let lastCheckAt = 0;
+/** The last error came from turning serve on or off, not from a status read: a good status read doesn't clear it. */
+let lastApplyError = false;
 
 /** The Host the gate lets through to /m/: the tailnet name, only while Phone access is on. */
 export function tailnetHostNow(): string | null {
@@ -192,6 +194,7 @@ export async function setPhoneAccess(on: boolean): Promise<PhoneAccess> {
   // who sets the phone up); an install that already had it on keeps its own choice.
   if (on && !prev.on) deviceStore().setPhoneWake(true);
   lastAccess = r.access;
+  lastApplyError = r.access.state === 'error';
   lastCheckAt = Date.now();
   // Off removes the keeper and its serve path; on (and serving) installs them when wanted.
   if (!on) await syncWake(true);
@@ -267,7 +270,7 @@ export async function phoneAccessView(): Promise<PhoneAccess> {
   if (!s.ok) lastAccess = { on: w.on, state: s.state, detail: s.detail };
   else {
     if (w.on && s.host !== w.host) deviceStore().setPhoneAccess({ on: true, host: s.host });
-    lastAccess = w.on && lastAccess?.state === 'error' ? { ...lastAccess, url: `https://${s.host}/m/` } : { on: w.on, state: w.on ? 'on' : 'off', url: `https://${s.host}/m/` };
+    lastAccess = w.on && lastApplyError && lastAccess?.state === 'error' ? { ...lastAccess, url: `https://${s.host}/m/` } : { on: w.on, state: w.on ? 'on' : 'off', url: `https://${s.host}/m/` };
   }
   return lastAccess;
 }
@@ -276,6 +279,7 @@ export async function phoneAccessView(): Promise<PhoneAccess> {
 export function resetPhoneAccessCache(): void {
   lastAccess = null;
   lastCheckAt = 0;
+  lastApplyError = false;
   lastWake = null;
 }
 

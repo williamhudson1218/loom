@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -8,7 +8,7 @@ import { DeviceStore, setDeviceStore } from '../src/mobile/devices.ts';
 import { AUTH_FAIL_RATE, START_WAIT_MS, createKeeper, type KeeperDeps } from '../src/mobile/keeper.ts';
 import { KEEPER_LABEL, installWake, keeperLaunchFor, keeperPlist, removeWake, type KeeperLaunch, type WakeDeps } from '../src/mobile/wake.ts';
 import { applyWakeServe, clearLeftoverServe, serveIsLoomOnly, type TailscaleDeps } from '../src/mobile/tailscale.ts';
-import { phoneWakeView, reapplyPhoneAccess, resetPhoneAccessCache, setMobileDeps, setPhoneAccess, setPhoneWake, type MobileDeps } from '../src/mobile/api.ts';
+import { phoneAccessView, phoneWakeView, reapplyPhoneAccess, resetPhoneAccessCache, setMobileDeps, setPhoneAccess, setPhoneWake, type MobileDeps } from '../src/mobile/api.ts';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'loom-keeper-'));
 const TAILNET = 'mac.example-tailnet.ts.net';
@@ -414,5 +414,35 @@ describe('phone_wake setting', () => {
     expect(r.ok).toBe(false);
     expect(f.files.size).toBe(0);
     expect(phoneWakeView()).toMatchObject({ on: true, available: false, detail: expect.stringContaining('installed Loom app') });
+  });
+});
+
+describe('phone access view', () => {
+  afterEach(() => {
+    setDeviceStore(null);
+    resetPhoneAccessCache();
+  });
+  it('a failed status read clears once Tailscale answers again', async () => {
+    const store = new DeviceStore({ file: path.join(tmp(), 'devices.json') });
+    setDeviceStore(store);
+    store.setPhoneAccess({ on: true, host: TAILNET });
+    resetPhoneAccessCache();
+    let up = false;
+    const good = fakeTailscale().deps;
+    const prev = setMobileDeps({
+      tailscale: { exists: good.exists, run: async (b, a) => (up ? good.run(b, a) : { code: 0, stdout: 'The Tailscale GUI failed to start', stderr: '' }) },
+    });
+    try {
+      const bad = await phoneAccessView();
+      expect(bad).toMatchObject({ on: true, state: 'error', detail: 'The Tailscale GUI failed to start' });
+      up = true;
+      // Past the 30 s re-check window, with the cached error still in place.
+      const now = Date.now();
+      vi.spyOn(Date, 'now').mockReturnValue(now + 31_000);
+      expect(await phoneAccessView()).toMatchObject({ on: true, state: 'on' });
+    } finally {
+      vi.restoreAllMocks();
+      setMobileDeps(prev);
+    }
   });
 });

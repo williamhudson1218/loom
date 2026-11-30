@@ -35,7 +35,10 @@ export const CLI_CANDIDATES = ['/Applications/Tailscale.app/Contents/MacOS/Tails
 export const realTailscaleDeps: TailscaleDeps = {
   run: (bin, args) =>
     new Promise((resolve) => {
-      execFile(bin, args, { timeout: 15_000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+      // The App Store Tailscale binary is both the GUI and the CLI. Started from an app
+      // (XPC_SERVICE_NAME set, as for Loom opened from the Dock or by the updater) it tries to be
+      // the GUI and prints "The Tailscale GUI failed to start" with exit 0. This forces the CLI.
+      execFile(bin, args, { timeout: 15_000, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, TAILSCALE_BE_CLI: '1' } }, (err, stdout, stderr) => {
         const code = err ? (typeof (err as NodeJS.ErrnoException & { code?: unknown }).code === 'number' ? ((err as unknown as { code: number }).code) : 1) : 0;
         resolve({ code, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') || (err ? err.message : '') });
       });
@@ -68,7 +71,7 @@ export async function tailscaleStatus(deps: TailscaleDeps = realTailscaleDeps): 
   } catch {
     /* not json */
   }
-  if (!j) return { ok: false, state: 'error', detail: oneLine(r.stderr) || 'tailscale status failed' };
+  if (!j) return { ok: false, state: 'error', detail: oneLine(r.stderr) || oneLine(r.stdout) || 'tailscale status failed' };
   if (j.BackendState && j.BackendState !== 'Running') {
     return { ok: false, state: 'logged-out', detail: j.BackendState === 'NeedsLogin' ? 'Tailscale is not signed in' : `Tailscale is ${j.BackendState}` };
   }
