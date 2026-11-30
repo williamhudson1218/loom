@@ -94,6 +94,15 @@ html.dragging, html.dragging body { overscroll-behavior: none; }
 .gempty { padding: 12px 14px; color: var(--muted); font-size: 13.5px; }
 .empty { padding: 28px 20px; text-align: center; color: var(--muted); font-size: 15px; line-height: 1.5; }
 
+.orchcard { display: flex; align-items: center; margin-bottom: 14px; border-radius: 14px; border: 1px solid var(--accent); border-color: color-mix(in srgb, var(--accent) 38%, var(--border)); background: var(--surface); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); overflow: hidden; }
+.orchcard.off { opacity: .55; border-color: var(--border); background: var(--surface); }
+.orchmain { display: flex; gap: 12px; align-items: center; flex: 1; min-width: 0; text-align: left; padding: 12px 14px; border: 0; background: transparent; color: inherit; font: inherit; }
+.orchmain:active { background: var(--surface2); }
+.orchglyph { flex: none; width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 15px; color: var(--accent); background: var(--surface2); background: color-mix(in srgb, var(--accent) 18%, var(--surface)); }
+.orchsub { display: block; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.obadge { margin-left: 8px; min-width: 18px; padding: 0 6px; border-radius: 9px; font-size: 12px; font-weight: 700; line-height: 18px; text-align: center; color: #fff; background: var(--primary); }
+.orchvoice { flex: none; width: 40px; height: 40px; margin-right: 12px; border-radius: 50%; border: 0; display: flex; align-items: center; justify-content: center; color: var(--accent); background: var(--surface2); background: color-mix(in srgb, var(--accent) 18%, var(--surface)); }
+.orchvoice:active { opacity: .7; }
 .srow { display: flex; gap: 12px; align-items: flex-start; width: 100%; text-align: left; padding: 12px 14px; border: 0; background: transparent; }
 .srow + .srow, .swrap + .srow, .srow + .swrap, .swrap + .swrap { border-top: 1px solid var(--border); }
 .swrap { position: relative; overflow: hidden; }

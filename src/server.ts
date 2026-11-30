@@ -79,7 +79,7 @@ import { trustedFolders } from './orchstart.ts';
 import { MAX_LABEL, setOverride, setShipLabel } from './shipview.ts';
 import { createTag, deleteTag, listTags, setChatTags, updateTag } from './tags.ts';
 import { listGroups } from './chatgroups.ts';
-import { handleOrchRoute, orchSummary, orchTick } from './orchserver.ts';
+import { handleOrchRoute, orchPhoneInfo, orchSummary, orchTick } from './orchserver.ts';
 import { actionTick, deliveryHold, scheduledDraftIds, scheduledDrafts, type ActionIo } from './actionserver.ts';
 import { PRESEND_SYSTEM, PreSendWork, dbPreSendStore } from './actionsend.ts';
 import { JUDGE, askModel } from './orchjudge.ts';
@@ -89,7 +89,7 @@ import { clientFetchJs } from './clientfetch.ts';
 import { codexVisible, currentTerminal, insideFocusState, terminalLabel } from './terminal.ts';
 import { autoResumeParked, settingsGet, settingsPut } from './settings.ts';
 import { orchSettings } from './orchestrator.ts';
-import { reapplyPhoneAccess, serveMobileStatic, setMobileDeps, setMobileHeaders, type MobileChat } from './mobile/api.ts';
+import { reapplyPhoneAccess, serveMobileStatic, setMobileDeps, setMobileHeaders, type MobileChat, type MobileOrchestrator } from './mobile/api.ts';
 import { deviceStore } from './mobile/devices.ts';
 import { currentUpdateHost } from './routes/update.ts';
 import { DraftWatch, chatEventPush, pushSoon, watcherPush } from './mobile/push-triggers.ts';
@@ -1630,6 +1630,15 @@ function mobileChats(): MobileChat[] {
   return out;
 }
 
+/** The orchestrator for the phone: pinned above the list, never sorted into it. Its chat is only for lookups by key. */
+function mobileOrchestrator(): MobileOrchestrator {
+  const o = orchPhoneInfo(snapshot().live);
+  const chat: MobileChat | null = o.loc
+    ? { agent: 'claude', session_id: o.sessionId, title: 'Orchestrator', project: '', state: o.loc.working ? 'working' : 'your_turn', jsonl_path: o.transcript, last_active_at: Date.now(), last_turn_at: Date.now(), live: o.loc }
+    : null;
+  return { enabled: o.enabled, needs_you: o.needs_you, summary: o.summary, chat };
+}
+
 /** The phone's view of a hook event's chat, for a push's title and body. */
 function mobileChatInfo(sid: string): { key: string; topic: string; name: string; line: string } | null {
   const c = mobileChats().find((x) => x.session_id === sid);
@@ -1644,6 +1653,7 @@ function wireMobile(): void {
   }
   setMobileDeps({
     chats: mobileChats,
+    orchestrator: mobileOrchestrator,
     groups: () => {
       try {
         const db = openDb();

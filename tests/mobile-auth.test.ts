@@ -47,6 +47,9 @@ let gChat = { agent: 'claude', sid: '' };
 const live = (over: Partial<LiveLoc> = {}): LiveLoc => ({ agent: 'claude', session_id: 's1', pane_id: '%7', tmux_session: 'loom-work', window_index: '1', pane_index: '0', running: true, working: false, name: 'blue-vanilla', stage: 'implementation', ...over });
 const chat = (over: Partial<MobileChat> = {}): MobileChat => ({ agent: 'claude', session_id: 's1', title: 'Fix the widget', project: 'demo', state: 'waiting_on_user', jsonl_path: '/nonexistent.jsonl', last_active_at: 1000, last_turn_at: 1000, live: live(), ...over });
 
+/** The orchestrator the phone sees; null chat = not running. */
+let orchState: { enabled: boolean; needs_you: number; summary: string; chat: MobileChat | null } = { enabled: true, needs_you: 0, summary: '', chat: null };
+
 const updateCalls: string[] = [];
 let updateHost: UpdateHost | null = null;
 
@@ -57,6 +60,7 @@ function fakeDeps(): Partial<MobileDeps> {
       chat({ session_id: 's2', state: 'working', live: live({ session_id: 's2', pane_id: '%8', working: true }) }),
       ...extraChats,
     ],
+    orchestrator: () => orchState,
     tail: () => 'Should I ship it?',
     tmux: (args) => {
       tmuxCalls.push(args);
@@ -485,6 +489,27 @@ describe('what a paired phone can do', () => {
       expect((await raw('POST', '/m/api/reply', ph(), JSON.stringify({ key: 'claude:s1', text: 'rm -rf' }))).status, cmd).toBe(403);
       expect((await raw('POST', '/m/api/interrupt', ph(), JSON.stringify({ key: 'claude:s1' }))).status, cmd).toBe(403);
       expect(sent).toEqual([]);
+    }
+  });
+
+  it('pins the orchestrator outside the sections and lets its key reach reply, interrupt, session and voice', async () => {
+    orchState = { enabled: true, needs_you: 2, summary: 'PR 9 needs your approval', chat: chat({ session_id: 'orch1', title: 'Orchestrator', live: live({ session_id: 'orch1', pane_id: '%20', name: 'orchestrator' }) }) };
+    try {
+      const l = await raw('GET', '/m/api/sessions', ph());
+      expect(l.body.orchestrator).toEqual({ enabled: true, live: true, key: 'claude:orch1', pane: 'loom-work:1.0', needs_you: 2, summary: 'PR 9 needs your approval' });
+      const rows = (l.body.sections as { sessions: { key: string }[] }[]).flatMap((x) => x.sessions);
+      expect(rows.some((r) => r.key === 'claude:orch1')).toBe(false);
+      expect((await raw('GET', '/m/api/session?key=claude:orch1', ph())).status).toBe(200);
+      sent.length = 0;
+      expect((await raw('POST', '/m/api/reply', ph(), JSON.stringify({ key: 'claude:orch1', text: 'status?' }))).status).toBe(200);
+      expect(sent).toEqual([{ pane: '%20', text: '[mobile] status?' }]);
+      expect((await raw('POST', '/m/api/interrupt', ph(), JSON.stringify({ key: 'claude:orch1' }))).status).toBe(200);
+      expect((await raw('GET', '/m/api/voice/turn?key=claude:orch1', ph())).status).not.toBe(404);
+      orchState = { enabled: true, needs_you: 0, summary: '', chat: null };
+      expect((await raw('GET', '/m/api/sessions', ph())).body.orchestrator).toEqual({ enabled: true, live: false, key: '', pane: '', needs_you: 0, summary: '' });
+      expect((await raw('POST', '/m/api/reply', ph(), JSON.stringify({ key: 'claude:orch1', text: 'x' }))).status).toBe(409);
+    } finally {
+      orchState = { enabled: true, needs_you: 0, summary: '', chat: null };
     }
   });
 

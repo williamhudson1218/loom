@@ -566,6 +566,23 @@ export function orchSummary(live: Record<string, LiveLoc> = {}): { sessionId: st
   }
 }
 
+/** The phone's Orchestrator card: the rail's needs-you count and newest title, and its live pane when running. */
+export function orchPhoneInfo(live: Record<string, LiveLoc>): { enabled: boolean; sessionId: string; needs_you: number; summary: string; loc: LiveLoc | null; transcript: string } {
+  try {
+    return withDb((db) => {
+      const sessionId = orchSettings.sessionId(db);
+      const open = listItems(db).filter((i) => i.kind === 'needs_you');
+      const loc = sessionId ? live[agentSessionKey('claude', sessionId)] ?? null : null;
+      return {
+        enabled: orchSettings.enabled(db), sessionId, needs_you: open.length, summary: open[0]?.title ?? '', loc,
+        transcript: sessionId ? orchTranscriptPath(files?.dir ?? orchDir(), sessionId) : '',
+      };
+    });
+  } catch {
+    return { enabled: false, sessionId: '', needs_you: 0, summary: '', loc: null, transcript: '' };
+  }
+}
+
 function sendToOrchestrator(snap: Snap, text: string): { ok: boolean; detail: string } {
   const sid = orchSessionId();
   const me = orchLive(snap, sid);

@@ -72,8 +72,20 @@ export interface OutboxResult {
   body: Record<string, unknown>;
 }
 
+/** The orchestrator as the phone sees it: kept out of chats() (it is pinned, not sorted), but its chat is
+ *  reachable by key so the detail screen, reply, interrupt and voice work on it. */
+export interface MobileOrchestrator {
+  enabled: boolean;
+  /** Open needs_you rail items, and the newest one's title ('' when none). */
+  needs_you: number;
+  summary: string;
+  /** Its live chat; null when it is not running. */
+  chat: MobileChat | null;
+}
+
 export interface MobileDeps {
   chats(): MobileChat[];
+  orchestrator(): MobileOrchestrator;
   /** The user's sidebar groups in display order (chatgroups.ts listGroups). */
   groups(): SidebarGroup[];
   /** Run f against Loom's db, for the group moves (chatgroups.ts). Tests pass an in-memory db. */
@@ -119,6 +131,7 @@ const unwired = (): never => {
 
 let deps: MobileDeps = {
   chats: () => [],
+  orchestrator: () => ({ enabled: false, needs_you: 0, summary: '', chat: null }),
   groups: () => [],
   withDb: (f) => {
     const db = realOpenDb();
@@ -399,7 +412,17 @@ function paneCommand(paneId: string): string {
   }
 }
 
-const findChat = (key: unknown): MobileChat | undefined => (typeof key === 'string' ? deps.chats().find((c) => sessionKey(c) === key) : undefined);
+/** The board's live chats plus the orchestrator's, for lookups by key (never for the sorted list). */
+const lookupChats = (): MobileChat[] => {
+  const o = deps.orchestrator().chat;
+  return o ? [...deps.chats(), o] : deps.chats();
+};
+const findChat = (key: unknown): MobileChat | undefined => (typeof key === 'string' ? lookupChats().find((c) => sessionKey(c) === key) : undefined);
+
+/** The pinned Orchestrator card: live, its key/pane for the detail screen, and the needs-you summary. */
+export function orchestratorCard(o: MobileOrchestrator) {
+  return { enabled: o.enabled, live: !!o.chat, key: o.chat ? sessionKey(o.chat) : '', pane: o.chat ? paneRef(o.chat.live) : '', needs_you: o.needs_you, summary: o.summary };
+}
 
 /** One line for a tool call: its name and the input that says what it did. */
 export function toolLine(name: string, input: unknown): string {
@@ -645,7 +668,7 @@ function getSessions(ctx: RouteCtx): void {
   // version: the running Loom, so a phone page loaded before an update can offer a reload.
   const chats = deps.chats();
   applyPendingGroups(chats);
-  ctx.json(200, { ...sessionsPayload(chats, deps.tail, deps.drafts(), paneTopics(deps.tmux), deps.groups()), launches: launchRows(chats), version: buildInfo().version });
+  ctx.json(200, { ...sessionsPayload(chats, deps.tail, deps.drafts(), paneTopics(deps.tmux), deps.groups()), launches: launchRows(chats), orchestrator: orchestratorCard(deps.orchestrator()), version: buildInfo().version });
 }
 
 /* ------------------------------------------------------------------ new chat */
@@ -1012,7 +1035,7 @@ async function pushUnsubscribe(ctx: RouteCtx): Promise<void> {
 // Conversation mode (src/mobile/voice.ts) reads the same live chats and panes. Closures, so
 // server.ts's later setMobileDeps reaches it too.
 setVoiceDeps({
-  chats: () => deps.chats(),
+  chats: () => lookupChats(),
   tmux: (args) => deps.tmux(args),
   messages: (c) => mobileTranscript(c.agent, c.jsonl_path, 200).filter((m) => m.role !== 'thinking' && m.role !== 'event'),
   canReply: (c) => c.agent === 'claude' && isClaudeCommand(paneCommand(c.live.pane_id)),

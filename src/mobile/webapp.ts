@@ -620,6 +620,28 @@ function moveSheet(key, cur) {
 var COLLAPSE_KEY = 'loom.m.collapsed';
 function collapsedMap() { try { var v = JSON.parse(ls(COLLAPSE_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } }
 function setCollapsed(k, on) { var m = collapsedMap(); if (on) m[k] = 1; else delete m[k]; ls(COLLAPSE_KEY, JSON.stringify(m)); }
+// The pinned Orchestrator card: never sorted into a group. The voice button opens its chat and
+// starts conversation mode (the talk code path of the chat screen: window.LoomTalk.open).
+function orchCard(o) {
+  var live = !!(o.live && o.key);
+  var n = o.needs_you || 0;
+  var sub = !live ? 'Not running' : n > 0 ? (o.summary || (n + ' waiting on you')) : 'All clear';
+  var main = h('button', { class: 'orchmain', 'aria-label': 'Orchestrator, ' + sub, on: { click: function () {
+    if (!live) { toast('The orchestrator isn’t running'); return; }
+    location.hash = '#s=' + encodeURIComponent(o.key);
+  } } },
+    h('span', { class: 'orchglyph', 'aria-hidden': 'true', text: '✦' }),
+    h('span', { class: 'sbody' },
+      h('span', { class: 'sline' }, h('span', { class: 'stopic', text: 'Orchestrator' }), n > 0 && live ? h('span', { class: 'obadge', text: String(n) }) : null),
+      h('span', { class: 'stail orchsub', text: sub })));
+  var voice = live ? h('button', { class: 'orchvoice', 'aria-label': 'Talk to the orchestrator', title: 'Talk', on: { click: function () {
+    if (!window.LoomTalk) { toast('Conversation mode didn’t load'); return; }
+    window.LoomTalk.open({ key: o.key, name: 'Orchestrator' });
+    location.hash = '#s=' + encodeURIComponent(o.key);
+  } } }, icon('talk')) : null;
+  return h('div', { class: 'orchcard' + (live ? '' : ' off') }, main, voice);
+}
+
 function sessionsScreen() {
   var chipDot = h('span', { class: 'dot' }), chipText = h('span', { text: 'Mac · live' });
   var line = h('p', { text: '' });
@@ -639,13 +661,15 @@ function sessionsScreen() {
     if (D) { deferred = true; return; } // never rebuild the list under a finger
     var shut = collapsedMap();
     var pend = (S.launches || []).filter(function (l) { return !l.key; });
-    var sig = JSON.stringify([S.live, shut, pend, S.sections.map(function (x) { return [x.key, x.name, x.sessions.map(function (s) { return [s.key, s.group, s.topic, s.tail, s.stage, ago(s.last_active_at)]; })]; })]);
+    var orch = (S.raw && S.raw.orchestrator) || null;
+    var sig = JSON.stringify([S.live, shut, pend, orch, S.sections.map(function (x) { return [x.key, x.name, x.sessions.map(function (s) { return [s.key, s.group, s.topic, s.tail, s.stage, ago(s.last_active_at)]; })]; })]);
     if (sig === last) return;
     last = sig;
     var keep = scroller.scrollTop;
     SW = null;
     clear(list);
     var any = pend.length > 0;
+    if (orch && orch.enabled) list.appendChild(orchCard(orch));
     if (pend.length) {
       var pc = h('div', { class: 'card' });
       pend.forEach(function (l) {
