@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { TOOL_DIR } from './paths.ts';
 
 // What the detail panel needs out of a transcript, gathered in one incremental
 // pass: the files this session edited, its latest todo list, the background
@@ -53,6 +54,21 @@ function contentText(content: unknown): string {
   return content
     .map((b: any) => (b?.type === 'text' && typeof b.text === 'string' ? b.text : b?.type === 'tool_result' ? contentText(b.content) : ''))
     .join('\n');
+}
+
+/** The lines (or NUL-separated entries) of a path-list file, [] when it is gone, huge or unreadable. */
+function pathListFile(file: string): string[] {
+  try {
+    if (fs.statSync(file).size > 2_000_000) return [];
+    return fs
+      .readFileSync(file, 'utf8')
+      .split(/\0|\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#'))
+      .slice(0, 20_000);
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -110,7 +126,23 @@ export function bashWrittenFiles(cmd: string, cwd: string): string[] {
     }
     // git add <paths>. -A / -u / . stage everything: no owner signal.
     const ga = seg.match(/\bgit\s+(?:-C\s+\S+\s+)?add\s+(.+)$/);
-    if (ga) for (const t of ga[1].match(/'[^']*'|"[^"]*"|\S+/g) ?? []) if (t !== '--') add(t);
+    if (ga) {
+      // Redirects, pipes and --pathspec-from-file belong to the shell, not the path list.
+      const args = ga[1].split('|')[0].replace(/<\s*("[^"]+"|'[^']+'|\S+)/g, '').replace(/--pathspec-from-file(?:=|\s+)("[^"]+"|'[^']+'|\S+)/g, '');
+      for (const t of args.match(/'[^']*'|"[^"]*"|\S+/g) ?? []) if (t !== '--' && !t.startsWith('--pathspec-')) add(t);
+    }
+    // A path list kept in a file: `xargs git add < f`, `cat f | xargs git add`, `xargs -a f git add`,
+    // `git add --pathspec-from-file f`. Read it now if it still exists; a missing file is no signal.
+    const listFiles: string[] = [];
+    for (const m of seg.matchAll(/--pathspec-from-file(?:=|\s+)("[^"]+"|'[^']+'|\S+)/g)) if (/\bgit\b/.test(seg)) listFiles.push(m[1]);
+    if (/\bxargs\b[^|<]*\bgit\s+(?:-C\s+\S+\s+)?add\b/.test(seg) || /\bxargs\b[^|<]*-a\s+\S+[^|<]*\bgit\s+(?:-C\s+\S+\s+)?add\b/.test(seg)) {
+      for (const m of seg.matchAll(/<\s*("[^"]+"|'[^']+'|[^\s;&|<>]+)/g)) listFiles.push(m[1]);
+      const cat = seg.match(/\bcat\s+("[^"]+"|'[^']+'|[^\s;&|<>]+)\s*\|\s*xargs\b/);
+      if (cat) listFiles.push(cat[1]);
+      const xa = seg.match(/\bxargs\b[^|<]*?\s-a\s*("[^"]+"|'[^']+'|\S+)/);
+      if (xa) listFiles.push(xa[1]);
+    }
+    for (const lf of listFiles) for (const line of pathListFile(path.resolve(base, clean(lf)))) add(`"${line}"`);
     // sed -i / perl -pi: the file arguments after the script.
     const sd = seg.match(/\b(?:sed\s+-i(?:\s*''|\s*""|\.\w+)?|perl\s+-p?i\S*)\s+(.+)$/);
     if (sd) for (const t of (sd[1].match(/'[^']*'|"[^"]*"|\S+/g) ?? []).slice(1)) if (!t.startsWith('-')) add(t);
@@ -257,12 +289,33 @@ export function scanTranscript(file: string, opts: ScanOpts = {}): ScanState {
   return entry.state;
 }
 
+/** $LOOM_HOME/staged/<session>.jsonl: one {at, path} per file the chat staged. Missing or torn lines are skipped. */
+export function stagedLedger(session: string, dir: string): { at: number; path: string }[] {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(session)) return [];
+  let raw = '';
+  try {
+    raw = fs.readFileSync(path.join(dir, `${session}.jsonl`), 'utf8');
+  } catch {
+    return [];
+  }
+  const out: { at: number; path: string }[] = [];
+  for (const line of raw.split('\n')) {
+    try {
+      const o = JSON.parse(line);
+      if (typeof o?.path === 'string' && path.isAbsolute(o.path) && typeof o.at === 'number') out.push({ at: o.at, path: o.path });
+    } catch {
+      /* torn line */
+    }
+  }
+  return out;
+}
+
 /**
  * The files a chat edited, its subagents included: Claude Code keeps each
  * subagent's transcript under `<session>/subagents/*.jsonl`, and work a chat
  * delegates is still that chat's work. Absolute path -> { first, last } edit time.
  */
-export function chatEditedFiles(jsonlPath: string): { last: Record<string, number>; first: Record<string, number> } {
+export function chatEditedFiles(jsonlPath: string, ledgerDir: string = path.join(TOOL_DIR, 'staged')): { last: Record<string, number>; first: Record<string, number> } {
   const main = scanTranscript(jsonlPath);
   const last = { ...main.editedFiles };
   const first = { ...main.editedFirst };
@@ -277,6 +330,12 @@ export function chatEditedFiles(jsonlPath: string): { last: Record<string, numbe
     const s = scanTranscript(path.join(dir, f), { sidechain: true });
     for (const [fp, at] of Object.entries(s.editedFiles)) last[fp] = Math.max(last[fp] ?? 0, at);
     for (const [fp, at] of Object.entries(s.editedFirst)) first[fp] = fp in first ? Math.min(first[fp], at) : at;
+  }
+  // Staging recorded by the plugin's staged-ledger hook as it happened (subagents' calls land
+  // under the parent session): a staged path is this chat's work however it was written.
+  for (const { at, path: fp } of stagedLedger(path.basename(jsonlPath, '.jsonl'), ledgerDir)) {
+    last[fp] = Math.max(last[fp] ?? 0, at);
+    first[fp] = fp in first ? Math.min(first[fp], at) : at;
   }
   return { last, first };
 }

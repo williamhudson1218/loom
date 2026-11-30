@@ -71,3 +71,44 @@ describe('bashWrittenFiles: multi-step commands', () => {
     expect(bashWrittenFiles(cmd, R)).toEqual(['/repo/apps/x/page.tsx']);
   });
 });
+
+describe('bashWrittenFiles: staging from a path list file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loomlist-'));
+  const list = path.join(dir, 'paths.txt');
+  fs.writeFileSync(list, 'apps/a.ts\n\napps/[id]/b.tsx\n');
+  const want = ['/repo/apps/[id]/b.tsx', '/repo/apps/a.ts'];
+  it('xargs git add < file', () => {
+    expect(bashWrittenFiles(`xargs git add -- < ${list}`, R).sort()).toEqual(want);
+  });
+  it('cat file | xargs git add', () => {
+    expect(bashWrittenFiles(`cat ${list} | xargs git add --`, R).sort()).toEqual(want);
+  });
+  it('git add --pathspec-from-file, both spellings', () => {
+    expect(bashWrittenFiles(`git add --pathspec-from-file=${list}`, R).sort()).toEqual(want);
+    expect(bashWrittenFiles(`git add --pathspec-from-file ${list}`, R).sort()).toEqual(want);
+  });
+  it('a relative list resolves against the cd, and a missing file is no signal', () => {
+    expect(bashWrittenFiles('cd /repo && xargs git add < nope.txt', R)).toEqual([]);
+    fs.writeFileSync(path.join(dir, 'rel.txt'), 'x.ts\n');
+    expect(bashWrittenFiles('xargs git add < rel.txt', dir)).toEqual([path.join(dir, 'x.ts')]);
+  });
+  it('the list file itself is never taken for a staged path', () => {
+    expect(bashWrittenFiles(`xargs git add -- < ${path.join(dir, 'gone.txt')}`, R)).toEqual([]);
+  });
+});
+
+describe('chatEditedFiles merges the staged ledger', () => {
+  it('a ledger path counts as an edit, with the ledger time', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loomledger-'));
+    const main = path.join(dir, 'sess-9.jsonl');
+    fs.writeFileSync(main, JSON.stringify({ type: 'assistant', cwd: R, timestamp: '2026-11-08T08:00:00Z', message: { content: [{ type: 'tool_use', id: 'a', name: 'Edit', input: { file_path: '/repo/one.ts' } }] } }) + '\n');
+    const led = path.join(dir, 'staged');
+    fs.mkdirSync(led);
+    fs.writeFileSync(path.join(led, 'sess-9.jsonl'), JSON.stringify({ at: 5000, path: '/repo/two.ts' }) + '\n{torn\n' + JSON.stringify({ at: 7000, path: '/repo/one.ts' }) + '\n');
+    fs.writeFileSync(path.join(led, 'other.jsonl'), JSON.stringify({ at: 1, path: '/repo/theirs.ts' }) + '\n');
+    const r = chatEditedFiles(main, led);
+    expect(Object.keys(r.last).sort()).toEqual(['/repo/one.ts', '/repo/two.ts']);
+    expect(r.first['/repo/two.ts']).toBe(5000);
+    expect(r.last['/repo/one.ts']).toBe(Date.parse('2026-11-08T08:00:00Z') > 7000 ? Date.parse('2026-11-08T08:00:00Z') : 7000);
+  });
+});
