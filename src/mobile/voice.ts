@@ -161,6 +161,7 @@ class KokoroHelper {
         this.waiting.clear();
       };
       p.on('error', (e) => fail('kokoro: ' + e.message));
+      p.stdin.on('error', () => {}); // a write after kokoro died: its 'close' rejects the waiters
       p.on('close', (code) => fail(`kokoro exited ${code}: ${err.trim().split('\n').pop() ?? ''}`));
       p.stdout.on('data', (b: Buffer) => {
         this.buf += b.toString();

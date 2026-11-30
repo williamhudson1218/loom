@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { appLog, diagnosticsText, installAppLog, redact, tailLog, type DiagEnv } from '../src/diagnostics.ts';
+import { appLog, diagnosticsText, installAppLog, installCrashGuard, isPipeError, redact, tailLog, type DiagEnv } from '../src/diagnostics.ts';
 import { ERROR_VIEW_CSS, ERROR_VIEW_JS } from '../src/errorview.ts';
 import { renderDashboard } from '../src/dashboard.ts';
 import { ROUTES } from '../src/routes/index.ts';
@@ -137,5 +137,22 @@ describe('error component', () => {
     const r = ROUTES.find((x) => x.path === '/api/diagnostics');
     expect(r?.method).toBe('POST');
     expect(r?.kind).toBe('browser');
+  });
+});
+
+describe('crash guard', () => {
+  it('knows a write to a closed pipe from a real error', () => {
+    expect(isPipeError(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }))).toBe(true);
+    expect(isPipeError(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }))).toBe(true);
+    expect(isPipeError(new TypeError('x is undefined'))).toBe(false);
+    expect(isPipeError(null)).toBe(false);
+  });
+
+  it('registers an uncaughtException listener, so Electron never shows its modal alert', () => {
+    const handlers: Record<string, ((e: Error) => void)[]> = {};
+    const proc = { on: (ev: string, fn: (e: Error) => void) => ((handlers[ev] ??= []).push(fn), proc) };
+    installCrashGuard(proc as never);
+    expect(handlers.uncaughtException?.length).toBe(1);
+    expect(() => handlers.uncaughtException![0](Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }))).not.toThrow();
   });
 });

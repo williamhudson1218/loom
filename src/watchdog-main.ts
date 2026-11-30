@@ -9,6 +9,7 @@ import {
   WATCH,
   appendLog,
   clearPidFile,
+  confirmRelaunch,
   initialState,
   killAndRelaunch,
   mayRestart,
@@ -40,15 +41,20 @@ if (!loomPid || !port || !home) {
 const deps = realActDeps();
 const log = (level: 'info' | 'error', msg: string) => appendLog(home, level, '[loom-watchdog] ' + msg);
 
-async function healthy(): Promise<boolean> {
+/** The pid answering /api/health on the port, or null when nothing does. */
+async function answeringPid(): Promise<number | null> {
   try {
     const r = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(WATCH.pingTimeoutMs) });
-    if (!r.ok) return false;
+    if (!r.ok) return null;
     const j = (await r.json()) as { ok?: boolean; pid?: number };
-    return j.ok === true && j.pid === loomPid;
+    return j.ok === true && typeof j.pid === 'number' ? j.pid : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+async function healthy(): Promise<boolean> {
+  return (await answeringPid()) === loomPid;
 }
 
 function bye(code = 0): never {
@@ -102,7 +108,11 @@ async function onFrozen(frozenMs: number): Promise<void> {
   log('error', `killing pid ${loomPid} and opening Loom again`);
   const r = await killAndRelaunch(loomPid, app, deps);
   log(r.ok ? 'info' : 'error', `restart: ${r.detail}`);
-  bye(r.ok ? 0 : 1);
+  if (!r.ok) return bye(1);
+  // `open` succeeding is not Loom running: wait for a new pid to answer, relaunching until one does.
+  const c = await confirmRelaunch(loomPid, app, deps, answeringPid, log);
+  log(c.ok ? 'info' : 'error', `restart: ${c.detail}`);
+  bye(c.ok ? 0 : 1);
 }
 
 async function tick(): Promise<void> {

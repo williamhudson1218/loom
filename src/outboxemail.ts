@@ -188,6 +188,7 @@ export function cliRunner(cli: string): CliRun {
       p.stderr.on('data', (b: Buffer) => { err += b; });
       p.on('error', (e) => { clearTimeout(timer); reject(new Error(`email CLI: ${e.message}`)); });
       p.on('close', (code) => { clearTimeout(timer); resolve({ code: code ?? 1, out, err }); });
+      p.stdin.on('error', () => {}); // the CLI can exit before reading stdin: EPIPE, not a crash
       p.stdin.end(input ?? '');
     });
 }

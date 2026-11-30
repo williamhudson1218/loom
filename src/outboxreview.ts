@@ -164,6 +164,7 @@ export const ghRun: GhRun = (args, input) =>
       if (code === 0) resolve(out);
       else reject(new Error((err || out).trim().split('\n').slice(-3).join(' ') || `gh exited ${code}`));
     });
+    p.stdin.on('error', () => {}); // gh can exit before reading stdin: EPIPE, not a crash
     p.stdin.end(input ?? '');
   });
 

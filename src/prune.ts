@@ -191,6 +191,7 @@ export function supersetWorkspaces(home: string = os.homedir()): Map<string, str
 const defaultGitInput: GitInputRunner = (args, cwd, input) =>
   new Promise((resolve, reject) => {
     const child = execFile('git', args, { cwd, encoding: 'utf-8', timeout: 60_000, maxBuffer: MAX_BUFFER }, (err, out) => (err ? reject(err) : resolve(String(out))));
+    child.stdin?.on('error', () => {}); // git can exit before reading stdin: EPIPE, not a crash
     child.stdin?.end(input);
   });
 

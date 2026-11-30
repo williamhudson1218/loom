@@ -4,7 +4,9 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   WATCH,
+  CONFIRM,
   clearPidFile,
+  confirmRelaunch,
   initialState,
   killAndRelaunch,
   mayRestart,
@@ -149,5 +151,62 @@ describe('killAndRelaunch', () => {
     const r = await killAndRelaunch(42, null, deps);
     expect(r.ok).toBe(false);
     expect(calls).toEqual(['kill SIGKILL 42']);
+  });
+});
+
+describe('confirmRelaunch', () => {
+  // A fake clock: sleep advances it, so the loops run instantly.
+  const fake = (answers: (t: number) => number | null) => {
+    let t = 0;
+    const opens: number[] = [];
+    const logs: string[] = [];
+    const deps: ActDeps = {
+      run: async () => {
+        opens.push(t);
+        return { ok: true, detail: '' };
+      },
+      alive: () => false,
+      kill: () => {},
+      sleep: async (ms) => {
+        t += ms;
+      },
+      now: () => t,
+    };
+    const pid = async () => answers(t);
+    return { deps, pid, opens, logs, log: (_l: 'info' | 'error', m: string) => void logs.push(m) };
+  };
+
+  it('succeeds as soon as a new pid answers, without opening again', async () => {
+    const f = fake((t) => (t >= 3_000 ? 777 : null));
+    const r = await confirmRelaunch(42, '/Applications/Loom.app', f.deps, f.pid, f.log);
+    expect(r).toEqual({ ok: true, detail: 'pid 777 is answering (launch 1)' });
+    expect(f.opens).toEqual([]);
+  });
+
+  it('does not count the killed pid answering as a relaunch', async () => {
+    const f = fake((t) => (t < 40_000 ? 42 : 900));
+    const r = await confirmRelaunch(42, null, f.deps, f.pid, f.log);
+    expect(r.ok).toBe(true);
+    expect(r.detail).toContain('pid 900');
+  });
+
+  it('opens Loom again, backing off, when the launch never answers (the 2026-11-29 relaunch that exited at once)', async () => {
+    // Nothing answers for the first two launches; the third comes up.
+    const upAt = CONFIRM.answerMs * 3 + CONFIRM.firstBackoffMs * 3;
+    const f = fake((t) => (t >= upAt ? 555 : null));
+    const r = await confirmRelaunch(42, '/Applications/Loom.app', f.deps, f.pid, f.log);
+    expect(r.ok).toBe(true);
+    expect(f.opens.length).toBe(2);
+    expect(f.opens[1] - f.opens[0]).toBe(CONFIRM.answerMs + CONFIRM.firstBackoffMs * 2);
+    expect(f.logs[0]).toMatch(/launch 1 did not answer/);
+  });
+
+  it('gives up loudly after giveUpMs', async () => {
+    const f = fake(() => null);
+    const cfg = { ...CONFIRM, giveUpMs: 10 * 60_000 };
+    const r = await confirmRelaunch(42, null, f.deps, f.pid, f.log, cfg);
+    expect(r.ok).toBe(false);
+    expect(r.detail).toMatch(/no Loom answered/);
+    expect(f.opens.length).toBeGreaterThan(1);
   });
 });

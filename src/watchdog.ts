@@ -232,6 +232,59 @@ export async function killAndRelaunch(pid: number, app: string | null, deps: Act
   for (let i = 0; i < 50 && deps.alive(pid); i++) await deps.sleep(200);
   if (deps.alive(pid)) return { ok: false, detail: `pid ${pid} did not exit after SIGKILL` };
   await deps.sleep(500); // let macOS register the exit before open asks for the app
-  const r = await deps.run('/usr/bin/open', app ? [app] : ['-b', LOOM_BUNDLE_ID], 20_000);
+  const r = await openLoom(app, deps);
   return r.ok ? { ok: true, detail: 'relaunched' } : { ok: false, detail: 'open failed: ' + r.detail };
+}
+
+const openLoom = (app: string | null, deps: ActDeps) => deps.run('/usr/bin/open', app ? [app] : ['-b', LOOM_BUNDLE_ID], 20_000);
+
+export const CONFIRM = {
+  /** How long one launch gets to answer /api/health. */
+  answerMs: 30_000,
+  pollMs: 1_000,
+  /** Wait between launches that did not answer: doubles from first to max. */
+  firstBackoffMs: 10_000,
+  maxBackoffMs: 5 * 60_000,
+  /** Stop trying after this long (the watchdog then exits, loudly). */
+  giveUpMs: 24 * 60 * 60_000,
+};
+export type ConfirmConfig = typeof CONFIRM;
+
+/**
+ * `open` exiting 0 only means LaunchServices started a process, not that Loom
+ * came up: on 2026-11-29 the relaunched Loom exited 0 about 100 ms after
+ * launch (during a DarkWake) and no Loom ran for 16 hours. So after a
+ * relaunch, wait for /api/health to answer from a pid other than the killed
+ * one, and open Loom again (backing off) until it does. `answeringPid` is the
+ * pid /api/health reports, or null when nothing answers. Sleep suspends the
+ * watchdog too, so a failure in a DarkWake is retried after the next wake.
+ */
+export async function confirmRelaunch(
+  oldPid: number,
+  app: string | null,
+  deps: ActDeps,
+  answeringPid: () => Promise<number | null>,
+  log: (level: 'info' | 'error', msg: string) => void,
+  cfg: ConfirmConfig = CONFIRM,
+): Promise<{ ok: boolean; detail: string }> {
+  const start = deps.now();
+  let backoff = cfg.firstBackoffMs;
+  for (let attempt = 1; ; attempt++) {
+    const deadline = deps.now() + cfg.answerMs;
+    while (deps.now() < deadline) {
+      const pid = await answeringPid();
+      if (pid !== null && pid !== oldPid) return { ok: true, detail: `pid ${pid} is answering (launch ${attempt})` };
+      await deps.sleep(cfg.pollMs);
+    }
+    if (deps.now() - start >= cfg.giveUpMs) {
+      return { ok: false, detail: `no Loom answered /api/health after ${attempt} launch(es) over ${Math.round((deps.now() - start) / 60_000)} min; giving up` };
+    }
+    log('error', `restart: launch ${attempt} did not answer /api/health within ${cfg.answerMs / 1000}s; opening Loom again in ${Math.round(backoff / 1000)}s`);
+    await deps.sleep(backoff);
+    backoff = Math.min(backoff * 2, cfg.maxBackoffMs);
+    if ((await answeringPid()) === null) {
+      const r = await openLoom(app, deps);
+      if (!r.ok) log('error', `restart: open failed: ${r.detail}`);
+    }
+  }
 }

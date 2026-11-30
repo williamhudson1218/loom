@@ -88,7 +88,30 @@ export function installAppLog(file: string = APP_LOG_PATH): void {
       appLog(level === 'log' ? 'info' : level, args.map((a) => (a instanceof Error ? a.stack || a.message : typeof a === 'string' ? a : safeJson(a))).join(' '));
     };
   }
-  process.on('uncaughtExceptionMonitor', (e) => appLog('fatal', (e as Error)?.stack || String(e)));
+  process.on('uncaughtExceptionMonitor', (e) => {
+    if (!isPipeError(e)) appLog('fatal', (e as Error)?.stack || String(e));
+  });
+}
+
+/**
+ * With no 'uncaughtException' listener, Electron answers an uncaught exception
+ * in the main process with a modal NSAlert that blocks the main thread until
+ * someone clicks OK: on 2026-11-29 a stray `write EPIPE` did exactly that, and
+ * the watchdog had to kill Loom. This listener keeps the alert away. Every
+ * error is still logged (the monitor above logs the rest as fatal); a wedge
+ * that follows one is the watchdog's to catch. Electron main only: in a CLI or
+ * a test runner it would hide real crashes.
+ */
+export function installCrashGuard(proc: Pick<NodeJS.Process, 'on'> = process): void {
+  proc.on('uncaughtException', (e: Error) => {
+    if (isPipeError(e)) appLog('error', `ignored a write to a closed pipe: ${e?.stack || String(e)}`);
+  });
+}
+
+/** A write to a pipe or socket whose other end went away (a child that exited, a client that dropped). */
+export function isPipeError(e: unknown): boolean {
+  const code = (e as { code?: unknown } | null)?.code;
+  return code === 'EPIPE' || code === 'ECONNRESET' || code === 'ERR_STREAM_DESTROYED' || code === 'ERR_STREAM_WRITE_AFTER_END';
 }
 
 function safeJson(v: unknown): string {

@@ -64,13 +64,14 @@ import { setOrchNotifier, orchSettings } from '../src/orchestrator.ts';
 import { notifyUser, setAppNotifier, type NotifyTarget } from '../src/notify.ts';
 import { Updater, bundleOf, defaultCacheDir } from '../src/updater.ts';
 import { setUpdateHost } from '../src/routes/update.ts';
-import { installAppLog, setBuildInfo } from '../src/diagnostics.ts';
+import { installAppLog, installCrashGuard, setBuildInfo } from '../src/diagnostics.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { clearPidFile, noticeText, takeNotice } from '../src/watchdog.ts';
 
 // Loom's own log ($LOOM_HOME/loom.log): the packaged app has no terminal, so the
 // console is teed there for Copy details and Copy diagnostics (src/diagnostics.ts).
 installAppLog();
+installCrashGuard();
 
 // Finder-launched apps inherit a minimal PATH; restore the dirs we shell out to
 // (claude, tmux, gh, osascript): the user's extra_path, the built-ins (both
@@ -120,6 +121,8 @@ let quitting = false;
 let slackAccel = '';
 
 if (!app.requestSingleInstanceLock()) {
+  // Logged: a relaunch that quits here looks exactly like one that never started.
+  console.error(`[loom] another Loom holds the single-instance lock; pid ${process.pid} is quitting`);
   app.quit();
 }
 
