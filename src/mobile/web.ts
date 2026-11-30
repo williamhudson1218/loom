@@ -74,12 +74,26 @@ self.addEventListener('fetch', function (e) {
   if (u.pathname.indexOf('/m/wake/') === 0) return;
   // With Loom down, tailscale serve still answers, with a 502 and no body: that is a white page,
   // so a 5xx falls back to the cached shell exactly like a network error, and the app explains.
-  function cached() { return caches.match(req).then(function (m) { return m || caches.match('/m/'); }); }
-  e.respondWith(fetch(req).then(function (res) {
+  // A page load never ends on a blank screen: no cached shell either means a plain page that
+  // says what is wrong. A navigation that hangs (Mac asleep mid-connection) gives up after 8s.
+  var nav = req.mode === 'navigate';
+  function offline(status) {
+    if (!nav) return new Response('', { status: status || 503 });
+    var msg = status >= 502 && status <= 504 ? 'Loom isn’t running on your Mac. Open it on the Mac, then tap Try again.' : 'Can’t reach your Mac. It may be asleep, or Tailscale is off.';
+    return new Response('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font:17px -apple-system,sans-serif;padding:80px 24px;color:#888;background:#0d0f15"><h2 style="color:#eee">Loom</h2><p>' + msg + '</p><p><a href="/m/" style="color:#7aa2ff">Try again</a></p>', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+  }
+  function cached(status) {
+    return caches.match(req, { ignoreSearch: true }).then(function (m) { return m || (nav ? caches.match('/m/') : null); })
+      .catch(function () { return null; })
+      .then(function (m) { return m || offline(status); });
+  }
+  var net = fetch(req);
+  if (nav) net = Promise.race([net, new Promise(function (_, rej) { setTimeout(function () { rej(new Error('timeout')); }, 8000); })]);
+  e.respondWith(net.then(function (res) {
     if (res && res.ok) { var copy = res.clone(); caches.open(CACHE).then(function (c) { c.put(req, copy); }); }
-    if (res && res.status >= 500) return cached().then(function (m) { return m || res; });
+    if (res && res.status >= 500) return cached(res.status);
     return res;
-  }).catch(cached));
+  }).catch(function () { return cached(0); }));
 });
 self.addEventListener('push', function (e) {
   var d = {};
