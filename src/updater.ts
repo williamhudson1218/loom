@@ -240,7 +240,9 @@ export const defaultDeps: UpdaterDeps = {
       await new Promise<void>((resolve, reject) => {
         execFile(
           '/usr/bin/curl',
-          ['--fail', '--location', '--silent', '--show-error', '--max-time', '900', '--max-filesize', String(MAX_ZIP_BYTES), '--user-agent', 'Loom-updater', '--output', dest, url],
+          // A transfer that stalls (seen at 99% from GitHub's CDN) is cut after 20 s under
+          // 10 KB/s rather than sitting until --max-time; the caller retries it.
+          ['--fail', '--location', '--silent', '--show-error', '--max-time', '900', '--speed-limit', '10240', '--speed-time', '20', '--max-filesize', String(MAX_ZIP_BYTES), '--user-agent', 'Loom-updater', '--output', dest, url],
           { encoding: 'utf8' },
           (err, _out, stderr) => (err ? reject(new Error(`download failed: ${(stderr || err.message).trim().split('\n').slice(-1)[0]}`)) : resolve()),
         );
