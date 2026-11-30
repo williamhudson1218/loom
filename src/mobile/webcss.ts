@@ -205,6 +205,11 @@ html.dragging, html.dragging body { overscroll-behavior: none; }
 .tinput { flex: 1; min-width: 0; resize: none; min-height: 40px; max-height: 140px; padding: 10px 4px; border-radius: 0; font-size: 16px; outline: none; background: transparent; border: 0; line-height: 20px; }
 button.attachbtn { flex: none; width: 40px; height: 40px; padding: 0; border-radius: 20px; display: flex; align-items: center; justify-content: center; background: var(--surface2); border: 0; color: var(--text2); }
 .attachbtn[disabled] { opacity: .45; }
+button.micbtn { flex: none; width: 40px; height: 40px; padding: 0; border-radius: 20px; display: flex; align-items: center; justify-content: center; background: transparent; border: 0; color: var(--text2); position: relative; }
+.micbtn[disabled] { opacity: .45; }
+.micbtn[data-state="rec"] { background: var(--danger); color: #fff; box-shadow: 0 0 0 calc(var(--lvl, 0) * 8px) rgba(217, 68, 58, .28); transition: box-shadow .08s linear; }
+.micbtn[data-state="busy"] { opacity: .6; animation: micbusy 1s ease-in-out infinite; }
+@keyframes micbusy { 50% { opacity: .3; } }
 .filein { display: none; }
 .thumbs { display: flex; gap: 8px; overflow-x: auto; padding-top: 6px; }
 .thumbs:empty { display: none; }

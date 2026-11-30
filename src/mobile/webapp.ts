@@ -131,6 +131,7 @@ var ICONS = {
   stop: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor"></rect></svg>',
   send: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"></path></svg>',
   warn: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="flex:none;margin-top:1px"><path d="M12 9v4M12 17h.01M10.3 3.9L2 18a2 2 0 001.7 3h16.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"></path></svg>',
+  mic: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg>',
   talk: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"></path></svg>',
   image: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><circle cx="9" cy="10" r="1.6"></circle><path d="M21 16l-5-5-8 8"></path></svg>',
   share: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Share icon" style="vertical-align:-2px"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 002 2h10a2 2 0 002-2v-6"></path></svg>'
@@ -913,6 +914,12 @@ function sessionsScreen() {
 
 // ---- session detail --------------------------------------------------------------
 var drafts = {};
+// Is voice set up on the Mac (whisper)? Asked once per app load; a failed ask is retried next time.
+var voiceAsk = null;
+function voiceReady() {
+  if (!voiceAsk) voiceAsk = api('/m/api/voice/status').then(function (r) { var ok = !!(r.ok && r.json && r.json.ready); if (!ok) voiceAsk = null; return ok; });
+  return voiceAsk;
+}
 function detailScreen(r) {
   var key = r.key, sess = sessionByKey(key) || { key: key, name: '', topic: '', project: '', stage: 'implementation', group: 'working', drafts: 0 };
   var moreBtn = h('button', { class: 'iconbtn more', 'aria-label': 'More', 'aria-haspopup': 'dialog', text: '⋯' });
@@ -930,9 +937,11 @@ function detailScreen(r) {
   var stopBtn = h('button', { class: 'stopbtn', 'aria-label': 'Interrupt (sends Esc)', title: 'Interrupt (Esc)' }, icon('stop'));
   var quick = h('div', { class: 'quick' });
   var attachBtn = h('button', { class: 'attachbtn', 'aria-label': 'Attach photos', title: 'Attach photos' }, icon('plus'));
+  // Dictation: tap to record, tap again to stop; the words land in the box without the keyboard.
+  var micBtn = h('button', { class: 'micbtn', 'aria-label': 'Dictate', title: 'Dictate', style: 'display:none' }, icon('mic'));
   var fileIn = h('input', { type: 'file', accept: 'image/*', multiple: 'multiple', class: 'filein', 'aria-hidden': 'true', tabindex: '-1' });
   var thumbs = h('div', { class: 'thumbs' });
-  var composer = h('div', { class: 'composer' }, quick, thumbs, h('div', { class: 'crow' }, attachBtn, h('div', { class: 'tbox' }, ta), stopBtn, sendBtn, fileIn));
+  var composer = h('div', { class: 'composer' }, quick, thumbs, h('div', { class: 'crow' }, attachBtn, h('div', { class: 'tbox' }, ta), micBtn, stopBtn, sendBtn, fileIn));
   var pending = [];
   var canReply = true, lastSig = '', busy = false, alive = true;
   // The live row: while the chat works (or for a minute after a reply, before the board catches
@@ -1165,7 +1174,7 @@ function detailScreen(r) {
     toBottomIfFollowing();
   }
   function paintEnabled() {
-    talkBtn.disabled = !canReply; ta.disabled = !canReply; attachBtn.disabled = !canReply; sendBtn.disabled = !canReply; stopBtn.disabled = !canReply;
+    talkBtn.disabled = !canReply; ta.disabled = !canReply; attachBtn.disabled = !canReply; micBtn.disabled = !canReply; sendBtn.disabled = !canReply; stopBtn.disabled = !canReply;
     if (!canReply) ta.placeholder = 'This session isn’t live on your Mac';
     paintQuick();
   }
@@ -1217,6 +1226,29 @@ function detailScreen(r) {
     });
   }
   sendBtn.addEventListener('click', function () { send(); });
+  var dict = null;
+  voiceReady().then(function (ok) { if (alive && ok && window.LoomTalk && window.LoomTalk.dictate) micBtn.style.display = ''; });
+  function micState(st) { micBtn.setAttribute('data-state', st); micBtn.setAttribute('aria-label', st === 'rec' ? 'Stop dictating' : st === 'busy' ? 'Transcribing' : 'Dictate'); micBtn.style.removeProperty('--lvl'); }
+  micBtn.addEventListener('click', function () {
+    if (micBtn.getAttribute('data-state') === 'busy') return;
+    if (dict) { micState('busy'); dict.stop(); return; }
+    ta.blur();
+    var d = dict = window.LoomTalk.dictate({ onLevel: function (rms) { micBtn.style.setProperty('--lvl', Math.min(1, rms * 8).toFixed(2)); } });
+    micState('rec');
+    d.done.then(function (text) {
+      if (dict === d) dict = null;
+      if (!alive) return;
+      micState('');
+      if (!text) { toast('Didn’t catch that'); return; }
+      var cur = ta.value.replace(/\s+$/, '');
+      ta.value = cur ? cur + ' ' + text : text;
+      drafts[key] = ta.value; grow();
+    }, function (e) {
+      if (dict === d) dict = null;
+      if (!alive) return;
+      micState(''); toast(e && e.message ? e.message : 'Could not record');
+    });
+  });
   stopBtn.addEventListener('click', function () {
     api('/m/api/interrupt', { body: { key: key } }).then(function (x) {
       if (x.ok) { toast('Esc sent to ' + (sess.name || 'session')); setTimeout(load, 700); }
@@ -1306,7 +1338,7 @@ function detailScreen(r) {
   });
   paintHead(); paintEnabled(); grow();
   var p = poll(function () { if (liveOn || Date.now() - lastLoad >= 2900) load(); }, 1500);
-  return { stop: function () { alive = false; p.stop(); sentQ.forEach(dropSent); sentQ = []; kit.stop(); if (window.LoomTalk) window.LoomTalk.close(); } };
+  return { stop: function () { alive = false; if (dict) { dict.cancel(); dict = null; } p.stop(); sentQ.forEach(dropSent); sentQ = []; kit.stop(); if (window.LoomTalk) window.LoomTalk.close(); } };
 }
 
 // ---- drafts: the card and its sheets, shared by the Outbox tab and a chat's dock -------

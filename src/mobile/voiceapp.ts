@@ -382,7 +382,55 @@ function speak(t, id, text) {
   if (p && p.catch) p.catch(function () { t.hint.textContent = 'Couldn’t play the voice. Tap to continue.'; set(t, 'speaking', 'Couldn’t play the voice. Tap to continue.'); });
 }
 
-window.LoomTalk = { open: open, close: close, _wav: wavBlob, _resample: resample, _earcon: earcon };
+// ---- dictation: the composer's mic -----------------------------------------------------
+// Records until stop(), then transcribes: words into the reply box, no keyboard. opts.onLevel(rms)
+// while recording; the promise resolves with the text ('' when nothing was heard), rejects with a reason.
+function dictate(opts) {
+  opts = opts || {};
+  var AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return { done: Promise.reject(new Error('This browser can’t record audio')), stop: function () {}, cancel: function () {} };
+  var ctx = new AC(); if (ctx.resume) ctx.resume();
+  var chunks = [], stream = null, src = null, node = null, ended = false, cancelled = false, resolve, reject;
+  var done = new Promise(function (a, b) { resolve = a; reject = b; });
+  function release() {
+    if (node) { try { node.disconnect(); } catch (e) {} node.onaudioprocess = null; node = null; }
+    if (src) { try { src.disconnect(); } catch (e) {} src = null; }
+    if (stream) { stream.getTracks().forEach(function (k) { k.stop(); }); stream = null; }
+    try { ctx.close(); } catch (e) {}
+  }
+  navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (st) {
+    if (ended) { st.getTracks().forEach(function (k) { k.stop(); }); return; }
+    stream = st;
+    var rate = ctx.sampleRate, size = 4096, msPer = size / rate * 1000, mute = ctx.createGain();
+    src = ctx.createMediaStreamSource(st); node = ctx.createScriptProcessor(size, 1, 1);
+    mute.gain.value = 0; src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+    node.onaudioprocess = function (e) {
+      var d = new Float32Array(e.inputBuffer.getChannelData(0)), s = 0;
+      for (var i = 0; i < d.length; i++) s += d[i] * d[i];
+      chunks.push(d);
+      if (opts.onLevel) opts.onLevel(Math.sqrt(s / d.length));
+      if (chunks.length * msPer >= VAD.maxMs * 2) api.stop();
+    };
+  }, function () { ended = true; release(); reject(new Error('Allow the microphone for Loom in Settings')); });
+  var api = {
+    done: done,
+    stop: function () {
+      if (ended) return; ended = true;
+      var rate = ctx.sampleRate; release();
+      if (cancelled) return resolve('');
+      if (chunks.length * 4096 / rate < 0.4) return resolve('');
+      var wav = wavBlob(resample(chunks, rate, 16000), 16000);
+      req('/m/api/voice/transcribe', { raw: wav, type: 'audio/wav' }).then(function (r) {
+        if (!r.ok) return reject(new Error(why(r, 'Could not transcribe')));
+        resolve(String(r.json.text || '').trim());
+      });
+    },
+    cancel: function () { cancelled = true; api.stop(); }
+  };
+  return api;
+}
+
+window.LoomTalk = { open: open, close: close, dictate: dictate, _wav: wavBlob, _resample: resample, _earcon: earcon };
 })();
 `;
 
