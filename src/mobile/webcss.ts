@@ -103,6 +103,16 @@ html.dragging, html.dragging body { overscroll-behavior: none; }
 .obadge { margin-left: 8px; min-width: 18px; padding: 0 6px; border-radius: 9px; font-size: 12px; font-weight: 700; line-height: 18px; text-align: center; color: #fff; background: var(--primary); }
 .orchvoice { flex: none; width: 40px; height: 40px; margin-right: 12px; border-radius: 50%; border: 0; display: flex; align-items: center; justify-content: center; color: var(--accent); background: var(--surface2); background: color-mix(in srgb, var(--accent) 18%, var(--surface)); }
 .orchvoice:active { opacity: .7; }
+.hl { display: flex; align-items: center; gap: 6px; }
+.sbar { display: flex; gap: 8px; padding: 0 16px 8px; }
+.sinput { flex: 1; min-width: 0; height: 44px; padding: 0 12px; border-radius: 10px; font-size: 16px; background: var(--surface); border: 1px solid var(--border); color: var(--text); outline: none; }
+.sbar .btn { height: 44px; }
+.sopts { display: flex; align-items: center; gap: 10px; padding: 0 16px 10px; }
+.stog { height: 32px; padding: 0 12px; font-size: 14px; }
+.stog[aria-checked="true"] { color: var(--accent); border-color: var(--accent); }
+.shint { font-size: 13px; color: var(--muted); }
+.snote { margin: 0 4px 10px; font-size: 13px; color: var(--warn); }
+.stail.why { color: var(--text); }
 .srow { display: flex; gap: 12px; align-items: flex-start; width: 100%; text-align: left; padding: 12px 14px; border: 0; background: transparent; }
 .srow + .srow, .swrap + .srow, .srow + .swrap, .swrap + .swrap { border-top: 1px solid var(--border); }
 .swrap { position: relative; overflow: hidden; }

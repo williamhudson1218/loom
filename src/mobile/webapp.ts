@@ -126,6 +126,7 @@ var ICONS = {
   outbox: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13l3-8h12l3 8M3 13v6h18v-6M3 13h5l1.5 2.5h5L16 13h5"></path></svg>',
   settings: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg>',
   newchat: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"></rect><path d="M12 8v8M8 12h8"></path></svg>',
+  search: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>',
   plus: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>',
   back: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg>',
   stop: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor"></rect></svg>',
@@ -357,6 +358,7 @@ function parseHash() {
   // An old #outbox?s=<key> link (the chat's drafts used to be their own screen) opens the chat.
   if (x.indexOf('outbox?s=') === 0) { try { return { screen: 'detail', key: decodeURIComponent(x.slice(9)) }; } catch (e) {} }
   if (x === 'settings') return { screen: 'settings' };
+  if (x === 'search') return { screen: 'search' };
   return { screen: 'sessions' };
 }
 function route() {
@@ -647,11 +649,12 @@ function sessionsScreen() {
   var chipDot = h('span', { class: 'dot' }), chipText = h('span', { text: 'Mac · live' });
   var line = h('p', { text: '' });
   var newBtn = h('button', { class: 'reloadbtn newbtn', 'aria-label': 'New chat', title: 'New chat', on: { click: newChatSheet } }, h('span', { 'aria-hidden': 'true', text: '+' }));
+  var searchBtn = h('button', { class: 'reloadbtn newbtn', 'aria-label': 'Search chats', title: 'Search chats', on: { click: function () { location.hash = '#search'; } } }, icon('search'));
   var list = h('div', { class: 'list' });
   var ptr = h('div', { class: 'ptr' }, h('span', { class: 'ptrt', text: 'Pull to refresh' }));
   var scroller = h('div', { class: 'scroll noover' }, ptr, list);
   screenEl.appendChild(h('div', { class: 'scr' },
-    h('header', { class: 'hdr' }, h('div', { class: 'row' }, h('h1', { text: 'Sessions' }), h('span', { class: 'hdrr' }, newBtn, h('span', { class: 'chip' }, chipDot, chipText))), line),
+    h('header', { class: 'hdr' }, h('div', { class: 'row' }, h('h1', { text: 'Sessions' }), h('span', { class: 'hdrr' }, searchBtn, newBtn, h('span', { class: 'chip' }, chipDot, chipText))), line),
     scroller));
   var last = '', deferred = false, justDragged = 0;
   function render() {
@@ -943,7 +946,7 @@ function detailScreen(r) {
   var thumbs = h('div', { class: 'thumbs' });
   var composer = h('div', { class: 'composer' }, quick, thumbs, h('div', { class: 'crow' }, attachBtn, h('div', { class: 'tbox' }, ta), micBtn, stopBtn, sendBtn, fileIn));
   var pending = [];
-  var canReply = true, lastSig = '', busy = false, alive = true;
+  var canReply = true, lastSig = '', busy = false, alive = true, archived = key.indexOf('archive:') === 0;
   // The live row: while the chat works (or for a minute after a reply, before the board catches
   // up) the server sends Claude Code's spinner line, and this screen polls every 1.5 s, else 3 s.
   var sentAt = 0, liveOn = false, lastLoad = 0, lastTool = '', openThinking = {};
@@ -1183,10 +1186,11 @@ function detailScreen(r) {
     var live = (Date.now() - sentAt < 60000 ? '&live=1' : '') + (fromIdx !== null ? '&from=' + fromIdx : '');
     return api('/m/api/session?key=' + encodeURIComponent(key) + live).then(function (x) {
       if (!alive) return;
-      if (x.status === 404) { toast0('That session has ended'); location.hash = '#sessions'; return; }
+      if (x.status === 404) { toast0(archived ? 'That chat is gone' : 'That session has ended'); location.hash = archived ? '#search' : '#sessions'; return; }
       if (!x.ok) return;
       if (x.json.session) { sess = x.json.session; markSeen(key, sess.last_active_at); }
       canReply = x.json.can_reply !== false;
+      if (x.json.archived) { archived = true; moreBtn.style.display = 'none'; talkBtn.style.display = 'none'; composer.style.display = 'none'; }
       lastMsgs = x.json.messages || [];
       histStart = typeof x.json.start === 'number' ? x.json.start : 0;
       reconcile(lastMsgs);
@@ -1322,7 +1326,7 @@ function detailScreen(r) {
 
   var dtop = h('div', { class: 'dtop' },
     h('header', { class: 'dhdr' },
-      h('button', { class: 'iconbtn dback', 'aria-label': 'Back to sessions', on: { click: function () { location.hash = '#sessions'; } } }, icon('back')),
+      h('button', { class: 'iconbtn dback', 'aria-label': key.indexOf('archive:') === 0 ? 'Back to search' : 'Back to sessions', on: { click: function () { location.hash = key.indexOf('archive:') === 0 ? '#search' : '#sessions'; } } }, icon('back')),
       h('div', { class: 'dtitle' }, title, sub), h('div', { class: 'gpill' }, talkBtn, moreBtn)),
     h('div', { class: 'band' }, chip, status, pane));
   var dscr = h('div', { class: 'scr dscr' }, dtop, scroller, dock, composer);
@@ -1871,8 +1875,72 @@ function wakeLoom(seq, btn, p) {
   });
 }
 
+// ---- search ----------------------------------------------------------------------
+// Chats from the board and the whole archive. "Smart" sends the words to Haiku on the Mac, which
+// picks the chat you describe. The last search is kept so Back from a chat returns to its results.
+var SEARCH = { q: '', smart: true, res: null };
+function searchScreen() {
+  var inp = h('input', { class: 'sinput', type: 'search', placeholder: 'Describe the chat you want', enterkeyhint: 'search', autocomplete: 'off', autocapitalize: 'off', 'aria-label': 'Search chats' });
+  inp.value = SEARCH.q;
+  var smartBtn = h('button', { class: 'btn stog', role: 'switch' });
+  var goBtn = h('button', { class: 'btn pri', text: 'Search' });
+  var out = h('div', { class: 'list' });
+  var scroller = h('div', { class: 'scroll noover' }, out);
+  var backBtn = h('button', { class: 'iconbtn dback', 'aria-label': 'Back to sessions', on: { click: function () { location.hash = '#sessions'; } } }, icon('back'));
+  screenEl.appendChild(h('div', { class: 'scr' },
+    h('header', { class: 'hdr' }, h('div', { class: 'row' }, h('div', { class: 'hl' }, backBtn, h('h1', { text: 'Search' })))),
+    h('div', { class: 'sbar' }, inp, goBtn),
+    h('div', { class: 'sopts' }, smartBtn, h('span', { class: 'shint', id: 'shint' })),
+    scroller));
+  var alive = true, seq = 0;
+  function paintToggle() {
+    smartBtn.setAttribute('aria-checked', SEARCH.smart ? 'true' : 'false');
+    smartBtn.textContent = SEARCH.smart ? '✦ Smart' : 'Keywords';
+    document.getElementById('shint').textContent = SEARCH.smart ? 'Describe it in plain words. Takes a few seconds.' : 'Matches words in titles and chat text.';
+  }
+  function paint() {
+    clear(out);
+    var r = SEARCH.res;
+    if (!r) return;
+    if (r.busy) { out.appendChild(h('div', { class: 'empty', text: SEARCH.smart ? 'Asking Claude…' : 'Searching…' })); return; }
+    if (r.error) { out.appendChild(h('div', { class: 'empty', text: r.error })); return; }
+    if (r.note) out.appendChild(h('div', { class: 'snote', text: r.note }));
+    if (!r.results.length) { out.appendChild(h('div', { class: 'empty', text: 'No chats found.' })); return; }
+    var card = h('div', { class: 'card' });
+    r.results.forEach(function (x) {
+      card.appendChild(h('button', { class: 'srow', 'data-key': x.key, on: { click: function () { location.hash = '#s=' + encodeURIComponent(x.key); } } },
+        h('span', { class: 'sbody' },
+          h('span', { class: 'sline' }, h('span', { class: 'stopic', text: x.title || x.session_id }), h('span', { class: 'sage', text: x.date ? shortDate(x.date) : '' })),
+          h('span', { class: 'smeta' }, x.project ? h('span', { class: 'pill', text: x.project }) : null, x.board ? h('span', { text: 'on your board' }) : null),
+          x.reason ? h('span', { class: 'stail why', text: x.reason }) : null,
+          x.snippet ? h('span', { class: 'stail', text: x.snippet }) : null)));
+    });
+    out.appendChild(card);
+  }
+  function run() {
+    var q = inp.value.trim();
+    SEARCH.q = q;
+    if (!q) { SEARCH.res = null; paint(); return; }
+    var mine = ++seq;
+    SEARCH.res = { busy: true };
+    paint();
+    inp.blur();
+    api('/m/api/search?smart=' + (SEARCH.smart ? '1' : '0') + '&q=' + encodeURIComponent(q)).then(function (x) {
+      if (!alive || mine !== seq) return;
+      SEARCH.res = x.ok ? { results: x.json.results || [], note: x.json.note || '' } : { error: errText(x, 'Search failed') };
+      paint();
+    });
+  }
+  smartBtn.addEventListener('click', function () { SEARCH.smart = !SEARCH.smart; paintToggle(); if (inp.value.trim()) run(); });
+  goBtn.addEventListener('click', run);
+  inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); run(); } });
+  paintToggle(); paint();
+  if (!SEARCH.res) setTimeout(function () { if (alive) inp.focus(); }, 50);
+  return { stop: function () { alive = false; seq++; } };
+}
+
 // ---- boot ------------------------------------------------------------------------
-var SCREENS = { sessions: sessionsScreen, detail: detailScreen, outbox: outboxScreen, settings: settingsScreen };
+var SCREENS = { sessions: sessionsScreen, search: searchScreen, detail: detailScreen, outbox: outboxScreen, settings: settingsScreen };
 function startApp() {
   buildShell();
   stopPollsOnly();

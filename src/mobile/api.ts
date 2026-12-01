@@ -23,6 +23,10 @@ import type Database from 'better-sqlite3';
 import { openDb as realOpenDb } from '../db.ts';
 import { userTurn, type InjectedSrc } from '../injected.ts';
 import { currentUpdateHost, updateApplyReply, updateCheckReply, updateStateReply, type UpdateHost, type UpdateReply } from '../routes/update.ts';
+import { searchArchive, type ArchiveResult } from '../findchat.ts';
+import { defaultRunner as defaultClaudeRunner, type ClaudeRunner } from '../analyzer.ts';
+import { getSetting } from '../settingsSchema.ts';
+import { ARCHIVE_KEY, boardRowsFrom, modelOpts, resolveArchived, runSearch } from './search.ts';
 import { listGroups, reorderGroups, setChatGroup, type GroupResult } from '../chatgroups.ts';
 
 // The phone's API (/m/api/*). The gate (src/routes/index.ts) has already checked
@@ -123,6 +127,12 @@ export interface MobileDeps {
   keeper(): KeeperLaunch | null;
   /** The desktop updater (routes/update.ts UpdateHost); null outside the Loom app. Tests stub it: never a real restart. */
   update(): UpdateHost | null;
+  /** find-chat over the whole archive (findchat.ts searchArchive). Tests inject a fake: never a real index. */
+  archive(q: string): Promise<ArchiveResult>;
+  /** Headless `claude -p` for smart search (analyzer.ts). Tests inject a fake: never a real model call. */
+  claude: ClaudeRunner;
+  /** Where archived transcripts live; tests point it at a temp folder. Undefined = ~/.claude/projects. */
+  projectsRoot?: string;
 }
 
 const unwired = (): never => {
@@ -161,6 +171,8 @@ let deps: MobileDeps = {
   wake: realWakeDeps,
   keeper: keeperLaunch,
   update: () => null,
+  archive: (q) => searchArchive(q),
+  claude: defaultClaudeRunner,
 };
 
 /** server.ts fills these in; tests pass fakes. Returns the previous set. */
@@ -760,7 +772,9 @@ async function launchAction(ctx: RouteCtx, retry: boolean): Promise<void> {
  *  even before the board's state catches up (a reply just sent, a chat busy but marked your turn). */
 async function getSession(ctx: RouteCtx): Promise<void> {
   me(ctx);
-  const c = findChat(ctx.url.searchParams.get('key'));
+  const key = ctx.url.searchParams.get('key');
+  if (typeof key === 'string' && key.startsWith(ARCHIVE_KEY)) return getArchived(ctx, key.slice(ARCHIVE_KEY.length));
+  const c = findChat(key);
   if (!c) return ctx.json(404, { ok: false, detail: 'no such live chat' });
   const can = c.agent === 'claude' && isClaudeCommand(paneCommand(c.live.pane_id));
   const mine = deps.drafts().filter((d) => d.session_id === c.session_id);
@@ -771,6 +785,42 @@ async function getSession(ctx: RouteCtx): Promise<void> {
   const fromQ = ctx.url.searchParams.get('from');
   const page = transcriptPage(c.agent, c.jsonl_path, fromQ !== null && /^\d+$/.test(fromQ) ? { from: Number(fromQ) } : {});
   ctx.json(200, { session, messages: page.messages, start: page.start, total: page.total, can_reply: can, drafts, live_status });
+}
+
+/** A chat that is not on the board, opened read-only from its transcript (found by session id, never by a path from the phone). */
+function getArchived(ctx: RouteCtx, sid: string): void {
+  let rows: ReturnType<typeof boardRowsFrom> = [];
+  try {
+    rows = deps.withDb(boardRowsFrom);
+  } catch {
+    /* no db: the transcript's own first line titles it */
+  }
+  const a = resolveArchived(sid, rows, deps.projectsRoot);
+  if (!a) return ctx.json(404, { ok: false, detail: 'no such archived chat' });
+  const fromQ = ctx.url.searchParams.get('from');
+  const page = transcriptPage('claude', a.jsonl_path, fromQ !== null && /^\d+$/.test(fromQ) ? { from: Number(fromQ) } : {});
+  const session = { key: ARCHIVE_KEY + sid, name: '', topic: a.title, stage: 'implementation', group: 'recent', project: a.project, last_active_at: a.last_active_at, tail: '', pane: '', drafts: 0 };
+  ctx.json(200, { session, messages: page.messages, start: page.start, total: page.total, can_reply: false, archived: true, drafts: [], live_status: null });
+}
+
+/** GET /m/api/search?q=&smart=0|1: board chats and the find-chat archive; smart asks Haiku which one the words describe. Never fails: a broken step degrades to plain results with a note. */
+async function searchChats(ctx: RouteCtx): Promise<void> {
+  me(ctx);
+  const q = (ctx.url.searchParams.get('q') ?? '').trim().slice(0, 500);
+  const smart = ctx.url.searchParams.get('smart') === '1';
+  let bin = '';
+  try {
+    bin = deps.withDb((db) => getSetting(db, 'claude_bin'));
+  } catch {
+    /* default claude */
+  }
+  const r = await runSearch(q, smart, {
+    boardRows: () => deps.withDb(boardRowsFrom),
+    archive: (x) => deps.archive(x),
+    claude: (p, o) => deps.claude(p, o),
+    claudeOpts: modelOpts(bin),
+  });
+  ctx.json(200, r);
 }
 
 /** Reply and interrupt: the chat must be live and its pane running Claude right now. */
@@ -1054,6 +1104,7 @@ export const MOBILE_ROUTES: RouteDef[] = [
   dv('GET', '/m/api/me', getMe),
   dv('GET', '/m/api/sessions', getSessions),
   dv('GET', '/m/api/session', getSession),
+  dv('GET', '/m/api/search', searchChats),
   dv('POST', '/m/api/reply', reply),
   dv('POST', '/m/api/image', uploadImage),
   dv('POST', '/m/api/interrupt', interrupt),

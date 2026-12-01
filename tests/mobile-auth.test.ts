@@ -853,3 +853,84 @@ describe('phone update routes', () => {
     expect(r.body).toEqual({ ok: false, detail: 'not writable' });
   });
 });
+
+describe('phone chat search', () => {
+  let cookie = '';
+  const ph = () => ({ ...JSON_BODY, ...tail, cookie: `loom_device=${cookie}` });
+  const SID = 'aaaa1111-2222-3333-4444-555566667777';
+  let root = '';
+  let prev: MobileDeps;
+  let prompts: string[] = [];
+  let claudeOut: string | Error = '{"results":[]}';
+  let archiveOut: { ok: true; results: unknown[] } | { ok: false; detail: string } = { ok: true, results: [] };
+  beforeAll(async () => {
+    cookie = (await pairDevice('Searcher')).cookie;
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-archive-'));
+    fs.mkdirSync(path.join(root, '-work-alpha'));
+    fs.writeFileSync(
+      path.join(root, '-work-alpha', `${SID}.jsonl`),
+      [
+        JSON.stringify({ type: 'user', cwd: '/work/alpha', timestamp: '2026-01-01T10:00:00.000Z', message: { role: 'user', content: 'rotate the signing keys' } }),
+        JSON.stringify({ type: 'assistant', timestamp: '2026-01-01T10:00:05.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'Rotated.' }] } }),
+      ].join('\n') + '\n',
+    );
+    prev = setMobileDeps({
+      projectsRoot: root,
+      archive: async () => archiveOut as never,
+      claude: async (p) => {
+        prompts.push(p);
+        if (claudeOut instanceof Error) throw claudeOut;
+        return claudeOut;
+      },
+    });
+  });
+  afterAll(() => { setMobileDeps(prev); });
+  beforeEach(() => {
+    prompts = [];
+    claudeOut = '{"results":[]}';
+    archiveOut = { ok: true, results: [{ session_id: SID, project_dir: '/work/alpha', jsonl_path: path.join(root, '-work-alpha', `${SID}.jsonl`), started_at: 1767261600, ended_at: 1767261605, message_count: 2, title: 'rotate the signing keys', snippet: 'signing keys', score: 3 }] };
+  });
+
+  it('refuses an unpaired phone', async () => {
+    expect((await raw('GET', '/m/api/search?q=x', { ...JSON_BODY, ...tail })).status).toBe(401);
+  });
+
+  it('plain mode returns archive hits with an archive key and never calls the model', async () => {
+    const r = await raw('GET', '/m/api/search?q=signing', ph());
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ ok: true, mode: 'plain', results: [{ key: `archive:${SID}`, project: 'alpha' }] });
+    expect(prompts).toEqual([]);
+  });
+
+  it('smart mode sends candidates to the model and returns its picks in order, with reasons', async () => {
+    claudeOut = `{"results":[{"id":"c1","reason":"it rotated the keys"}]}`;
+    const r = await raw('GET', '/m/api/search?q=' + encodeURIComponent('the one where we rotated keys') + '&smart=1', ph());
+    expect(r.body).toMatchObject({ mode: 'smart', results: [{ session_id: SID, reason: 'it rotated the keys' }] });
+    expect(prompts).toHaveLength(1);
+  });
+
+  it('smart mode degrades to plain results with a note when the model fails', async () => {
+    claudeOut = new Error('claude not found');
+    const r = await raw('GET', '/m/api/search?q=signing&smart=1', ph());
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ ok: true, mode: 'plain', results: [{ session_id: SID }] });
+    expect(String(r.body.note)).toMatch(/Smart search failed/);
+  });
+
+  it('a failing find-chat gives an empty list with a note, not an error', async () => {
+    archiveOut = { ok: false, detail: 'find-chat not installed' };
+    const r = await raw('GET', '/m/api/search?q=zzzzqqq', ph());
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ ok: true, results: [] });
+    expect(String(r.body.note)).toMatch(/find-chat not installed/);
+  });
+
+  it('opens an archived chat read-only by session id, and 404s anything else', async () => {
+    const r = await raw('GET', `/m/api/session?key=archive:${SID}`, ph());
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ can_reply: false, archived: true, session: { key: `archive:${SID}`, project: 'alpha' } });
+    expect((r.body.messages as unknown[]).length).toBe(2);
+    expect((await raw('GET', '/m/api/session?key=archive:../../etc/passwd', ph())).status).toBe(404);
+    expect((await raw('GET', '/m/api/session?key=archive:bbbb1111-2222-3333-4444-555566667777', ph())).status).toBe(404);
+  });
+});
