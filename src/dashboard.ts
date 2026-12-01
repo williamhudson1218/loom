@@ -8,6 +8,8 @@ import { CHAT_MENU_JS } from './chatmenu.ts';
 import { TERMDROP_JS } from './termdrop.ts';
 import { TERMWARM_JS } from './termwarm.ts';
 import { GROUPING_JS } from './grouping.ts';
+import { CHATTREE_JS } from './chattree.ts';
+import { chatParentMap } from './chatparents.ts';
 import { SIDESORT_JS } from './sidesort.ts';
 import { CLOSENAV_JS } from './closenav.ts';
 import { SIDESEARCH_JS } from './sidesearch.ts';
@@ -67,6 +69,7 @@ export interface ChatView {
   group?: { id: number; name: string } | null; // the sidebar group the chat was moved into
   pane_name?: string; // the last pane @name seen for this chat (live name wins client-side)
   done?: boolean; // ended by Send & close: off the board, still in All history
+  parent?: string; // '<agent>:<session id>' of the chat whose loom route new started this one (chat_parents)
 }
 
 export function toChatViews(db: Database.Database): ChatView[] {
@@ -85,6 +88,7 @@ export function toChatViews(db: Database.Database): ChatView[] {
     .all() as (ChatRow & { title_override: string | null; done_flag: number })[];
   const tagsByChat = chatTagMap(db);
   const groupByChat = chatGroupMap(db);
+  const parentByChat = chatParentMap(db);
   return rows.map((r) => ({
     agent: r.agent,
     session_id: r.session_id,
@@ -110,6 +114,7 @@ export function toChatViews(db: Database.Database): ChatView[] {
     tags: tagsByChat.get(`${r.agent}:${r.session_id}`) ?? [],
     group: groupByChat.get(`${r.agent}:${r.session_id}`) ?? null,
     pane_name: r.last_pane_name || '',
+    parent: parentByChat.get(`${r.agent}:${r.session_id}`) ?? '',
   }));
 }
 
@@ -811,6 +816,17 @@ ${GITMARK_CSS}
   .sgrp.dnd-after, .srow.dnd-after, .sidehint.dnd-after { box-shadow:inset 0 -2px 0 #5b7cfa; }
   .srow.sel { background:#1a2033; border-color:#34406a; }
   .srow.arch { opacity:.85; }
+  .srow.kid.d1 { margin-left:14px; }
+  .srow.kid.d2 { margin-left:28px; }
+  .srow.kid { border-left:2px solid #2a3350; }
+  .srow.dim { opacity:.55; }
+  .famcar { background:none; border:0; color:#8a90a2; cursor:pointer; padding:0 4px 0 0; font:inherit; font-size:11px; line-height:1; }
+  .famcar:hover { color:#e6e6e6; }
+  .chp.fam { background:#1b2a4d; color:#bcd0ff; }
+  .chp.fam.f-turn { background:#3a3014; color:#ffd479; }
+  .chp.fam.f-working { background:#14302a; color:#8fe0c0; }
+  .tkx .pchip { font-size:11px; color:#8aa0d8; cursor:pointer; }
+  .tkx .pchip:hover { text-decoration:underline; }
   .srow.age-today { background:#16150f; }
   .srow.age-yday { background:#1f1a0e; box-shadow:inset 3px 0 0 #6b5420; }
   .srow.age-old { background:#221316; box-shadow:inset 3px 0 0 #7a3236; }
@@ -1235,6 +1251,7 @@ ${CHAT_MENU_JS}
 ${TERMDROP_JS}
 ${TERMWARM_JS}
 ${GROUPING_JS}
+${CHATTREE_JS}
 ${SIDESORT_JS}
 ${CLOSENAV_JS}
 ${SIDESEARCH_JS}
@@ -1447,11 +1464,27 @@ function copyName(n){copyText(n,'Copied');}
 function subLine(c){const st=(flatList()&&!c.arch?'<span class="sstate '+dotCls(c)+'">'+esc(DOT_LABEL[dotCls(c)]||'')+'</span> ':'');const nm=c.arch?null:namedSub(c);
   if(!nm)return '<span class="ssub">'+st+rowSub(c)+'</span>';
   return '<span class="ssub named"">'+(st?'<span class="ssl">'+st.trim()+'&nbsp;</span>':'')+nm.html+'</span>';}
+// Parent/child nesting (chattree.ts). A chat started by another chat's loom route new carries c.parent
+// ('<agent>:<sid>'). FAM is rebuilt on every sidebarRows pass and holds the kids / depth / rollup of every
+// family drawn; a collapsed parent (remembered per parent in localStorage) hides its kids.
+var FAM, famCol=lsList('loom.famCollapsed');
+function famReset(){FAM={kids:{},depth:{},count:{},size:{},status:{},dim:{}};}
+famReset();
+const FAM_LABEL={turn:'your turn',working:'working',idle:'idle'};
+function famStatusOf(c){const d=dotCls(c);return d==='d-turn'?'turn':d==='d-working'?'working':'idle';}
+function famBuild(rows){const fm=nestFamilies(rows,{key:chatKey,parent:c=>c.parent||'',status:famStatusOf,live:isLive,urgency:c=>FAM_SECTION_URGENCY[statusGroupOf(c,GF)]||0,cmp:(a,b)=>(a.started_at||0)-(b.started_at||0)});
+  ['kids','depth','count','size','status','dim'].forEach(k=>Object.assign(FAM[k],fm[k]));return fm;}
+function famSum(rows){return rows.reduce((n,c)=>n+(FAM.size[chatKey(c)]||1),0);}
+function famCls(c){const k=chatKey(c),d=FAM.depth[k];return (d?' kid d'+d:'')+(FAM.dim[k]?' dim':'');}
+function famCaret(c){const k=chatKey(c);if(!FAM.kids[k])return '';const open=famCol.indexOf(k)<0;return '<button type="button" class="famcar" data-fam="'+esc(k)+'" aria-expanded="'+open+'" title="'+(open?'Collapse':'Expand')+' the chats started from this one">'+(open?'▾':'▸')+'</button>';}
+function famChip(c){const k=chatKey(c);if(!FAM.kids[k])return '';const n=FAM.count[k],s=FAM.status[k];return '<span class="chp fam f-'+s+'" title="'+n+' chat'+(n===1?'':'s')+' started from this one; most urgent: '+FAM_LABEL[s]+'">'+n+(s==='idle'?'':' · '+FAM_LABEL[s])+'</span>';}
+function famToggle(k){const i=famCol.indexOf(k);if(i<0)famCol.push(k);else famCol.splice(i,1);lsSet('loom.famCollapsed',JSON.stringify(famCol));render();}
+function srowTree(c){const k=chatKey(c);let h=srow(c);if(FAM.kids[k]&&famCol.indexOf(k)<0)h+=FAM.kids[k].map(srowTree).join('');return h;}
 function srow(c){const prn=chatPrNum(c);const a=c.arch?' data-jsonl="'+esc(c.arch.jsonl)+'"':'';
-const chips=(prn?'<span class="chp pr" title="'+esc(chatPrUrl(c))+'">PR #'+esc(prn)+'</span>':'')+(parkedOf(c)&&parkedOf(c).state==='replied'?'<span class="chp rp" title="'+esc(parkedOf(c).chip_tip||'someone replied in the thread')+'">'+esc(parkedOf(c).chip||'replied')+'</span>':'')+(c.arch?'':homeChipHtml(c))+(ownsSlack(c)?'<span class="chp sl">Slack'+(slackCountOf(c)>1?' '+slackCountOf(c):'')+'</span>':'')+(c.arch?'':rowTagChips(c))+(c.arch?'':actChip(c))+(c.arch?'':(draftsFor(c).length?'<span class="chp dr'+(draftsFor(c).every(d=>d.stale)?' stl" title="stale: '+esc(draftsFor(c)[0].stale_reason||''):'')+'">Draft</span>':'')+pipeCard(c)+shipCardChips(c));
-return '<div class="srow'+(isSel(c)?' sel':'')+(c.arch?' arch':'')+ageClass(c)+'" data-tour="row" role="button" tabindex="0" aria-haspopup="menu" data-sid="'+esc(c.session_id)+'" data-agent="'+esc(c.agent)+'"'+a+(c.arch?'':' draggable="true"')+'>'+
+const chips=famChip(c)+(prn?'<span class="chp pr" title="'+esc(chatPrUrl(c))+'">PR #'+esc(prn)+'</span>':'')+(parkedOf(c)&&parkedOf(c).state==='replied'?'<span class="chp rp" title="'+esc(parkedOf(c).chip_tip||'someone replied in the thread')+'">'+esc(parkedOf(c).chip||'replied')+'</span>':'')+(c.arch?'':homeChipHtml(c))+(ownsSlack(c)?'<span class="chp sl">Slack'+(slackCountOf(c)>1?' '+slackCountOf(c):'')+'</span>':'')+(c.arch?'':rowTagChips(c))+(c.arch?'':actChip(c))+(c.arch?'':(draftsFor(c).length?'<span class="chp dr'+(draftsFor(c).every(d=>d.stale)?' stl" title="stale: '+esc(draftsFor(c)[0].stale_reason||''):'')+'">Draft</span>':'')+pipeCard(c)+shipCardChips(c));
+return '<div class="srow'+(isSel(c)?' sel':'')+(c.arch?' arch':'')+famCls(c)+ageClass(c)+'" data-tour="row" role="button" tabindex="0" aria-haspopup="menu" data-sid="'+esc(c.session_id)+'" data-agent="'+esc(c.agent)+'"'+a+(c.arch?'':' draggable="true"')+'>'+
 '<span class="sdot '+dotCls(c)+'" title="'+esc(DOT_LABEL[dotCls(c)])+'"></span>'+
-'<span class="sbody"><span class="shead"><span class="stitle" title="'+esc(disp(c))+'">'+(c.arch?'':shipMark(c))+(c.provisional?'<span class="badge info" title="not indexed yet">new</span> ':'')+esc(disp(c))+'</span><span class="sage" title="'+esc(ageTip(c))+'">'+esc(agoShort(rowAgeMs(c)))+'</span></span>'+'<span class="sline">'+subLine(c)+(chips?'<span class="schips">'+chips+'</span>':'')+'</span></span></div>';}
+'<span class="sbody"><span class="shead"><span class="stitle" title="'+esc(disp(c))+'">'+famCaret(c)+(c.arch?'':shipMark(c))+(c.provisional?'<span class="badge info" title="not indexed yet">new</span> ':'')+esc(disp(c))+'</span><span class="sage" title="'+esc(ageTip(c))+'">'+esc(agoShort(rowAgeMs(c)))+'</span></span>'+'<span class="sline">'+subLine(c)+(chips?'<span class="schips">'+chips+'</span>':'')+'</span></span></div>';}
 // Tags: names live on each chat, colours in DATA.tags. Filter and group-by persist.
 function lsList(k){try{const v=JSON.parse(lsGet(k)||'[]');return Array.isArray(v)?v.map(String):[];}catch(e){return [];}}
 var tagSel=lsList('loom.tagFilter'), groupBy=lsGet('loom.groupBy')==='tag'?'tag':'status';
@@ -1478,22 +1511,24 @@ function orderRows(gk,gr,selKey){if(sortMode==='recent'&&tab!=='saved'){const wa
       const by={};gr.forEach(c=>{by[chatKey(c)]=c;});gr=out.map(k=>by[k]);lastOrder[gk]=out;}return gr;}
 // Stale chats leave the main list for their own last section (every sort mode, every grouping).
 function staleSection(stale,selKey){if(!stale.length||(onlyGroup&&onlyGroup!=='Stale'))return '';const gk='section:stale',closed=collapsed.indexOf(gk)>=0;
-  return '<div class="sgrp stalegrp'+(closed?' closed':'')+'" data-tour="group" role="button" tabindex="0" aria-expanded="'+!closed+'" data-gk="'+gk+'" data-gn="Stale" title="Chats idle since before yesterday. Click to collapse or expand."><span><span class="car">▾</span>Stale</span><span class="cnt">'+stale.length+'</span></div>'+(closed?'':orderRows(gk,stale,selKey).map(srow).join(''));}
+  return '<div class="sgrp stalegrp'+(closed?' closed':'')+'" data-tour="group" role="button" tabindex="0" aria-expanded="'+!closed+'" data-gk="'+gk+'" data-gn="Stale" title="Chats idle since before yesterday. Click to collapse or expand."><span><span class="car">▾</span>Stale</span><span class="cnt">'+famSum(stale)+'</span></div>'+(closed?'':orderRows(gk,stale,selKey).map(srowTree).join(''));}
 // User groups (chatgroups.ts) sit above the main list, each its own isolated instance: its
 // rows are ordered by the same comparator and the same orderRows hold as the main list, and a
 // chat in one stays there even when it goes stale (Stale only takes ungrouped chats).
-function userGroupSection(g,selKey){if(onlyGroup&&onlyGroup!==g.name)return '';const gk='ugrp:'+g.id,closed=collapsed.indexOf(gk)>=0;
-  return '<div class="sgrp ugrp'+(closed?' closed':'')+'" data-tour="group" role="button" tabindex="0" aria-expanded="'+!closed+'" data-gk="'+gk+'" data-gn="'+esc(g.name)+'" data-gid="'+g.id+'" draggable="true" title="Click to collapse or expand. Drag to reorder. Right-click to rename or delete the group."><span><span class="car">▾</span>'+esc(g.name)+'</span><span class="cnt">'+g.rows.length+'</span></div>'+(closed?'':(g.rows.length?orderRows(gk,g.rows,selKey).map(srow).join(''):'<p class="meta sidehint">Empty. Drag a chat here, or use Move to group.</p>'));}
-function sidebarRows(rows,noStale){let h=ghostRows();const selKey=sel?sel.agent+':'+sel.sid:'';let stale=[],hasUg=false;
+function userGroupSection(g,selKey){if(onlyGroup&&onlyGroup!==g.name)return '';const gk='ugrp:'+g.id,closed=collapsed.indexOf(gk)>=0,gfm=famBuild(g.rows);
+  return '<div class="sgrp ugrp'+(closed?' closed':'')+'" data-tour="group" role="button" tabindex="0" aria-expanded="'+!closed+'" data-gk="'+gk+'" data-gn="'+esc(g.name)+'" data-gid="'+g.id+'" draggable="true" title="Click to collapse or expand. Drag to reorder. Right-click to rename or delete the group."><span><span class="car">▾</span>'+esc(g.name)+'</span><span class="cnt">'+famSum(g.rows)+'</span></div>'+(closed?'':(g.rows.length?orderRows(gk,gfm.roots,selKey).map(srowTree).join(''):'<p class="meta sidehint">Empty. Drag a chat here, or use Move to group.</p>'));}
+function sidebarRows(rows,noStale){famReset();let h=ghostRows();const selKey=sel?sel.agent+':'+sel.sid:'';let stale=[],hasUg=false;
   if(!noStale&&tab==='board'){const q=$('#q');const narrowed=!!((q&&q.value)||$('#proj').value||tagSel.length||fDraft||fIssue||shipFilter!==null);
     const ug=splitUserGroups(rows,DATA.groups||[],c=>c.group?c.group.id:0,!narrowed);rows=ug.rest;hasUg=ug.groups.length>0;h+=ug.groups.map(g=>userGroupSection(g,selKey)).join('');}
-  if(!noStale&&tab==='board'){const sp=splitStale(rows,chatKey,fresh,staleSeen,pointerIn,Date.now());if(sp.moved)pendingReorder=true;staleSeen=sp.next;rows=sp.main;stale=sp.stale;}
-  (flatList()?[{name:'Chats',tag:'',rows:rows,flat:!hasUg}]:groupChats(rows,groupBy,GF)).forEach(g=>{const gk=groupBy+':'+g.name;if(onlyGroup&&onlyGroup!==g.name)return;
+  // Families first: a family is one unit for staleness and for its section (the most urgent member decides).
+  const fm=famBuild(rows),famFresh=c=>fm.kids[chatKey(c)]?Math.max.apply(null,famFlatten(fm,c,chatKey).map(fresh)):fresh(c);rows=fm.roots;
+  if(!noStale&&tab==='board'){const sp=splitStale(rows,chatKey,famFresh,staleSeen,pointerIn,Date.now());if(sp.moved)pendingReorder=true;staleSeen=sp.next;rows=sp.main;stale=sp.stale;}
+  (flatList()?[{name:'Chats',tag:'',rows:rows,flat:!hasUg}]:groupChats(rows,groupBy,famFacade(GF,fm,chatKey))).forEach(g=>{const gk=groupBy+':'+g.name;if(onlyGroup&&onlyGroup!==g.name)return;
     let gr=g.rows;if(hasUg&&flatList()&&!gr.length)return;
     gr=orderRows(gk,gr,selKey);
     const closed=collapsed.indexOf(gk)>=0;
-    if(g.flat){h+=gr.map(srow).join('');return;}
-    h+='<div class="sgrp'+(closed?' closed':'')+'" data-tour="group" role="button" tabindex="0" aria-expanded="'+!closed+'" data-gk="'+esc(gk)+'" data-gn="'+esc(g.name)+'" title="Click to collapse or expand. Alt-click to show only this group."><span><span class="car">▾</span>'+(g.tag?'<span class="tgdot" style="background:'+tagColor(g.tag)+'"></span>':'')+esc(g.name)+'</span><span class="cnt">'+g.rows.length+'</span></div>'+(closed?'':gr.map(srow).join(''));});
+    if(g.flat){h+=gr.map(srowTree).join('');return;}
+    h+='<div class="sgrp'+(closed?' closed':'')+'" data-tour="group" role="button" tabindex="0" aria-expanded="'+!closed+'" data-gk="'+esc(gk)+'" data-gn="'+esc(g.name)+'" title="Click to collapse or expand. Alt-click to show only this group."><span><span class="car">▾</span>'+(g.tag?'<span class="tgdot" style="background:'+tagColor(g.tag)+'"></span>':'')+esc(g.name)+'</span><span class="cnt">'+famSum(g.rows)+'</span></div>'+(closed?'':gr.map(srowTree).join(''));});
   return h+staleSection(stale,selKey);}
 // Placeholder rows for launches whose chat is not on the board yet.
 function ghostRows(){if(tab!=='board')return '';const L=DATA.launches||[];return L.filter(g=>g.status==='failed'||!DATA.chats.some(c=>{const x=DATA.live[chatKey(c)];return x&&x.pane_id===g.pane_id&&c.last_active_at>=g.at-5000;})).map(g=>{const t=esc((g.prompt||'').split(NL)[0].slice(0,90)||'New thread');
@@ -1507,7 +1542,7 @@ function rowChat(r){if(r.classList.contains('ghost'))return null;if(r.dataset.js
 function wireSidebar(){const sl=$('#sidelist');
   $('#list').addEventListener('click',e=>{const r=e.target.closest('.tsrow');if(r)selectTerminal(r.dataset.term,r.dataset.win);});
   $('#list').addEventListener('keydown',e=>{const r=e.target.closest&&e.target.closest('.tsrow');if(r&&e.key==='Enter'){e.preventDefault();selectTerminal(r.dataset.term,r.dataset.win);}});
-  sl.addEventListener('click',e=>{const la=e.target.closest('[data-lact]');if(la){e.stopPropagation();const row=la.closest('[data-lid]');if(row)launchAct(la.dataset.lact,row.dataset.lid,la);return;}const hm=e.target.closest('[data-home]');if(hm){e.stopPropagation();testOpen(hm.dataset.home);return;}const cn=e.target.closest('[data-copyname]');if(cn){e.stopPropagation();copyName(cn.dataset.copyname);return;}const r=e.target.closest('.srow[data-sid]');if(!r||e.target.closest('button,a'))return;const c=rowChat(r);if(c)selectChat(c.session_id,c.agent,c.arch||null);});
+  sl.addEventListener('click',e=>{const la=e.target.closest('[data-lact]');if(la){e.stopPropagation();const row=la.closest('[data-lid]');if(row)launchAct(la.dataset.lact,row.dataset.lid,la);return;}const hm=e.target.closest('[data-home]');if(hm){e.stopPropagation();testOpen(hm.dataset.home);return;}const cn=e.target.closest('[data-copyname]');if(cn){e.stopPropagation();copyName(cn.dataset.copyname);return;}const fc=e.target.closest('[data-fam]');if(fc){e.stopPropagation();famToggle(fc.dataset.fam);return;}const r=e.target.closest('.srow[data-sid]');if(!r||e.target.closest('button,a'))return;const c=rowChat(r);if(c)selectChat(c.session_id,c.agent,c.arch||null);});
   sl.addEventListener('keydown',e=>{if(e.key!=='Enter'&&e.key!==' ')return;const r=e.target.closest&&e.target.closest('.srow[data-sid]');if(!r||e.target!==r)return;e.preventDefault();const c=rowChat(r);if(c)selectChat(c.session_id,c.agent,c.arch||null);});
   sl.addEventListener('contextmenu',e=>{const gh=e.target.closest('.sgrp[data-gid]');if(gh){const g=(DATA.groups||[]).find(x=>String(x.id)===gh.dataset.gid);if(g){e.preventDefault();openGroupCtx(g,e.clientX,e.clientY);}return;}const r=e.target.closest('.srow[data-sid]');if(!r)return;const c=rowChat(r);if(!c)return;e.preventDefault();openCtx(c,e.clientX,e.clientY,null);});wireDnd(sl);}
 // Drag and drop (HTML5). A chat row dropped anywhere in a group's section moves into it, in the
@@ -2122,6 +2157,7 @@ function adisp(h){const t=(h.title||h.snippet||'Untitled').trim();return t.lengt
 // select into the main area on the Transcript tab, where Resume / Branch live.
 function archChat(h){const pname=(h.project_dir||'').split('/').filter(Boolean).pop()||'unknown';return {agent:'claude',session_id:h.session_id,project:pname,project_dir:h.project_dir||'',jsonl_path:h.jsonl_path,title:h.title||h.snippet||'',claude_auto_title:'',pr_url:'',overview:'',state:'',breakdown:[],first_message:h.snippet||'',message_count:h.message_count,started_at:0,last_active_at:h.ended_at,last_turn_at:0,activity:{},summary_pending:false,saved:false,saved_at:0,arch:{jsonl:h.jsonl_path,proj:h.project_dir||'',title:h.title||''}};}
 function renderArchive(){const box=$('#archive');if(!SPLIT||!searchActive()){box.innerHTML='';return;}const q=$('#q').value.trim();const cur=archQuery===q;
+  famReset();
   const rowsHtml=SPLIT.archivedBoard.map(srow).join('')+(cur&&archState==='results'?SPLIT.archiveHits.map(h=>srow(archChat(h))).join(''):'');
   const n=SPLIT.archivedBoard.length+(cur&&archState==='results'?SPLIT.archiveHits.length:0);
   let note='';if(archiveWanted(q)&&DATA.archiveSearch!==false){if(!cur||archState==='searching')note='<p class="meta sidehint">searching all history…</p>';else if(archState==='error')note='<p class="meta sidehint">'+esc(archErr)+'</p>';}
@@ -2381,6 +2417,9 @@ function kbCol(c){var L=DATA.live[chatKey(c)];if(!L)return 'done';var s=L.stage|
   if(st(c)==='waiting_on_user'||s==='thread')return 'needsYou';
   return stage;}
 function kbCount(){return boardBase().filter(function(c){var k=kbCol(c);return k==='needsYou'||k==='blocked';}).length;}
+// A chat started by another chat's loom route new: a chip naming the parent (its pane name, else its title) that opens it.
+function parentChip(c){const pk=c.parent;if(!pk)return '';const P=DATA.chats.find(x=>chatKey(x)===pk);if(!P)return '';const L=DATA.live[pk];const nm=(L&&L.name)||disp(P);
+  return '<div><span class="pchip" data-psid="'+esc(P.session_id)+'" data-pagent="'+esc(P.agent)+'" title="Started from '+esc(disp(P))+'. Click to open it.">↑ '+esc(nm.length>40?nm.slice(0,40)+'…':nm)+'</span></div>';}
 function kbCard(c){var k=chatKey(c),L=DATA.live[k],col=kbCol(c),W=isWorking(c);var ago=agoShort(fresh(c));
   var g=W?['w','~','working '+ago]:col==='needsYou'?['y','●','your turn '+ago]:col==='blocked'?['b','‖','waiting on someone '+ago]:L?['i','◦','idle '+ago]:['r','×','ended '+rel(fresh(c))];
   var tail=(col==='needsYou'||col==='blocked')?TAILS[k]:'';
@@ -2391,7 +2430,7 @@ function kbCard(c){var k=chatKey(c),L=DATA.live[k],col=kbCol(c),W=isWorking(c);v
   var on=sel&&sel.sid===c.session_id&&sel.agent===c.agent;
   return '<button class="tk'+cls+(on?' sel':'')+'" data-sid="'+esc(c.session_id)+'" data-agent="'+esc(c.agent)+'">'+
     '<div class="tkh"><span class="lbl" style="'+pcolor(c.project)+'">'+esc(c.project)+'</span>'+(L&&L.name?'<span class="num">'+esc(L.name)+'</span>':'')+'<span class="age">'+esc(ago)+'</span></div>'+
-    '<div class="ttl">'+esc(disp(c))+'</div>'+
+    '<div class="ttl">'+esc(disp(c))+'</div>'+parentChip(c)+
     '<div class="who"><span class="g '+g[0]+'">'+g[1]+'</span><span class="pn">'+esc(g[2])+(L?' · '+esc(L.tmux_session)+':'+esc(L.pane_index):'')+'</span></div>'+asked+pr+'</button>';}
 function kbTails(rows){var keys=rows.filter(function(c){var k=kbCol(c);return k==='needsYou'||k==='blocked';}).map(chatKey);
   if(!keys.length)return;if(Date.now()-tailsAt<15000&&!keys.some(function(k){return !(k in TAILS);}))return;tailsAt=Date.now();
@@ -2408,6 +2447,7 @@ function renderKanban(rows){KB_ROWS=rows;var box=$('#kanban');var by={};KB_COLS.
     return '<div class="col c-'+k+(wait?' wait':'')+'"><div class="colhd"><span class="colnm">'+KB_NAME[k]+'</span><span class="colct">'+by[k].length+'</span></div>'+
       (by[k].map(kbCard).join('')||'<div class="tkempty">'+(KB_EMPTY[k]||'Nothing here.')+'</div>')+'</div>';}).join('');
   box.querySelectorAll('.tk[data-sid]').forEach(function(el){el.onclick=function(){openInBoard(el.dataset.sid,el.dataset.agent);};});
+  box.querySelectorAll('.pchip[data-psid]').forEach(function(el){el.onclick=function(e){e.stopPropagation();openInBoard(el.dataset.psid,el.dataset.pagent);};});
   kbTails(rows);}
 // ---- Detail panel ------------------------------------------------------------
 // Clicking a card selects it and fills the sticky right column. Everything cheap

@@ -28,6 +28,19 @@ describe('ansiQuote', () => {
   });
 });
 
+describe('fresh launch command with a parent', () => {
+  const base = { projectDir: '/p', sessionId: '', sourceAgent: 'claude', selectedAgent: 'claude', fresh: true, prompt: 'go' } as const;
+  it('types LOOM_PARENT before the agent', () => {
+    expect(buildLaunchCommand({ ...base, parent: 'claude:5e1f-77' }, LEGACY)).toBe("cd '/p' && LOOM_PARENT=claude:5e1f-77 claude --dangerously-skip-permissions $'go'");
+    expect(buildLaunchCommand({ ...base, sourceAgent: 'codex', selectedAgent: 'codex', parent: 'codex:abc' }, LEGACY)).toBe("cd '/p' && LOOM_PARENT=codex:abc codex $'go'");
+  });
+  it('never types a parent that is not a plain agent:id', () => {
+    for (const bad of ['', 'x', 'claude:a b', 'claude:$(id)', 'claude:a;b', "claude:a'b", 'gpt:abc', 'claude:', 'claude:-x', 'claude:a\nb']) {
+      expect(buildLaunchCommand({ ...base, parent: bad }, LEGACY)).toBe("cd '/p' && claude --dangerously-skip-permissions $'go'");
+    }
+  });
+});
+
 describe('fresh launch command', () => {
   it('passes the prompt as the agent’s CLI argument', () => {
     expect(buildLaunchCommand({ projectDir: '/p q', sessionId: '', sourceAgent: 'claude', selectedAgent: 'claude', fresh: true, prompt: 'say hi\nand stop' }, LEGACY))
@@ -219,6 +232,16 @@ describe('launch confirmation', () => {
     const r = startThread(mk(), w.run, { launch: () => ({ ok: true, detail: 'started' }), ready: () => true });
     return { r, recentLaunches, w };
   };
+
+  it('startThread hands the parent to the launcher, and drops a bad one', async () => {
+    const { startThread } = await import('../src/newthread.ts');
+    const seen: (string | undefined)[] = [];
+    const run = world('zsh').run;
+    const launch = (o: { parent?: string }) => (seen.push(o.parent), { ok: true, detail: 'started' });
+    startThread(mk({ prompt: 'kid', parent: 'claude:abc-1' }), run, { launch, ready: () => true });
+    startThread(mk({ prompt: 'bad', parent: 'claude:a;b' }), run, { launch, ready: () => true });
+    expect(seen).toEqual(['claude:abc-1', undefined]);
+  });
 
   it('startThreadAsync waits for the shell without blocking, and types nothing into a shell that never came up', async () => {
     const { startThreadAsync } = await import('../src/newthread.ts');

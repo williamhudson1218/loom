@@ -110,7 +110,7 @@ describe('sidebar wiring', () => {
   const html = renderDashboard([], 1000, {}, 'claude', [], [], '', null, [], {}, [{ id: 1, name: 'Billing', count: 0 }]);
   it('embeds the group list and renders user groups through the shared ordering and collapse code', () => {
     expect(html).toContain('"groups":[{"id":1,"name":"Billing","count":0}]');
-    expect(html).toContain("orderRows(gk,g.rows,selKey)");
+    expect(html).toContain("orderRows(gk,gfm.roots,selKey)");
     expect(html).toContain("'ugrp:'+g.id");
   });
   it('keeps Stale to ungrouped chats: the stale split runs on what the groups left over', () => {

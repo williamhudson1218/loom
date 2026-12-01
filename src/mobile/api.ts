@@ -27,6 +27,7 @@ import { searchArchive, type ArchiveResult } from '../findchat.ts';
 import { defaultRunner as defaultClaudeRunner, type ClaudeRunner } from '../analyzer.ts';
 import { getSetting } from '../settingsSchema.ts';
 import { ARCHIVE_KEY, boardRowsFrom, modelOpts, resolveArchived, runSearch } from './search.ts';
+import { famFlatten, nestFamilies, type Families } from '../chattree.ts';
 import { listGroups, reorderGroups, setChatGroup, type GroupResult } from '../chatgroups.ts';
 
 // The phone's API (/m/api/*). The gate (src/routes/index.ts) has already checked
@@ -55,6 +56,8 @@ export interface MobileChat {
   parked?: '' | 'waiting' | 'replied';
   /** The sidebar group the chat was moved into (chatgroups.ts). */
   group?: { id: number; name: string } | null;
+  /** '<agent>:<session id>' of the chat that started this one with `loom route new` (chat_parents). */
+  parent?: string;
 }
 
 export interface SidebarGroup {
@@ -351,7 +354,14 @@ export function sessionRow(c: MobileChat, tail: string, topics: Map<string, stri
   };
 }
 
-export type SessionRow = ReturnType<typeof sessionRow> & { stale?: boolean };
+/** A row's place in a family (src/chattree.ts): its parent's key, nesting level (0-2) and, for a parent, how many chats sit under it and the most urgent of them. */
+export interface FamilyInfo {
+  parent: string;
+  depth: number;
+  kids: number;
+  kid_status: '' | 'turn' | 'working' | 'idle';
+}
+export type SessionRow = ReturnType<typeof sessionRow> & { stale?: boolean } & Partial<FamilyInfo>;
 export interface SessionSection {
   key: string;
   name: string;
@@ -402,11 +412,40 @@ export function sessionsPayload(
   const byGroup = new Map<number, SessionRow[]>(groups.map((g) => [g.id, []]));
   const recent: SessionRow[] = [];
   const stale: SessionRow[] = [];
-  for (const r of rows) {
-    const old = isStaleAge(fresh(r.c), now);
-    const row = { ...sessionRow(r.c, r.st === 'working' ? '' : tail(r.c), topics, nDrafts.get(r.c.session_id) ?? 0), stale: old };
-    const g = r.c.group?.id ? byGroup.get(r.c.group.id) : undefined;
-    (g ?? (old ? stale : recent)).push(row);
+  type Item = { c: MobileChat; st: Status; key: string; row: SessionRow };
+  const items: Item[] = rows.map((r) => ({ ...r, row: { ...sessionRow(r.c, r.st === 'working' ? '' : tail(r.c), topics, nDrafts.get(r.c.session_id) ?? 0), stale: isStaleAge(fresh(r.c), now) } }));
+  // Chats a chat started nest under it, within one section (a user group is the user's own choice, so a
+  // family can span them); an ungrouped family goes to Recent unless every member is stale.
+  const nest = (list: Item[]): { out: Item[]; fam: Families<Item> } => {
+    const fam = nestFamilies(list, {
+      key: (i) => i.key, parent: (i) => i.c.parent ?? '', live: () => true,
+      status: (i) => (i.st === 'turn' ? 'turn' : i.st === 'working' ? 'working' : 'idle'), urgency: () => 0,
+      cmp: (a, b) => fresh(a.c) - fresh(b.c) || (a.key < b.key ? -1 : 1),
+    });
+    const out: Item[] = [];
+    for (const root of fam.roots) {
+      for (const i of famFlatten(fam, root, (x: Item) => x.key)) {
+        const k = i.key;
+        i.row = { ...i.row, parent: fam.depth[k] ? i.c.parent ?? '' : '', depth: fam.depth[k] ?? 0, kids: fam.count[k] ?? 0, kid_status: fam.status[k] ?? '' };
+        out.push(i);
+      }
+    }
+    return { out, fam };
+  };
+  const grouped = new Map<number, Item[]>(groups.map((g) => [g.id, []]));
+  const free: Item[] = [];
+  for (const i of items) {
+    const g = i.c.group?.id ? grouped.get(i.c.group.id) : undefined;
+    (g ?? free).push(i);
+  }
+  for (const [gid, list] of grouped) byGroup.set(gid, nest(list).out.map((i) => i.row));
+  const { out: freeOut, fam } = nest(free);
+  const famAge = new Map<string, boolean>(); // root key -> every member stale
+  for (const root of fam.roots) famAge.set(root.key, famFlatten(fam, root, (x: Item) => x.key).every((i) => i.row.stale));
+  let cur = '';
+  for (const i of freeOut) {
+    if (!fam.depth[i.key]) cur = i.key;
+    (famAge.get(cur) ? stale : recent).push(i.row);
   }
   const sections: SessionSection[] = groups.map((g) => ({ key: `g:${g.id}`, name: g.name, kind: 'group', group_id: g.id, sessions: byGroup.get(g.id)! }));
   if (recent.length) sections.push({ key: 'recent', name: 'Recent', kind: 'list', sessions: recent });

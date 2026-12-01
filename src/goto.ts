@@ -1,6 +1,7 @@
 import { isViewSession, paneHome, tmux } from './tmux.ts';
 import type { Agent } from './types.ts';
 import { recordPlacement } from './placements.ts';
+import { parentEnv } from './chatparents.ts';
 import { RESUME_FULL_ENV, ansiQuote, claudeCommand, promptArg, shq, type LaunchSettings } from './launch.ts';
 import { currentTerminal, jumpWith, realJumpDeps, type GotoResult, type JumpDeps, type TerminalKind } from './terminal.ts';
 
@@ -114,6 +115,9 @@ export interface LaunchInput {
   // passed as the agent's CLI argument rather than typed at its composer.
   fresh?: boolean;
   prompt?: string;
+  // '<agent>:<session id>' of the chat that started this one: typed as LOOM_PARENT=... before the agent so
+  // the placement hook can file the new chat under it. Re-validated here, since it lands in a shell command.
+  parent?: string;
 }
 
 export interface LaunchInPaneInput extends LaunchInput {
@@ -127,13 +131,15 @@ const PANE_INFO_SEP = '~|LOOM|~';
 export function buildLaunchCommand(input: LaunchInput, settings?: LaunchSettings): string {
   const cd = `cd ${shq(input.projectDir)} && `;
   if (input.fresh) {
+    const env = parentEnv(input.parent) ? `LOOM_PARENT=${parentEnv(input.parent)} ` : '';
     if (input.selectedAgent === 'codex') {
       const arg = input.prompt?.trim() ? ' ' + promptArg(input.prompt) : '';
-      return cd + `codex${arg}`;
+      return cd + `${env}codex${arg}`;
     }
     // A fresh Claude chat can be given its session id up front (--session-id), so
     // whoever starts it knows which transcript is theirs before it exists.
-    return claudeCommand({ kind: 'chat', dir: input.projectDir, sid: input.sessionId, prompt: input.prompt }, settings);
+    const cmd = claudeCommand({ kind: 'chat', dir: input.projectDir, sid: input.sessionId, prompt: input.prompt }, settings);
+    return env && cmd.startsWith(cd) ? cd + env + cmd.slice(cd.length) : cmd;
   }
   // Native session ids are agent-specific. Cross-agent handoff starts a clean
   // session, so an id from the source agent can never be passed accidentally.

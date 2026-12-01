@@ -69,7 +69,7 @@ describe('dashboard wiring', () => {
   const src = readFileSync(new URL('../src/dashboard.ts', import.meta.url), 'utf8');
   it('the row tint and the section share the one rule', () => {
     expect(src).toMatch(/isStaleAge\(t,now\)\?' age-old'/);
-    expect(src).toContain('splitStale(rows,chatKey,fresh,staleSeen');
+    expect(src).toContain('splitStale(rows,chatKey,famFresh,staleSeen');
   });
   it('the Stale header persists collapse in the existing grpCollapsed pref', () => {
     expect(src).toContain("const gk='section:stale',closed=collapsed.indexOf(gk)>=0");

@@ -62,9 +62,14 @@ sys.exit(0 if isinstance(v, str) and v.strip() else 1)' "$LOOM_DIR/plugin-state.
 fi
 mkdir -p "$LOOM_DIR" 2>/dev/null
 OUT="$LOOM_DIR/placements.jsonl"
-python3 -c 'import json,sys,time
-print(json.dumps({"agent":sys.argv[7],"session_id":sys.argv[1],"pane_id":sys.argv[2],"tmux_session":sys.argv[3],
-  "window_index":sys.argv[4],"pane_index":sys.argv[5],"cwd":sys.argv[6],"ts":int(time.time())}))' \
-  "$SID" "$TMUX_PANE" "$TS" "$WI" "$PI" "$CWD" "$AGENT" >> "$OUT" 2>/dev/null
+# LOOM_PARENT=<agent>:<session id> is set on a chat that another chat started with `loom route new`;
+# it is recorded (when well-formed) so Loom can nest the chat under its parent.
+python3 -c 'import json,re,sys,time
+d = {"agent":sys.argv[7],"session_id":sys.argv[1],"pane_id":sys.argv[2],"tmux_session":sys.argv[3],
+  "window_index":sys.argv[4],"pane_index":sys.argv[5],"cwd":sys.argv[6],"ts":int(time.time())}
+if re.fullmatch(r"(claude|codex):[A-Za-z0-9][A-Za-z0-9_-]{0,63}", sys.argv[8]):
+    d["parent"] = sys.argv[8]
+print(json.dumps(d))' \
+  "$SID" "$TMUX_PANE" "$TS" "$WI" "$PI" "$CWD" "$AGENT" "${LOOM_PARENT:-}" >> "$OUT" 2>/dev/null
 
 exit 0

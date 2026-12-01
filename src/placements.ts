@@ -25,6 +25,8 @@ export interface Placement {
   pane_index: string;
   cwd: string;
   ts: number;
+  /** '<agent>:<session id>' of the chat that started this one with `loom route new` (LOOM_PARENT). */
+  parent?: string;
 }
 
 // Key for an agent-less legacy row: distinct from either agent's key so a legacy

@@ -162,7 +162,7 @@ describe('/api/cli reads', () => {
   });
 });
 
-const started: { prompt: string; projectDir: string; lane: string }[] = [];
+const started: { prompt: string; projectDir: string; lane: string; parent?: string }[] = [];
 
 describe('/api/cli/route/new', () => {
   it('starts a chat in the project with the prompt, and says where', async () => {
@@ -170,6 +170,15 @@ describe('/api/cli/route/new', () => {
     const r = await call('POST', '/api/cli/route/new', { prompt: '  Read brief.md  ', project: '/tmp/a', lane: 'tp' });
     expect(r).toMatchObject({ status: 200, body: { ok: true, pane_id: '%7', where: 'loom-a:1.2' } });
     expect(started).toEqual([{ prompt: 'Read brief.md', projectDir: '/tmp/a', lane: 'tp' }]);
+  });
+
+  it('passes the calling chat as the parent, and drops one that is not a plain id', async () => {
+    started.length = 0;
+    await call('POST', '/api/cli/route/new', { prompt: 'p', project: '/tmp/a', parent_agent: 'claude', parent_session: '5e1f-77' });
+    await call('POST', '/api/cli/route/new', { prompt: 'p', project: '/tmp/a', parent_agent: 'claude', parent_session: 'x; rm -rf ~' });
+    await call('POST', '/api/cli/route/new', { prompt: 'p', project: '/tmp/a', parent_agent: 'gpt', parent_session: 'abc' });
+    await call('POST', '/api/cli/route/new', { prompt: 'p', project: '/tmp/a' });
+    expect(started.map((s) => s.parent)).toEqual(['claude:5e1f-77', undefined, undefined, undefined]);
   });
 
   it('refuses an empty prompt, a missing or relative project, and an over-long prompt', async () => {

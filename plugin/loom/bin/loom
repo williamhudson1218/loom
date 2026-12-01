@@ -1083,7 +1083,13 @@ def route_new(args):
     if not os.path.isdir(project):
         die("no such project directory: %s" % project, 2)
     try:
-        r = c.http("POST", "/api/cli/route/new", {"prompt": prompt, "project": project, "lane": lane}, timeout=60.0)
+        body = {"prompt": prompt, "project": project, "lane": lane}
+        sid = c.session_id()
+        if sid:
+            # Who is starting it: Loom files the new chat under this one.
+            body["parent_agent"] = c.session_agent()
+            body["parent_session"] = sid
+        r = c.http("POST", "/api/cli/route/new", body, timeout=60.0)
         print(r.get("detail") or "started")
         if r.get("pane_id"):
             print("pane %s; message it with: loom route send <its name> <text>  (loom route list shows the name)" % r["pane_id"])
@@ -1094,10 +1100,18 @@ def route_new(args):
         # An older Loom without the route answers 404: fall back to a detached loom-* session.
         if getattr(e, "status", None) != 404:
             die(str(e), 4)
-    route_new_tmux(prompt, project)
+    route_new_tmux(prompt, project, parent_ref())
 
 
-def route_new_tmux(prompt, project):
+def parent_ref():
+    """'<agent>:<session id>' of the calling chat for LOOM_PARENT, or '' when there is none or it is not a safe value."""
+    sid = c.session_id()
+    if not sid or not re.match(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", sid):
+        return ""
+    return "%s:%s" % (c.session_agent(), sid)
+
+
+def route_new_tmux(prompt, project, parent=""):
     """Fallback for a Loom without /api/cli/route/new: a detached `loom-new-<n>` tmux
     session in the project with Claude started on the prompt. The loom- prefix is
     what Loom indexes (and what its layout snapshot keeps)."""
@@ -1111,7 +1125,8 @@ def route_new_tmux(prompt, project):
         subprocess.run(["tmux", "new-session", "-d", "-s", base, "-c", project], check=True, timeout=10)
         pane = subprocess.run(["tmux", "display", "-p", "-t", base, "#{pane_id}"], capture_output=True, text=True, timeout=5).stdout.strip()
         # The prompt rides in a file so no shell quoting touches it.
-        subprocess.run(["tmux", "send-keys", "-t", pane, "-l", "claude \"$(cat %s)\"" % shlex.quote(pfile)], check=True, timeout=5)
+        env = ("LOOM_PARENT=%s " % parent) if parent else ""
+        subprocess.run(["tmux", "send-keys", "-t", pane, "-l", env + "claude \"$(cat %s)\"" % shlex.quote(pfile)], check=True, timeout=5)
         subprocess.run(["tmux", "send-keys", "-t", pane, "Enter"], check=True, timeout=5)
     except Exception as e:
         die("tmux launch failed: %s" % e, 4)

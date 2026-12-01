@@ -619,6 +619,11 @@ function moveSheet(key, cur) {
     sheet.appendChild(h('div', { class: 'ro' }, h('button', { class: 'btn big', text: 'Cancel', on: { click: close } })));
   });
 }
+// A parent shows how many chats it started and the most urgent of them (chat_parents, src/chattree.ts).
+function kidChip(s) {
+  var lbl = s.kid_status === 'turn' ? ' · your turn' : s.kid_status === 'working' ? ' · working' : '';
+  return h('span', { class: 'kidct' + (s.kid_status === 'turn' ? ' turn' : ''), title: s.kids + (s.kids === 1 ? ' chat' : ' chats') + ' started from this one', text: String(s.kids) + lbl });
+}
 // Collapsed sections, per phone: user groups by id (a rename keeps it), status sections by name.
 var COLLAPSE_KEY = 'loom.m.collapsed';
 function collapsedMap() { try { var v = JSON.parse(ls(COLLAPSE_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } }
@@ -706,14 +711,14 @@ function sessionsScreen() {
         var card = h('div', { class: 'card' });
         if (!items.length) card.appendChild(h('div', { class: 'gempty', text: 'Empty. Hold a chat and drag it here.' }));
         items.forEach(function (s) {
-          var rowEl = h('button', { class: 'srow', 'data-key': s.key, on: { click: function () {
+          var rowEl = h('button', { class: 'srow' + (s.depth ? ' kid d' + s.depth : ''), 'data-key': s.key, on: { click: function () {
             if (Date.now() - justDragged < 600) return;
             if (SW) { swipeShut(); return; } // a tap with a row swiped open only closes the swipe
             location.hash = '#s=' + encodeURIComponent(s.key);
           } } },
             glyphEl(s),
             h('span', { class: 'sbody' },
-              h('span', { class: 'sline' }, isUnread(s) ? h('span', { class: 'udot', role: 'img', 'aria-label': 'Unread' }) : null, h('span', { class: 'stopic', text: s.topic || s.name || s.key }), h('span', { class: 'sage', text: ago(s.last_active_at) })),
+              h('span', { class: 'sline' }, isUnread(s) ? h('span', { class: 'udot', role: 'img', 'aria-label': 'Unread' }) : null, h('span', { class: 'stopic', text: s.topic || s.name || s.key }), s.kids ? kidChip(s) : null, h('span', { class: 'sage', text: ago(s.last_active_at) })),
               h('span', { class: 'smeta' }, h('span', { class: 'pill', text: s.name || '' }), h('span', { text: s.project || '' })),
               s.tail ? h('span', { class: 'stail' }, h('span', { class: 'pfx', text: statusInfo(s.group).prefix }), ' ' + s.tail) : null));
           // Swipe left on a live chat (one with a pane) shows a Close button behind it.

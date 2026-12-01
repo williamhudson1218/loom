@@ -221,6 +221,15 @@ CREATE TABLE IF NOT EXISTS chat_group_members (
   PRIMARY KEY (agent, session_id)
 );
 CREATE INDEX IF NOT EXISTS chat_group_members_group_idx ON chat_group_members(group_id);
+-- A chat started by another chat's loom route new (src/chatparents.ts): the first parent seen wins.
+CREATE TABLE IF NOT EXISTS chat_parents (
+  agent             TEXT NOT NULL,
+  session_id        TEXT NOT NULL,
+  parent_agent      TEXT NOT NULL,
+  parent_session_id TEXT NOT NULL,
+  created_at        INTEGER NOT NULL,
+  PRIMARY KEY (agent, session_id)
+);
 CREATE TABLE IF NOT EXISTS chat_hidden (
   agent       TEXT NOT NULL,
   session_id  TEXT NOT NULL,

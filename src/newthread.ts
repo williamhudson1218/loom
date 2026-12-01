@@ -6,6 +6,7 @@ import { openDb } from './db.ts';
 import { parseJsonlFileCached } from './parser.ts';
 import { upsertChat } from './indexer.ts';
 import { defaultRun, laneTargets, nextOpenPane, parseLane, readWorld, type TmuxRunner, type WorldState } from './compact.ts';
+import { parentEnv } from './chatparents.ts';
 import { launchInPane, type GotoResult } from './goto.ts';
 import { isViewSession, paneHome } from './tmux.ts';
 import { nameNewPanes } from './panenames.ts';
@@ -44,6 +45,7 @@ export interface NewThreadInput {
   focus?: boolean;
   images?: ImageIn[];
   exclude?: string[]; // pane ids not to pick (a retry avoids the pane that just failed)
+  parent?: string; // '<agent>:<session id>' of the chat that started this one (`loom route new`); exported to it as LOOM_PARENT
   trust?: boolean; // the composer's "trust this folder" box: pre-accept Claude's trust dialog for projectDir
 }
 
@@ -541,6 +543,7 @@ function finishThread(
     selectedAgent: input.agent,
     fresh: true,
     prompt,
+    parent: parentEnv(input.parent) || undefined,
     focus: !!input.focus && !(managed && currentTerminal() === 'inside'), // Loom's own terminal shows a managed window; an external one is switched to it
   });
   if (!r.ok) return r;

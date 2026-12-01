@@ -13,7 +13,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getDefaultAgent, loadTmuxSocketSetting, openDb, setDefaultAgent } from './db.ts';
 import { toChatViews, renderDashboard, type ChatView, type LiveLoc } from './dashboard.ts';
-import { liveSessions, liveSessionsAsync, attachedSessions, type LiveInfo } from './placements.ts';
+import { liveSessions, liveSessionsAsync, attachedSessions, readPlacements, type LiveInfo } from './placements.ts';
+import { recordParents } from './chatparents.ts';
 import { gotoPane, launchInPane, closeSession, sendToPane } from './goto.ts';
 import { readTranscript } from './transcript.ts';
 import { readLayout, writeLayoutAsync } from './snapshot.ts';
@@ -1253,6 +1254,11 @@ function snapViews(): { defaultAgent: LaunchPreference; views: ChatView[] } {
   // never a row on the board (nor a chat in its own list_chats).
   const orchSid = orchSettings.sessionId(db);
   // Hidden, not deleted: a row the indexer already wrote stays in the DB.
+  try {
+    recordParents(db, readPlacements());
+  } catch {
+    /* parent links are a nicety; a bad log line must not blank the board */
+  }
   const views = toChatViews(db).filter((v) => !isOrchestratorRef(v, orchSid));
   const defaultAgent = getDefaultAgent(db);
   db.close();
@@ -1624,7 +1630,7 @@ function mobileChats(): MobileChat[] {
       agent: v.agent, session_id: v.session_id, title: v.title || v.first_message, project: v.project,
       state: v.summary_pending ? 'pending' : v.state || 'done', jsonl_path: v.jsonl_path,
       last_active_at: v.last_active_at, last_turn_at: v.last_turn_at, live: L,
-      saved: v.saved, parked: parked.get(agentSessionKey(v.agent, v.session_id)) ?? '', group: v.group ?? null,
+      saved: v.saved, parked: parked.get(agentSessionKey(v.agent, v.session_id)) ?? '', group: v.group ?? null, parent: v.parent ?? '',
     });
   }
   return out;
@@ -1741,8 +1747,8 @@ export function createServer(): http.Server {
     live: () => Object.values(snapshot().live).map((l) => ({ session_id: l.session_id, pane_id: l.pane_id, cwd: l.cwd })),
     legacyThreads: legacyThreadState,
     chatWorking: (sid) => Object.values(snapshot().live).some((l) => l.session_id === sid && l.working),
-    startThread: ({ prompt, projectDir, lane }) =>
-      startThreadAsync({ prompt, projectDir, agent: 'claude', lane }, undefined, { liveByPane: () => snapshot().live }).then((r) => {
+    startThread: ({ prompt, projectDir, lane, parent }) =>
+      startThreadAsync({ prompt, projectDir, agent: 'claude', lane, parent }, undefined, { liveByPane: () => snapshot().live }).then((r) => {
         if (r.ok) rememberProject(projectDir);
         return r;
       }),

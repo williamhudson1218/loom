@@ -11,7 +11,7 @@ describe('copyable chat names', () => {
     expect(script).toContain("e.target.closest('[data-copyname]')");
     expect(script).toContain("copyText(n,'Copied')");
     // The click returns before the row would be selected or opened.
-    const i = script.indexOf("const cn=e.target.closest('[data-copyname]');if(cn){e.stopPropagation();copyName(cn.dataset.copyname);return;}const r=e.target.closest('.srow[data-sid]')");
+    const i = script.indexOf("const cn=e.target.closest('[data-copyname]');if(cn){e.stopPropagation();copyName(cn.dataset.copyname);return;}const fc=e.target.closest('[data-fam]');if(fc){e.stopPropagation();famToggle(fc.dataset.fam);return;}const r=e.target.closest('.srow[data-sid]')");
     expect(i).toBeGreaterThan(0);
   });
   it('rows and the header render the name as a copy target', () => {

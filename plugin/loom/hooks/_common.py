@@ -96,6 +96,13 @@ def session_id():
     return os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID") or ""
 
 
+def session_agent():
+    """The agent this process runs under: 'claude', or 'codex' when only Codex's thread id is set."""
+    if not os.environ.get("CLAUDE_CODE_SESSION_ID") and os.environ.get("CODEX_THREAD_ID"):
+        return "codex"
+    return "claude"
+
+
 # ---------- events (writes) ----------
 
 def write_event(kind, **fields):

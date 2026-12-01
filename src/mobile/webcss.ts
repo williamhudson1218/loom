@@ -114,6 +114,10 @@ html.dragging, html.dragging body { overscroll-behavior: none; }
 .snote { margin: 0 4px 10px; font-size: 13px; color: var(--warn); }
 .stail.why { color: var(--text); }
 .srow { display: flex; gap: 12px; align-items: flex-start; width: 100%; text-align: left; padding: 12px 14px; border: 0; background: transparent; }
+.srow.kid.d1 { padding-left: 30px; }
+.srow.kid.d2 { padding-left: 46px; }
+.kidct { flex: none; margin-left: 6px; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--surface2); color: var(--text2); }
+.kidct.turn { color: var(--warn); }
 .srow + .srow, .swrap + .srow, .srow + .swrap, .swrap + .swrap { border-top: 1px solid var(--border); }
 .swrap { position: relative; overflow: hidden; }
 .swrap > .srow { position: relative; z-index: 1; background: var(--surface); touch-action: pan-y; }

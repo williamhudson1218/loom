@@ -12,6 +12,7 @@ import { getSetting, type QuietHours } from '../settingsSchema.ts';
 import fs from 'node:fs';
 import { isViewSession, tmux } from '../tmux.ts';
 import { gotoPane } from '../goto.ts';
+import { parentEnv } from '../chatparents.ts';
 import { currentTerminal, insideLoading, type InsideLoading } from '../terminal.ts';
 import { attachGhosttyTabs } from '../ghostty.ts';
 import { pretrustFolder } from '../orchstart.ts';
@@ -68,7 +69,7 @@ export interface CliDeps {
   /** Is this chat mid-turn right now (the live snapshot)? Unknown chats are not. */
   chatWorking(sessionId: string): boolean;
   /** Start a new chat the way the composer's New thread does (server.ts wires startThreadAsync). */
-  startThread(input: { prompt: string; projectDir: string; lane: string }): Promise<{ ok: boolean; detail?: string; pane_id?: string; where?: string }>;
+  startThread(input: { prompt: string; projectDir: string; lane: string; parent?: string }): Promise<{ ok: boolean; detail?: string; pane_id?: string; where?: string }>;
 }
 
 export interface NamedPane {
@@ -307,7 +308,9 @@ async function postRouteNew(ctx: RouteCtx): Promise<void> {
   if (!prompt) return ctx.json(400, { ok: false, detail: 'prompt is required' });
   if (prompt.length > NEW_PROMPT_MAX) return ctx.json(400, { ok: false, detail: `prompt is over ${NEW_PROMPT_MAX} characters; write it to a file and point the prompt at it` });
   if (!projectDir || !path.isAbsolute(projectDir) || !deps.dirExists(projectDir)) return ctx.json(400, { ok: false, detail: `project must be an existing absolute directory: ${projectDir || '(none)'}` });
-  const r = await deps.startThread({ prompt, projectDir, lane });
+  // The calling chat, so the new one is filed under it. A value that is not a plain '<agent>:<session id>' is dropped (it ends up in a typed shell command).
+  const parent = parentEnv(typeof b?.parent_agent === 'string' && typeof b?.parent_session === 'string' ? `${b.parent_agent}:${b.parent_session}` : '') || undefined;
+  const r = await deps.startThread({ prompt, projectDir, lane, parent });
   ctx.json(r.ok ? 200 : 409, r.ok ? { ok: true, pane_id: r.pane_id ?? '', where: r.where ?? '', detail: `started in ${r.where || r.pane_id || 'a new pane'}` } : { ok: false, detail: r.detail || 'launch failed' });
 }
 
