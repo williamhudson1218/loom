@@ -28,6 +28,7 @@ export const TRIGGERS: Record<SourceKind, Record<string, { label: string; defaul
     'pr-link-post': { label: 'Post linking a pull request', defaults: { repos: [], exclude_user_ids: [] } },
     'mentions-me': { label: 'Post that mentions me', defaults: {} },
     phrase: { label: 'Post containing a phrase', defaults: { needle: '', any_author: false } },
+    're-review-ask': { label: 'Someone asks me to re-review a PR', defaults: { repos: [], days: 14, names: [] } },
   },
   chats: {
     blocked_on_tool: { label: 'Stuck waiting on a tool', defaults: { min: 5 } },
@@ -257,12 +258,17 @@ export function validateDraft(
   if ((tk === 'bot-post-contains' || tk === 'phrase') && opts.forEnable && !String(tp.needle).trim()) return { ok: false, detail: 'the phrase to look for is empty' };
   if (tk === 'bot-post-contains' && opts.forEnable && !(tp.bot_ids as string[]).length && !(tp.user_ids as string[]).length) return { ok: false, detail: 'name at least one bot or user to watch' };
   if (tk === 'pr-link-post' && opts.forEnable && !(tp.repos as string[]).length) return { ok: false, detail: 'name at least one repo (owner/name)' };
+  if (tk === 're-review-ask') {
+    if ((tp.repos as string[]).some((r) => !/^[\w.-]+\/[\w.-]+$/.test(r))) return { ok: false, detail: 'trigger.params.repos must be owner/name strings' };
+    if (!(Number.isInteger(tp.days) && (tp.days as number) >= 1 && (tp.days as number) <= 90)) return { ok: false, detail: 'trigger.params.days must be a whole number from 1 to 90' };
+    if (opts.forEnable && !(tp.repos as string[]).length) return { ok: false, detail: 'name at least one repo (owner/name)' };
+  }
 
   // Action
   // Reopening needs a closed chat to reopen, which only the activity source names; the
   // activity source's matches are only worth reopening or a notification.
   if (ak === 'reopen_chat' && sk !== 'activity') return { ok: false, detail: 'reopen_chat works with the activity source only' };
-  if (ak === 'resume_chat' && sk !== 'activity') return { ok: false, detail: 'resume_chat works with the activity source only' };
+  if (ak === 'resume_chat' && sk !== 'activity' && tk !== 're-review-ask') return { ok: false, detail: 'resume_chat works with the activity source and the re-review-ask trigger only' };
   if (sk === 'activity' && ak !== 'reopen_chat' && ak !== 'notify' && ak !== 'resume_chat') return { ok: false, detail: 'the activity source can reopen the chat, resume it with a prompt, or send a notification' };
   if (tk === 're_review_requested' && ak === 'reopen_chat') return { ok: false, detail: 'a re-review request resumes the chat with a prompt, or notifies' };
   if (ak === 'reopen_chat') {

@@ -468,6 +468,8 @@ export interface SlackMessage {
   subtype?: string;
   thread_ts?: string;
   reply_count?: number;
+  /** ts of the newest reply, on a thread's parent. */
+  latest_reply?: string;
   blocks?: unknown;
   files?: { id: string; name?: string; mimetype?: string }[];
 }

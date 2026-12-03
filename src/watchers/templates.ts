@@ -73,6 +73,12 @@ export const RE_REVIEW_PROMPT = `{{WHO}} re-requested your review on {{PR_URL}} 
 Re-review it: read what changed since that commit (\`gh api repos/<owner>/<repo>/compare/{{LAST_REVIEW_SHA}}...<head>\` or the PR's new commits), check that each of your earlier findings was addressed, and run the same review pass on the new code. Then brief the user again in the same format and queue the outbox draft as before. Same read-only rules as your original brief.
 `;
 
+export const SLACK_RE_REVIEW_PROMPT = `{{WHO}} asked you to re-review {{PR_URL}} in Slack: {{URL}}
+> {{TEXT}}
+
+Re-review it: find your last review on the PR, read what changed since the commit it was on, check each earlier finding was addressed, and run the same review pass on the new code. If they only need a fresh approval because the head moved, say what moved and whether it changes anything. Then brief the user again in the same format and queue the outbox draft as before. Same read-only rules as your original brief.
+`;
+
 const T = (
   id: string,
   group: WatcherTemplate['group'],
@@ -117,6 +123,10 @@ export const TEMPLATES: WatcherTemplate[] = [
     ['source.params.channel', 'trigger.params.bot_ids', 'trigger.params.needle', 'action.params.project_dir'],
     ['slack', { channel: '' }], ['bot-post-contains', { bot_ids: [], user_ids: [], needle: '' }],
     ['start_chat', { project_dir: '', target: 'managed', brief_template: SLACK_ASK_BRIEF, perm: 'inherit' }]),
+  T('slack-re-review', 'Slack', 'Re-review asked in Slack', 'Someone asks you in a PR channel (usually in the thread under the PR post) to re-review or re-approve a pull request: the review chat for it is resumed with a re-review prompt, or you are notified when there is none.', 'slack_direct',
+    ['source.params.channel', 'trigger.params.repos'],
+    ['slack', { channel: '' }], ['re-review-ask', { repos: [], days: 14, names: [] }],
+    ['resume_chat', { template: SLACK_RE_REVIEW_PROMPT }], { max_per_hour: 0, cooldown_min: 0 }),
   // Chats
   T('chat-blocked-tool', 'Chats', 'Stuck waiting on a tool', 'A chat has waited 5 minutes on a tool call (often a permission prompt): get a notification.', null, [],
     ['chats', {}], ['blocked_on_tool', { min: 5 }],

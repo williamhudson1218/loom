@@ -753,9 +753,9 @@ describe('Test (POST /api/watchers/test) writes nothing', () => {
 });
 
 describe('templates', () => {
-  it('there are 13, all generic: no person, workspace, repo, channel or house skill', () => {
-    expect(TEMPLATES).toHaveLength(13);
-    expect(templateList().map((t) => t.group)).toEqual(['Slack', 'Slack', 'Slack', 'Chats', 'Chats', 'Chats', 'Chats', 'Chats', 'Pull requests', 'Pull requests', 'Pull requests', 'Follow-ups', 'Follow-ups']);
+  it('there are 14, all generic: no person, workspace, repo, channel or house skill', () => {
+    expect(TEMPLATES).toHaveLength(14);
+    expect(templateList().map((t) => t.group)).toEqual(['Slack', 'Slack', 'Slack', 'Slack', 'Chats', 'Chats', 'Chats', 'Chats', 'Chats', 'Pull requests', 'Pull requests', 'Pull requests', 'Follow-ups', 'Follow-ups']);
     const text = JSON.stringify(TEMPLATES);
     for (const bad of ['Will', 'tax-pilot', 'Tax Pilot', 'will-voice', 'review-pr', 'query-prod-db', 'handling-slack-threads', 'slack-threads.py', 'loom-tp', '~/dev', 'C0B']) expect(text).not.toContain(bad);
     expect(text).toContain('{{REVIEW_SKILL}}');

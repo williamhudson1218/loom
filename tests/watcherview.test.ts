@@ -118,6 +118,15 @@ describe('watchers view', () => {
     expect(p.wvActsFor('activity').map((a: string[]) => a[0])).toEqual(['reopen_chat', 'resume_chat', 'notify']);
     expect(p.wvActsFor('slack').map((a: string[]) => a[0])).not.toContain('reopen_chat');
     expect(p.wvActsFor('slack').map((a: string[]) => a[0])).not.toContain('resume_chat');
+    expect(p.wvActsFor('slack', 'mentions-me').map((a: string[]) => a[0])).not.toContain('resume_chat');
+    expect(p.wvActsFor('slack', 're-review-ask').map((a: string[]) => a[0])).toContain('resume_chat');
+    const ask = p.wvBlank();
+    p.wvSetSource(ask, 'slack');
+    p.wvSetTrigger(ask, 're-review-ask');
+    p.wvSetAction(ask, 'resume_chat');
+    expect(ask.trigger.params).toEqual({ repos: [], days: 14, names: [] });
+    p.wvSetTrigger(ask, 'mentions-me');
+    expect(ask.action.kind).toBe('notify');
     const d = p.wvBlank();
     p.wvSetSource(d, 'activity');
     expect(d.action.kind).toBe('reopen_chat');

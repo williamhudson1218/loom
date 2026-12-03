@@ -19,6 +19,7 @@ import { evaluateChats, newTurnMemo, type TurnMemo } from './sources/chats.ts';
 import { evaluatePrs, type PrState } from './sources/prs.ts';
 import { evaluateWork, workBackoffMs, WORK_POLL_MS, type Finding } from './sources/work.ts';
 import type { ChatSignal } from './chatSignals.ts';
+import { sweepReReviewAsks, type ReReviewDeps } from './sources/rereview.ts';
 import { githubMatches, reReviewMatches, RE_REVIEW_STATES, markThreadChecked, slackMatches, threadsDue, type ActivityCtx, type GhDetail, type GhNotification } from './sources/activity.ts';
 import type { FollowupInput, FollowupKind, SlackMsg } from '../parked.ts';
 import { launchCommand, paneWhere, pickPane, renderBrief, renderPrompt, settingsForPerm, type RelayOutcome } from './actions.ts';
@@ -83,6 +84,8 @@ export interface EngineDeps {
   selfPane?: string;
   /** The activity source's I/O (Follow-ups). Absent: an activity watcher records that it cannot run. */
   activity?: ActivityDeps;
+  /** The re-review-ask trigger's I/O (Slack replies, the classifier, PR state). Absent: that watcher records that it cannot run. */
+  reReview?: Pick<ReReviewDeps, 'replies' | 'selfNames' | 'userName' | 'classify' | 'prOpen'>;
 }
 
 export interface ActivityDeps {
@@ -233,8 +236,14 @@ export async function resumeChatAction(db: Database.Database, w: Watcher, eventI
   const text = renderBrief(String(w.action.params.template ?? ''), vars(db, w, m)).trim();
   let result: EventResult = 'failed';
   let detail = '';
-  if (!chat) detail = 'no chat to resume';
-  else if (!text) detail = 'empty prompt';
+  if (!chat) {
+    // A Slack ask names a PR nobody reviewed in a chat Loom knows: say so rather than failing quietly.
+    const v = vars(db, w, m);
+    if (deps.notify(w.label, `${v.WHO || 'Someone'} asked you to re-review ${v.PR || v.PR_URL || m.title} - no review chat found`, undefined)) {
+      result = 'notified';
+      detail = 'no review chat found; notified';
+    } else detail = 'no chat to resume';
+  } else if (!text) detail = 'empty prompt';
   else if (!deps.activity) detail = 'follow-ups are not available';
   else {
     try {
@@ -534,7 +543,13 @@ export async function tickWatchers(db: Database.Database, deps: EngineDeps, stat
         const d = decide(db, w, m, { now: deps.now() });
         if (d?.decision === 'fired' && w.action.kind !== 'start_chat') immediate.push({ id: d.id, m });
       };
-      if (w0.source.kind === 'slack') {
+      if (w0.source.kind === 'slack' && w0.trigger.kind === 're-review-ask') {
+        if (!deps.slackOn() || !slackChannel(w0)) continue;
+        if (deps.now() >= w0.poll.next_poll_at) {
+          if (!deps.reReview) recordPollError(db, w0, 're-review asks are not available in this build', deps.now());
+          else await sweepReReviewAsks(db, w0, { now: deps.now, history: deps.history, slackSelf: deps.slackSelf, ...deps.reReview }, consider(w0));
+        }
+      } else if (w0.source.kind === 'slack') {
         if (!deps.slackOn() || !slackChannel(w0)) continue;
         if (deps.now() >= w0.poll.next_poll_at) {
           try {
@@ -800,6 +815,7 @@ export async function testWatcher(w: Watcher, deps: TestDeps, ignoreSelf = true)
     if (!deps.slackOn()) return { ok: false, detail: 'Slack is not connected (Direct), so Slack watchers cannot be tested' };
     const channel = slackChannel(w);
     if (!channel) return { ok: false, detail: 'choose a Slack channel first' };
+    if (w.trigger.kind === 're-review-ask') return { ok: false, detail: 'Asks to re-review need the classifier and thread replies, so they cannot be tested ahead of time. Turn it on in Shadow: its History lists what it would resume.' };
     const msgs = await deps.recent(channel);
     scanned = msgs.length;
     const ctx = { selfUserId: deps.slackSelf(), ignoreSelf };
