@@ -1107,6 +1107,14 @@ function watcherEngineDeps(): EngineDeps {
         notifyUser({ title: 'Follow-up', body: followupLabel(f.kind, who), target: { agent: f.agent as Agent, sid: f.sessionId } });
         return { ok: true, detail: r.reopened ? 'reopened' : 'already reopened; added to it' };
       },
+      resumeChat: async (agent, sid, prompt) => {
+        const r = await deliverToChat(sid, prompt);
+        if (!r.ok) return r;
+        // Back on the board (a closed or parked mark would hide the resumed chat), and tell the user.
+        withWatcherDb((db) => restoreChat(db, agent, sid));
+        notifyUser({ title: 'Re-review requested', body: r.how === 'resumed' ? 'Resumed the review chat' : 'Sent to the review chat', target: { agent, sid } });
+        return r;
+      },
     },
   };
 }

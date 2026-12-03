@@ -44,6 +44,15 @@ export interface GhDetail {
   self: boolean;
   /** The user is in the PR's requested reviewers right now. */
   requested: boolean;
+  /** The user's latest submitted review on the PR (only read for a live review request). */
+  review?: MyReview | null;
+}
+
+export interface MyReview {
+  id: string;
+  state: string;
+  sha: string;
+  url: string;
 }
 
 export interface ThreadDue {
@@ -150,6 +159,54 @@ export async function githubMatches(
   return { matches: out, errors };
 }
 
+/** The default review states a re-request resumes the chat for (an approval needs no second pass). */
+export const RE_REVIEW_STATES = ['CHANGES_REQUESTED', 'COMMENTED'];
+
+/**
+ * Review re-requests that should resume a review chat, live or ended. A notification counts when
+ * it is a review request on an open PR that maps to a chat still on the board, the user is
+ * requested right now, and the user already submitted a review whose state is in `states`
+ * (a first-time request is not a re-review). The key carries the review id, so one review
+ * round fires once however many pushes and notifications follow.
+ */
+export async function reReviewMatches(
+  db: Database.Database,
+  notes: GhNotification[],
+  ctx: ActivityCtx,
+  states: string[],
+  detail: (n: GhNotification) => Promise<GhDetail>,
+): Promise<{ matches: Match[]; errors: string[] }> {
+  const out: Match[] = [];
+  const errors: string[] = [];
+  for (const n of notes) {
+    if (n.reason !== 'review_requested') continue;
+    const pr = prUrlOf(n);
+    if (!pr || ctx.prFinal(pr) === true) continue;
+    const chat = chatForPr(db, pr);
+    if (!chat || removedFromBoard(db, chat) || getParked(db, chat.agent, chat.session_id)?.state === 'waiting') continue;
+    let d: GhDetail;
+    try {
+      d = await detail(n);
+    } catch (e) {
+      errors.push((e as Error).message);
+      continue;
+    }
+    const r = d.review;
+    if (d.merged || !d.requested || !r || !states.includes(r.state)) continue;
+    const repo = n.repository.full_name;
+    const num = pr.slice(pr.lastIndexOf('/') + 1);
+    out.push({
+      key: `rr:${repo}#${num}@${r.id}`,
+      subject: `${chat.agent}:${chat.session_id}`,
+      title: followupLabel('review_requested', d.who),
+      permalink: pr,
+      chat,
+      vars: { KIND: 'review_requested', WHO: d.who, PR_URL: pr, URL: pr, PR: `${repo}#${num}`, LAST_REVIEW_STATE: r.state, LAST_REVIEW_SHA: r.sha, LAST_REVIEW_URL: r.url },
+    });
+  }
+  return { matches: out, errors };
+}
+
 const tsOf = (ms: number): string => (ms / 1000).toFixed(6);
 
 /** Owned Slack threads of eligible chats whose check is due, newest chat first, at most `max`. */
@@ -250,5 +307,22 @@ export async function ghDetailVia(run: GhRunner, me: string, n: GhNotification):
       requested,
     };
   }
-  return { who: pr.user?.login ?? '', text: '', url: pr.html_url ?? '', merged, comment: false, at: 0, bot: false, self: false, requested };
+  const base: GhDetail = { who: pr.user?.login ?? '', text: '', url: pr.html_url ?? '', merged, comment: false, at: 0, bot: false, self: false, requested };
+  if (requested && n.reason === 'review_requested' && !merged) base.review = await myLatestReview(run, me, n.subject.url);
+  return base;
+}
+
+type GhReview = { id?: number | string; state?: string; submitted_at?: string; commit_id?: string; html_url?: string; user?: GhUser };
+
+/** `me`'s latest submitted review on a PR (by submitted_at), every page; null when there is none. Pending drafts are not submitted. */
+async function myLatestReview(run: GhRunner, me: string, prApiUrl: string): Promise<MyReview | null> {
+  const raw = (await run(['api', '--paginate', '--slurp', `${prApiUrl}/reviews?per_page=100`])).trim();
+  const pages = raw ? (JSON.parse(raw) as unknown) : [];
+  const all = (Array.isArray(pages) ? pages : []).flatMap((p) => (Array.isArray(p) ? p : [p])) as GhReview[];
+  let best: GhReview | null = null;
+  for (const r of all) {
+    if ((r.user?.login ?? '').toLowerCase() !== me.toLowerCase() || !r.submitted_at || r.state === 'PENDING') continue;
+    if (!best || r.submitted_at > (best.submitted_at ?? '')) best = r;
+  }
+  return best ? { id: String(best.id ?? ''), state: best.state ?? '', sha: best.commit_id ?? '', url: best.html_url ?? '' } : null;
 }

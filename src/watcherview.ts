@@ -165,10 +165,10 @@ export const WATCHER_VIEW_HTML = String.raw`
 export const WATCHER_VIEW_JS = String.raw`
 var WV_TRIGGERS=__WV_TRIGGERS__;
 var WV_SRC=[['slack','Slack channel'],['chats','Chats'],['prs','Pull requests'],['work','Findings endpoint'],['activity','Follow-ups']];
-var WV_ACT=[['start_chat','Start a chat with a brief'],['message_chat','Send a message into the matching chat'],['notify','Notify me (Mac notification)'],['tell_orch','Tell the orchestrator'],['reopen_chat','Reopen the chat']];
+var WV_ACT=[['start_chat','Start a chat with a brief'],['message_chat','Send a message into the matching chat'],['notify','Notify me (Mac notification)'],['tell_orch','Tell the orchestrator'],['reopen_chat','Reopen the chat'],['resume_chat','Resume the chat with a prompt']];
 /* Reopening needs a closed chat, which only the activity source names; activity can reopen or notify. */
-function wvActsFor(src){if(src==='activity')return ['reopen_chat','notify'].map(function(k){return WV_ACT.filter(function(a){return a[0]===k;})[0];});return WV_ACT.filter(function(a){return a[0]!=='reopen_chat';});}
-var WV_CHIPS={slack:['WATCHER','TITLE','URL','TEXT','AUTHOR','CHANNEL','PR_URLS'],chats:['WATCHER','CHAT_TITLE','PROJECT','PANE','IDLE_MIN','PERCENT'],prs:['WATCHER','TITLE','PR','PR_TITLE','URL','CHECK'],work:['WATCHER','TITLE','RULE','TICKET','SUBJECT','DETAIL','CLEAR','BATCH_FILE','COUNT'],activity:['WATCHER','TITLE','KIND','WHO','TEXT','URL']};
+function wvActsFor(src){if(src==='activity')return ['reopen_chat','resume_chat','notify'].map(function(k){return WV_ACT.filter(function(a){return a[0]===k;})[0];});return WV_ACT.filter(function(a){return a[0]!=='reopen_chat'&&a[0]!=='resume_chat';});}
+var WV_CHIPS={slack:['WATCHER','TITLE','URL','TEXT','AUTHOR','CHANNEL','PR_URLS'],chats:['WATCHER','CHAT_TITLE','PROJECT','PANE','IDLE_MIN','PERCENT'],prs:['WATCHER','TITLE','PR','PR_TITLE','URL','CHECK'],work:['WATCHER','TITLE','RULE','TICKET','SUBJECT','DETAIL','CLEAR','BATCH_FILE','COUNT'],activity:['WATCHER','TITLE','KIND','WHO','TEXT','URL','PR_URL','PR','LAST_REVIEW_STATE','LAST_REVIEW_SHA','LAST_REVIEW_URL']};
 var WV_LABELS={bot_ids:['Bot ids','Comma separated Slack bot ids (B...).'],user_ids:['User ids','Comma separated Slack user ids (U...).'],needle:['Phrase','Slack bot posts match the exact text; people posts ignore case.'],repos:['Repos','Comma separated owner/name. Empty means any repo.'],exclude_user_ids:['Ignore these user ids','Comma separated. Your own id is always ignored when "Ignore my own posts" is on.'],any_author:['Include posts by bots','Off means people only.'],min:['Minutes',''],min_sec:['Seconds waiting',''],max_h:['Ignore after (hours)','Chats waiting longer than this are old news.'],fraction:['Fraction of context used','0.85 means 85 percent.']};
 var WV={built:false,sel:'',draft:null,orig:null,dirty:false,tpls:[],have:{},chan:{},projects:[],lanes:[],groups:[],newGroup:null,cfg:{},test:null,testing:false,shadow:[],fires:[],msg:'',msgErr:false,skipOk:false,confirmDel:false,editorFor:'__none__',loaded:false,link:'',linkMsg:'',firesShown:20,inv:{},invQ:'',chipTarget:'wv-brief',pane:'',termSid:'',termHost:null,optsOpen:false,addOpen:false,spawnsOpen:false,open:{},moreOpen:false};
 
@@ -185,7 +185,7 @@ function wvWatches(w){var p=w.source.params||{};var k=w.source.kind;if(k==='slac
 function wvTrigs(src){return WV_TRIGGERS[src]||[];}
 function wvTrigDef(src,kind){var l=wvTrigs(src);for(var i=0;i<l.length;i++)if(l[i].kind===kind)return l[i];return l[0];}
 function wvSetSource(d,src){var srcDefaults={slack:{channel:'',workspace:''},chats:{projects:[],tags:[]},prs:{repos:[],mine_only:true},work:{url:'',sweep_first:false},activity:{github:true,slack:true,days:14,max_threads:40}};d.source={kind:src,params:srcDefaults[src]};var t=wvTrigs(src)[0];d.trigger={kind:t.kind,params:wvClone(t.defaults)};
-  if(src==='activity'){if(d.action.kind!=='reopen_chat')wvSetAction(d,'reopen_chat');}else if(d.action.kind==='reopen_chat')wvSetAction(d,'notify');}
+  if(src==='activity'){if(d.action.kind!=='reopen_chat')wvSetAction(d,'reopen_chat');}else if(d.action.kind==='reopen_chat'||d.action.kind==='resume_chat')wvSetAction(d,'notify');}
 function wvSetTrigger(d,kind){var t=wvTrigDef(d.source.kind,kind);d.trigger={kind:t.kind,params:wvClone(t.defaults)};}
 function wvSetAction(d,kind){var old=d.action.params||{};var tmpl=old.template!=null?old.template:(old.brief_template||'');if(kind==='reopen_chat'){d.action={kind:kind,params:{}};return;}if(kind==='start_chat')d.action={kind:kind,params:{project_dir:old.project_dir||'',target:old.target||'managed',brief_template:old.brief_template!=null?old.brief_template:tmpl,perm:old.perm||'inherit',standing:old.standing===true,group_id:old.group_id||0}};else d.action={kind:kind,params:{template:old.template!=null?old.template:tmpl}};wvCarryInvoke(d,old);}
 function wvCarryInvoke(d,old){var ap=d.action.params;if((d.action.kind==='start_chat'||d.action.kind==='message_chat')&&old.invoke){ap.invoke=wvClone(old.invoke);ap.notes=old.notes||'';}}
@@ -220,6 +220,7 @@ function wvActionLine(d,projects){var a=d.action,p=a.params||{};var inv=p.invoke
   if(a.kind==='start_chat'){o.push(p.standing===true?'Standing chat':'New chat per match');var nm='';(projects||[]).forEach(function(x){if(x.path===p.project_dir)nm=x.name;});if(p.project_dir)o.push(nm||p.project_dir);o.push(p.target&&p.target!=='managed'?'lane '+String(p.target).slice(5):'new managed window');o.push(inv||'brief');var gn='';((typeof WV!=='undefined'&&WV.groups)||[]).forEach(function(g){if(g.id===Number(p.group_id))gn=g.name;});if(gn)o.push('into '+gn);}
   else if(a.kind==='message_chat'){o.push('Messages the matching chat');o.push(inv||'message');}
   else if(a.kind==='reopen_chat')o.push('Reopens the closed chat');
+  else if(a.kind==='resume_chat')o.push('Resumes the chat with a prompt');
   else if(a.kind==='notify')o.push('Mac notification');
   else o.push('Tells the orchestrator');
   return o.join(' · ');}
@@ -602,6 +603,7 @@ function wvDrawAction(right,d){
     c.appendChild(wvEl('div','wvdef','Puts the chat back on Your turn with a follow-up badge naming who did what, in its sidebar group. Its pane is not relaunched: press Resume to pick it up.'));
   }else{
     if(d.action.kind==='message_chat')wvDrawPayload(c,d,ap,'template',4);
+    else if(d.action.kind==='resume_chat'){c.appendChild(wvFld('Prompt',wvArea(function(){return ap.template;},function(v){ap.template=v;},8,'wv-brief')));c.appendChild(wvEl('div','wvdef','Typed into the chat when it is live, or the chat is resumed in a pane with it. The chat comes back on the board.'));}
     else{var lab={notify:'Notification text',tell_orch:'What to tell the orchestrator'}[d.action.kind];
     c.appendChild(wvFld(lab,wvArea(function(){return ap.template;},function(v){ap.template=v;},d.action.kind==='notify'?2:4,'wv-brief')));}
     if(d.action.kind==='notify')c.appendChild(wvEl('div','wvdef','Uses the notification sound from Settings, General.'));

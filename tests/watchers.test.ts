@@ -753,9 +753,9 @@ describe('Test (POST /api/watchers/test) writes nothing', () => {
 });
 
 describe('templates', () => {
-  it('there are 12, all generic: no person, workspace, repo, channel or house skill', () => {
-    expect(TEMPLATES).toHaveLength(12);
-    expect(templateList().map((t) => t.group)).toEqual(['Slack', 'Slack', 'Slack', 'Chats', 'Chats', 'Chats', 'Chats', 'Chats', 'Pull requests', 'Pull requests', 'Pull requests', 'Follow-ups']);
+  it('there are 13, all generic: no person, workspace, repo, channel or house skill', () => {
+    expect(TEMPLATES).toHaveLength(13);
+    expect(templateList().map((t) => t.group)).toEqual(['Slack', 'Slack', 'Slack', 'Chats', 'Chats', 'Chats', 'Chats', 'Chats', 'Pull requests', 'Pull requests', 'Pull requests', 'Follow-ups', 'Follow-ups']);
     const text = JSON.stringify(TEMPLATES);
     for (const bad of ['Will', 'tax-pilot', 'Tax Pilot', 'will-voice', 'review-pr', 'query-prod-db', 'handling-slack-threads', 'slack-threads.py', 'loom-tp', '~/dev', 'C0B']) expect(text).not.toContain(bad);
     expect(text).toContain('{{REVIEW_SKILL}}');
@@ -778,6 +778,14 @@ describe('templates', () => {
     const w = getWatcher(db, (r as { id: string }).id)!;
     expect([w.enabled, w.run_mode, w.source.kind, w.trigger.kind, w.action.kind, w.max_per_hour, w.cooldown_min]).toEqual([true, 'shadow', 'activity', 'aimed_at_me', 'reopen_chat', 0, 0]);
   });
+  it('the PR re-review template enables with nothing to fill, resuming the chat with a prompt', () => {
+    const r = createFromTemplate(db, 'pr-re-review', { enabled: true }, NOW);
+    expect(r.ok).toBe(true);
+    const w = getWatcher(db, (r as { id: string }).id)!;
+    expect([w.source.kind, w.trigger.kind, w.action.kind]).toEqual(['activity', 're_review_requested', 'resume_chat']);
+    expect(w.trigger.params.states).toEqual(['CHANGES_REQUESTED', 'COMMENTED']);
+    expect(String(w.action.params.template)).toContain('{{LAST_REVIEW_SHA}}');
+  });
   it('a fresh DB has zero watchers (no built-in seeding)', () => {
     expect(listWatchers(db)).toEqual([]);
   });
@@ -794,6 +802,13 @@ describe('validation', () => {
     expect(validateDraft({ ...slackDraft(), quiet_start: '22:00' })).toMatchObject({ ok: false });
     expect(validateDraft({ ...slackDraft(), max_per_hour: -1 })).toMatchObject({ ok: false });
     expect(validateDraft(slackDraft())).toMatchObject({ ok: true });
+  });
+  it('resume_chat is for the activity source only, and needs a prompt to enable', () => {
+    expect(validateDraft({ ...slackDraft(), action: { kind: 'resume_chat', params: { template: 'x' } } })).toMatchObject({ ok: false });
+    const act = (template: string, kind = 're_review_requested') => ({ ...slackDraft(), source: { kind: 'activity' as const, params: {} }, trigger: { kind, params: {} }, action: { kind: 'resume_chat' as const, params: { template } } });
+    expect(validateDraft(act('x'))).toMatchObject({ ok: true });
+    expect(validateDraft(act(''), { forEnable: true })).toMatchObject({ ok: false });
+    expect(validateDraft({ ...act('x'), trigger: { kind: 're_review_requested', params: { states: 'APPROVED' } } })).toMatchObject({ ok: false });
   });
   it('delete removes the watcher, its seen set and its events', () => {
     const w = add(db, slackDraft());

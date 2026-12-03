@@ -68,6 +68,11 @@ Read the review comments, then address each one that is right and draft a reply 
 End your turn with what you changed, what you replied, and anything that needs a human decision.
 `;
 
+export const RE_REVIEW_PROMPT = `{{WHO}} re-requested your review on {{PR_URL}} (your last review: {{LAST_REVIEW_STATE}} at {{LAST_REVIEW_SHA}}).
+
+Re-review it: read what changed since that commit (\`gh api repos/<owner>/<repo>/compare/{{LAST_REVIEW_SHA}}...<head>\` or the PR's new commits), check that each of your earlier findings was addressed, and run the same review pass on the new code. Then brief the user again in the same format and queue the outbox draft as before. Same read-only rules as your original brief.
+`;
+
 const T = (
   id: string,
   group: WatcherTemplate['group'],
@@ -142,6 +147,9 @@ export const TEMPLATES: WatcherTemplate[] = [
   T('followups', 'Follow-ups', 'Follow-ups on closed chats', 'Someone re-requests your review, mentions you, or replies on the PR or Slack thread of a chat you closed: put that chat back on Your turn.', 'gh', [],
     ['activity', { github: true, slack: true, days: 14, max_threads: 40 }], ['aimed_at_me', { reasons: ['review_requested', 'mention', 'team_mention', 'comment', 'author'] }],
     ['reopen_chat', {}], { max_per_hour: 0, cooldown_min: 0 }),
+  T('pr-re-review', 'Follow-ups', 'PR re-review requested', 'Your review is re-requested on a PR you already reviewed: the review chat for it is resumed (or typed into if it is live) with a re-review prompt.', 'gh', [],
+    ['activity', { github: true, slack: false, days: 14, max_threads: 40 }], ['re_review_requested', { states: ['CHANGES_REQUESTED', 'COMMENTED'] }],
+    ['resume_chat', { template: RE_REVIEW_PROMPT }], { max_per_hour: 0, cooldown_min: 0 }),
 ];
 
 export function getTemplate(id: string): WatcherTemplate | null {

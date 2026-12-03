@@ -19,7 +19,7 @@ import { evaluateChats, newTurnMemo, type TurnMemo } from './sources/chats.ts';
 import { evaluatePrs, type PrState } from './sources/prs.ts';
 import { evaluateWork, workBackoffMs, WORK_POLL_MS, type Finding } from './sources/work.ts';
 import type { ChatSignal } from './chatSignals.ts';
-import { githubMatches, markThreadChecked, slackMatches, threadsDue, type ActivityCtx, type GhDetail, type GhNotification } from './sources/activity.ts';
+import { githubMatches, reReviewMatches, RE_REVIEW_STATES, markThreadChecked, slackMatches, threadsDue, type ActivityCtx, type GhDetail, type GhNotification } from './sources/activity.ts';
 import type { FollowupInput, FollowupKind, SlackMsg } from '../parked.ts';
 import { launchCommand, paneWhere, pickPane, renderBrief, renderPrompt, settingsForPerm, type RelayOutcome } from './actions.ts';
 import { hasInvocable, readInvoke, type InvocableKind } from './invocables.ts';
@@ -93,6 +93,8 @@ export interface ActivityDeps {
   slackReplies(channel: string, ts: string): Promise<SlackMsg[]>;
   isLive(agent: string, sid: string): boolean;
   reopenChat(f: FollowupInput): { ok: boolean; detail: string };
+  /** Put a prompt in front of the chat: typed into its pane when live, else resumed in a pane with it. */
+  resumeChat(agent: Agent, sid: string, prompt: string): Promise<{ ok: boolean; detail: string; how?: 'sent' | 'resumed' }>;
 }
 
 /** How often the activity source polls (GitHub may ask for longer with X-Poll-Interval). */
@@ -213,10 +215,35 @@ export function act(db: Database.Database, w: Watcher, eventId: number, m: Match
       result = r.ok ? 'reopened' : 'failed';
       detail = r.detail;
     }
+  } else if (w.action.kind === 'resume_chat') {
+    // Async: resumeChatAction records the result when delivery finishes.
+    return '';
   } else if (w.action.kind === 'tell_orch') {
     const ok = deps.tellOrch(`watcher:${w.id}:${m.subject}`, text || m.title, w.label);
     result = ok ? 'told' : 'failed';
     if (!ok) detail = 'the orchestrator is off';
+  }
+  updateEvent(db, eventId, { result, detail, acted_at: deps.now() });
+  return result;
+}
+
+/** Run a fired resume_chat: render the prompt, deliver it to the chat, bring the chat back on the board. */
+export async function resumeChatAction(db: Database.Database, w: Watcher, eventId: number, m: Match, deps: EngineDeps): Promise<EventResult> {
+  const chat = m.chat ?? null;
+  const text = renderBrief(String(w.action.params.template ?? ''), vars(db, w, m)).trim();
+  let result: EventResult = 'failed';
+  let detail = '';
+  if (!chat) detail = 'no chat to resume';
+  else if (!text) detail = 'empty prompt';
+  else if (!deps.activity) detail = 'follow-ups are not available';
+  else {
+    try {
+      const r = await deps.activity.resumeChat(chat.agent, chat.session_id, text);
+      detail = r.detail;
+      if (r.ok) result = r.how === 'resumed' ? 'resumed' : 'sent';
+    } catch (e) {
+      detail = (e as Error).message;
+    }
   }
   updateEvent(db, eventId, { result, detail, acted_at: deps.now() });
   return result;
@@ -581,7 +608,10 @@ export async function tickWatchers(db: Database.Database, deps: EngineDeps, stat
       }
       const w = getWatcher(db, w0.id);
       if (!w?.enabled) continue;
-      for (const { id, m } of immediate) act(db, w, id, m, deps);
+      for (const { id, m } of immediate) {
+        if (w.action.kind === 'resume_chat') await resumeChatAction(db, w, id, m, deps);
+        else act(db, w, id, m, deps);
+      }
       if (w.action.kind === 'start_chat' && (w.source.kind !== 'slack' || w.poll.baselined)) await drainQueue(db, w, deps);
     } catch (e) {
       console.error(`[loom] watcher ${w0.id} failed:`, (e as Error).message);
@@ -626,7 +656,7 @@ async function pollActivity(db: Database.Database, w: Watcher, deps: EngineDeps,
   const ctx: ActivityCtx = {
     now,
     days: Number(sp.days ?? 14),
-    reasons: Array.isArray(w.trigger.params.reasons) ? (w.trigger.params.reasons as string[]) : [],
+    reasons: w.trigger.kind === 're_review_requested' ? ['review_requested'] : Array.isArray(w.trigger.params.reasons) ? (w.trigger.params.reasons as string[]) : [],
     isLive: (ag, sid) => a.isLive(ag, sid),
     prFinal: (u) => prFinal.get(u) ?? null,
   };
@@ -638,7 +668,10 @@ async function pollActivity(db: Database.Database, w: Watcher, deps: EngineDeps,
     try {
       const r = await a.ghNotifications(w.poll.baselined ? watermark : '');
       pollAfter = Math.max(pollAfter, r.pollAfterMs);
-      const g = await githubMatches(db, r.items, ctx, (n) => a.ghDetail(n));
+      const g =
+        w.trigger.kind === 're_review_requested'
+          ? await reReviewMatches(db, r.items, ctx, Array.isArray(w.trigger.params.states) ? (w.trigger.params.states as string[]) : RE_REVIEW_STATES, (n) => a.ghDetail(n))
+          : await githubMatches(db, r.items, ctx, (n) => a.ghDetail(n));
       matches.push(...g.matches);
       if (g.errors.length) {
         // Keep the watermark: the next poll fetches these again, and the event dedupe absorbs what already fired.
@@ -653,7 +686,7 @@ async function pollActivity(db: Database.Database, w: Watcher, deps: EngineDeps,
       errors.push('GitHub: ' + (e as Error).message);
     }
   }
-  if (sp.slack !== false) {
+  if (sp.slack !== false && w.trigger.kind !== 're_review_requested') {
     try {
       // Without the user's own id every reply looks like someone else's.
       if (!deps.slackSelf()) throw new Error('your Slack user id is not known yet (reconnect Slack in Settings)');

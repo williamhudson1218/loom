@@ -11,6 +11,9 @@ import {
   githubMatches,
   markThreadChecked,
   prUrlOf,
+  reReviewMatches,
+  RE_REVIEW_STATES,
+  type MyReview,
   slackMatches,
   threadsDue,
   type ActivityCtx,
@@ -205,6 +208,7 @@ describe('the activity source in the engine', () => {
       },
       isLive: () => false,
       reopenChat: (f) => { calls.reopened.push(f); return { ok: true, detail: '' }; },
+      resumeChat: async () => ({ ok: false, detail: 'not in this test' }),
     };
     const none = () => { throw new Error('not in this test'); };
     return {
@@ -392,5 +396,148 @@ describe('gh adapters', () => {
   it('ghDetailVia: no comment names the PR author; closed counts as merged; requested reflects me', async () => {
     const run = async () => JSON.stringify({ merged: false, state: 'closed', user: { login: 'author' }, html_url: PR, requested_reviewers: [] });
     expect(await ghDetailVia(run, 'me', note())).toEqual({ who: 'author', text: '', url: PR, merged: true, comment: false, at: 0, bot: false, self: false, requested: false });
+  });
+});
+
+describe('re-review requested', () => {
+  const rev = (over: Partial<MyReview> = {}): MyReview => ({ id: '900', state: 'CHANGES_REQUESTED', sha: 'abc123', url: PR + '#pullrequestreview-900', ...over });
+  const det = (over: Partial<GhDetail> = {}) => async (): Promise<GhDetail> => ({ who: 'ana', text: '', url: PR, merged: false, comment: false, at: 0, bot: false, self: false, requested: true, review: rev(), ...over });
+  const rm = async (notes: GhNotification[], d = det(), c = ctx()) => (await reReviewMatches(db, notes, c, RE_REVIEW_STATES, d)).matches;
+  beforeEach(() => {
+    chat('s', NOW - DAY);
+    startedFor('s', PR);
+  });
+
+  it('fires for an ended chat, with the vars the prompt reads', async () => {
+    const [m] = await rm([note()]);
+    expect(m).toEqual({
+      key: 'rr:acme/app#12@900', subject: 'claude:s', title: 'ana re-requested your review', permalink: PR,
+      chat: { agent: 'claude', session_id: 's' },
+      vars: { KIND: 'review_requested', WHO: 'ana', PR_URL: PR, URL: PR, PR: 'acme/app#12', LAST_REVIEW_STATE: 'CHANGES_REQUESTED', LAST_REVIEW_SHA: 'abc123', LAST_REVIEW_URL: PR + '#pullrequestreview-900' },
+    });
+  });
+  it('fires for a live chat too', async () => {
+    expect(await rm([note()], det(), ctx({ isLive: () => true }))).toHaveLength(1);
+  });
+  it('does not fire when I never reviewed, or am not requested now', async () => {
+    expect(await rm([note()], det({ review: null }))).toEqual([]);
+    expect(await rm([note()], det({ review: undefined }))).toEqual([]);
+    expect(await rm([note()], det({ requested: false }))).toEqual([]);
+  });
+  it('skips an APPROVED last review by default, honours a states override', async () => {
+    expect(await rm([note()], det({ review: rev({ state: 'APPROVED' }) }))).toEqual([]);
+    const r = await reReviewMatches(db, [note()], ctx(), ['APPROVED'], det({ review: rev({ state: 'APPROVED' }) }));
+    expect(r.matches).toHaveLength(1);
+  });
+  it('only review_requested notifications on open PRs count', async () => {
+    expect(await rm([note({ reason: 'comment' })])).toEqual([]);
+    expect(await rm([note()], det({ merged: true }))).toEqual([]);
+    expect(await rm([note()], det(), ctx({ prFinal: () => true }))).toEqual([]);
+  });
+  it('two notifications in one review round give the same key; a new review gives a new one', async () => {
+    const a = await rm([note({ id: '1' }), note({ id: '2', updated_at: '2027-01-16T08:00:00Z' })]);
+    expect(new Set(a.map((m) => m.key)).size).toBe(1);
+    const b = await rm([note()], det({ review: rev({ id: '901' }) }));
+    expect(b[0].key).toBe('rr:acme/app#12@901');
+  });
+  it('skips a chat removed from the board, a Park-waiting chat, and an unmapped PR', async () => {
+    expect(await rm([note({ subject: { ...note().subject, url: 'https://api.github.com/repos/acme/app/pulls/99' } })])).toEqual([]);
+    parkChat(db, { agent: 'claude', sessionId: 's', draftId: 'd', channel: 'C', threadTs: '1.0', threadUrl: '', permalink: '', waitingOn: [], sentTs: '1.0', sentAt: NOW });
+    expect(await rm([note()])).toEqual([]);
+    db.prepare(`DELETE FROM parked_chats`).run();
+    db.prepare(`INSERT INTO chat_hidden (agent, session_id, hidden_at, via) VALUES ('claude', 's', ?, '')`).run(NOW);
+    expect(await rm([note()])).toEqual([]);
+  });
+  it('a failed detail call is reported and skipped', async () => {
+    const r = await reReviewMatches(db, [note()], ctx(), RE_REVIEW_STATES, async () => { throw new Error('rate limited'); });
+    expect([r.matches, r.errors]).toEqual([[], ['rate limited']]);
+  });
+  it('ghDetailVia reads my latest submitted review, by time, ignoring others and drafts', async () => {
+    const run = async (args: string[]) => {
+      const u = args.find((a) => a.startsWith('https://')) ?? '';
+      if (u.endsWith('/pulls/12')) return JSON.stringify({ merged: false, state: 'open', user: { login: 'author' }, html_url: PR, requested_reviewers: [{ login: 'me' }] });
+      if (u.includes('/pulls/12/reviews')) return JSON.stringify([[
+        { id: 1, state: 'CHANGES_REQUESTED', submitted_at: '2027-01-10T00:00:00Z', commit_id: 'old', html_url: 'u1', user: { login: 'Me' } },
+        { id: 2, state: 'APPROVED', submitted_at: '2027-01-12T00:00:00Z', commit_id: 'other', html_url: 'u2', user: { login: 'someone' } },
+      ], [
+        { id: 3, state: 'COMMENTED', submitted_at: '2027-01-11T00:00:00Z', commit_id: 'mid', html_url: 'u3', user: { login: 'me' } },
+        { id: 4, state: 'PENDING', user: { login: 'me' } },
+      ]]);
+      throw new Error('unexpected ' + u);
+    };
+    expect((await ghDetailVia(run, 'me', note())).review).toEqual({ id: '3', state: 'COMMENTED', sha: 'mid', url: 'u3' });
+  });
+  it('ghDetailVia does not read reviews when I am not requested', async () => {
+    const run = async (args: string[]) => {
+      if (args.some((a) => a.includes('/reviews'))) throw new Error('should not be called');
+      return JSON.stringify({ merged: false, state: 'open', user: { login: 'author' }, html_url: PR, requested_reviewers: [] });
+    };
+    expect((await ghDetailVia(run, 'me', note())).review).toBeUndefined();
+  });
+});
+
+describe('re-review in the engine', () => {
+  const add = () => {
+    const v = validateDraft({
+      label: 'Re-review', enabled: true, run_mode: 'live',
+      source: { kind: 'activity', params: { github: true, slack: false } }, trigger: { kind: 're_review_requested', params: {} },
+      action: { kind: 'resume_chat', params: { template: '{{WHO}} re-requested {{PR_URL}} after {{LAST_REVIEW_STATE}} at {{LAST_REVIEW_SHA}}' } },
+      max_per_hour: 0, cooldown_min: 0,
+    });
+    if (!v.ok) throw new Error(v.detail);
+    return insertWatcher(db, v.draft, NOW - DAY);
+  };
+  function deps(notes: () => GhNotification[], how: 'sent' | 'resumed' | 'fail', sent: string[]): EngineDeps {
+    const activity: ActivityDeps = {
+      ghNotifications: async () => ({ items: notes(), pollAfterMs: 0 }),
+      ghDetail: async () => ({ who: 'ana', text: '', url: PR, merged: false, comment: false, at: 0, bot: false, self: false, requested: true, review: { id: '900', state: 'CHANGES_REQUESTED', sha: 'abc123', url: 'u' } }),
+      slackReplies: async () => { throw new Error('slack must not be read'); },
+      isLive: () => false,
+      reopenChat: () => ({ ok: true, detail: '' }),
+      resumeChat: async (_a, sid, prompt) => { sent.push(`${sid}: ${prompt}`); return how === 'fail' ? { ok: false, detail: 'no pane' } : { ok: true, detail: 'ok', how }; },
+    };
+    const none = () => { throw new Error('not in this test'); };
+    return {
+      now: () => NOW, history: none, slackOn: () => true, slackSelf: () => '', threadOwner: () => null, chats: () => [], prs: () => [], work: none,
+      world: () => ({ panes: [], focused: null }), launch: none, acquireManaged: none, launchSettings: none, relay: none,
+      notify: () => true, tellOrch: () => true, dryRun: false, briefsDir: '/nonexistent', activity,
+    } as unknown as EngineDeps;
+  }
+  beforeEach(() => {
+    chat('s', NOW - DAY);
+    startedFor('s', PR);
+  });
+  it.each([['sent'], ['resumed']] as const)('baselines the first poll, then resumes the chat once per review round (%s)', async (how) => {
+    const id = add();
+    let notes: GhNotification[] = [note()];
+    const sent: string[] = [];
+    const d = deps(() => notes, how, sent);
+    await tickWatchers(db, d, newEngineState());
+    expect(sent).toEqual([]);
+    db.prepare(`UPDATE watchers SET next_poll_at = 0 WHERE id = ?`).run(id);
+    notes = [note({ id: '2', updated_at: '2027-02-01T00:00:00Z' })];
+    // Same review id as the baselined one: same key, so nothing fires.
+    await tickWatchers(db, d, newEngineState());
+    expect(sent).toEqual([]);
+    // A new review round: a new review id.
+    const detail2 = d.activity!.ghDetail;
+    d.activity!.ghDetail = async (n) => ({ ...(await detail2(n)), review: { id: '901', state: 'CHANGES_REQUESTED', sha: 'def456', url: 'u' } });
+    db.prepare(`UPDATE watchers SET next_poll_at = 0 WHERE id = ?`).run(id);
+    notes = [note({ id: '3', updated_at: '2027-02-02T00:00:00Z' })];
+    await tickWatchers(db, d, newEngineState());
+    await tickWatchers(db, d, newEngineState());
+    expect(sent).toEqual([`s: ana re-requested ${PR} after CHANGES_REQUESTED at def456`]);
+    expect(db.prepare(`SELECT result FROM watcher_events WHERE watcher_id = ? AND event_key LIKE 'rr:%901'`).get(id)).toEqual({ result: how });
+  });
+  it('records a failed delivery with its reason', async () => {
+    const id = add();
+    let notes: GhNotification[] = [];
+    const sent: string[] = [];
+    const d = deps(() => notes, 'fail', sent);
+    await tickWatchers(db, d, newEngineState());
+    db.prepare(`UPDATE watchers SET next_poll_at = 0 WHERE id = ?`).run(id);
+    notes = [note()];
+    await tickWatchers(db, d, newEngineState());
+    expect(db.prepare(`SELECT result, detail FROM watcher_events WHERE watcher_id = ?`).get(id)).toEqual({ result: 'failed', detail: 'no pane' });
   });
 });

@@ -113,10 +113,11 @@ describe('watchers view', () => {
     }
   });
 
-  it('activity offers only reopen_chat and notify, switches to reopen_chat, and round-trips', () => {
+  it('activity offers reopen_chat, resume_chat and notify, switches to reopen_chat, and round-trips', () => {
     const p = page();
-    expect(p.wvActsFor('activity').map((a: string[]) => a[0])).toEqual(['reopen_chat', 'notify']);
+    expect(p.wvActsFor('activity').map((a: string[]) => a[0])).toEqual(['reopen_chat', 'resume_chat', 'notify']);
     expect(p.wvActsFor('slack').map((a: string[]) => a[0])).not.toContain('reopen_chat');
+    expect(p.wvActsFor('slack').map((a: string[]) => a[0])).not.toContain('resume_chat');
     const d = p.wvBlank();
     p.wvSetSource(d, 'activity');
     expect(d.action.kind).toBe('reopen_chat');

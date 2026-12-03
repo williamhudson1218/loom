@@ -12,14 +12,14 @@ import type Database from 'better-sqlite3';
 
 export type RunMode = 'shadow' | 'live';
 export type SourceKind = 'slack' | 'chats' | 'prs' | 'work' | 'activity';
-export type ActionKind = 'start_chat' | 'message_chat' | 'notify' | 'tell_orch' | 'reopen_chat';
+export type ActionKind = 'start_chat' | 'message_chat' | 'notify' | 'tell_orch' | 'reopen_chat' | 'resume_chat';
 export type Decision = 'fired' | 'would_fire' | 'held_quiet' | 'held_cap' | 'held_cooldown' | 'held_capacity';
-export type EventResult = 'queued' | 'started' | 'sent' | 'notified' | 'told' | 'reopened' | 'failed' | '';
+export type EventResult = 'queued' | 'started' | 'sent' | 'notified' | 'told' | 'reopened' | 'resumed' | 'failed' | '';
 export type Params = Record<string, unknown>;
 
 export const RUN_MODES: readonly RunMode[] = ['shadow', 'live'];
 export const SOURCE_KINDS: readonly SourceKind[] = ['slack', 'chats', 'prs', 'work', 'activity'];
-export const ACTION_KINDS: readonly ActionKind[] = ['start_chat', 'message_chat', 'notify', 'tell_orch', 'reopen_chat'];
+export const ACTION_KINDS: readonly ActionKind[] = ['start_chat', 'message_chat', 'notify', 'tell_orch', 'reopen_chat', 'resume_chat'];
 
 /** Every trigger, per source, with its default params. A draft's params are merged over these. */
 export const TRIGGERS: Record<SourceKind, Record<string, { label: string; defaults: Params }>> = {
@@ -47,6 +47,7 @@ export const TRIGGERS: Record<SourceKind, Record<string, { label: string; defaul
   },
   activity: {
     aimed_at_me: { label: 'Something aimed at you lands on a closed chat', defaults: { reasons: ['review_requested', 'mention', 'team_mention', 'comment', 'author'] } },
+    re_review_requested: { label: 'Re-review requested on a PR you reviewed', defaults: { states: ['CHANGES_REQUESTED', 'COMMENTED'] } },
   },
 };
 
@@ -64,6 +65,7 @@ export const ACTION_DEFAULTS: Record<ActionKind, Params> = {
   notify: { template: '' },
   tell_orch: { template: '' },
   reopen_chat: {},
+  resume_chat: { template: '' },
 };
 
 /** The stored row, as better-sqlite3 returns it. */
@@ -215,7 +217,7 @@ export function validateDraft(
   const spec = TRIGGERS[sk][tk];
   if (!spec) return { ok: false, detail: `trigger ${tk || '(none)'} does not exist for source ${sk}` };
   const ak = d.action?.kind;
-  if (!ak || !(ACTION_KINDS as readonly string[]).includes(ak)) return { ok: false, detail: 'action.kind must be start_chat, message_chat, notify, tell_orch or reopen_chat' };
+  if (!ak || !(ACTION_KINDS as readonly string[]).includes(ak)) return { ok: false, detail: 'action.kind must be start_chat, message_chat, notify, tell_orch, reopen_chat or resume_chat' };
   const runMode = d.run_mode ?? 'shadow';
   if (!(RUN_MODES as readonly string[]).includes(runMode)) return { ok: false, detail: 'run_mode must be shadow or live' };
   const sp: Params = { ...SOURCE_DEFAULTS[sk], ...(obj(d.source?.params) ?? {}) };
@@ -260,7 +262,9 @@ export function validateDraft(
   // Reopening needs a closed chat to reopen, which only the activity source names; the
   // activity source's matches are only worth reopening or a notification.
   if (ak === 'reopen_chat' && sk !== 'activity') return { ok: false, detail: 'reopen_chat works with the activity source only' };
-  if (sk === 'activity' && ak !== 'reopen_chat' && ak !== 'notify') return { ok: false, detail: 'the activity source can reopen the chat or send a notification' };
+  if (ak === 'resume_chat' && sk !== 'activity') return { ok: false, detail: 'resume_chat works with the activity source only' };
+  if (sk === 'activity' && ak !== 'reopen_chat' && ak !== 'notify' && ak !== 'resume_chat') return { ok: false, detail: 'the activity source can reopen the chat, resume it with a prompt, or send a notification' };
+  if (tk === 're_review_requested' && ak === 'reopen_chat') return { ok: false, detail: 'a re-review request resumes the chat with a prompt, or notifies' };
   if (ak === 'reopen_chat') {
     // No params: the follow-up itself is what the chat shows.
   } else if (ak === 'start_chat') {
