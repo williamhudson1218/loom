@@ -80,9 +80,9 @@ export const RE_REVIEW_SYSTEM =
 export function askPrompt(i: AskInput): string {
   const trim = (s: string, n: number) => (s.length > n ? s.slice(0, n) + '...' : s);
   return [
-    `${i.name} is a code reviewer. Is the message below asking ${i.name} to review, re-review, re-approve or approve the pull request(s) again?`,
-    `Examples of yes: the head moved after an earlier approval so a fresh approval is needed; earlier findings were fixed and it is ready for another look; a review that went in as a comment needs to be an approval; a plain request to take another look.`,
-    `Answer no when the message only reports status with no ask, asks someone other than ${i.name}, is written by ${i.name}, or is about something other than reviewing a pull request.`,
+    `${i.name} is a code reviewer. Is the message below asking ${i.name} to look at the pull request(s) AGAIN: re-review, re-approve, or approve after an earlier review?`,
+    `Examples of yes: the head moved after an earlier approval so a fresh approval is needed; earlier findings were fixed and it is ready for another look; a review that went in as a comment needs to be an approval; a plain request to take another look or for a re-review.`,
+    `Answer no when it is the first request to review a newly posted pull request, when the message only reports status with no ask, asks someone other than ${i.name}, is written by ${i.name}, or is about something other than reviewing a pull request.`,
     '',
     `Message:\n"""\n${trim(i.text, 1500)}\n"""`,
     '',

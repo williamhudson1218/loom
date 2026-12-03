@@ -143,6 +143,8 @@ describe('classifier plumbing', () => {
     expect(parseYesNo('no.')).toBe(false);
     expect(() => parseYesNo('maybe')).toThrow();
     expect(askPrompt({ text: 'm', parent: '', name: 'Pat' })).toContain('top-level');
+    // A first review request for a new PR belongs to the PR-post watcher, not this one.
+    expect(askPrompt({ text: 'm', parent: '', name: 'Pat' })).toContain('first request to review a newly posted pull request');
   });
 });
 
