@@ -13,6 +13,7 @@ import { POLL_MS as SLACK_POLL_MS } from '../watchers/sources/slack.ts';
 import { WORK_POLL_MS } from '../watchers/sources/work.ts';
 import { createFromTemplate, templateList } from '../watchers/templates.ts';
 import { discoverInvocables, hasInvocable } from '../watchers/invocables.ts';
+import { testReReviewAsk } from '../watchers/sources/rereview.ts';
 import { ACTIVITY_POLL_MS, isDryRun, runtimeTestDeps, testWatcher, TICK_MS } from '../watchers/engine.ts';
 import type { RouteCtx, RouteDef } from './index.ts';
 
@@ -253,6 +254,31 @@ export async function testHandler({ json, body }: RouteCtx): Promise<void> {
   }
 }
 
+/**
+ * Run one Slack message (a permalink in the watcher's channel, with or without ?thread_ts=) through
+ * a re-review-ask watcher's evaluation, with its current saved params. Writes nothing: no
+ * watcher_seen, watermark or events. Returns the steps it took.
+ */
+export async function testAskHandler({ json, body }: RouteCtx): Promise<void> {
+  const b = await body();
+  if (!b || typeof b.id !== 'string' || typeof b.url !== 'string') return json(400, { ok: false, detail: 'id and url are required' });
+  const deps = runtimeTestDeps();
+  if (!deps?.reReview) return json(503, { ok: false, detail: 'the watcher runtime is not running in this process' });
+  if (!deps.slackOn()) return json(409, { ok: false, detail: 'Slack is not connected (Direct)' });
+  // Not withDb: it closes the handle as soon as its callback returns, before an async body is done.
+  const db = openDb();
+  let out: { status: number; body: unknown };
+  try {
+    const w = getWatcher(db, b.id as string);
+    if (!w) out = { status: 404, body: { ok: false, detail: 'unknown watcher' } };
+    else if (w.source.kind !== 'slack' || w.trigger.kind !== 're-review-ask') out = { status: 400, body: { ok: false, detail: 'only a re-review-ask watcher can test a Slack link' } };
+    else out = { status: 200, body: await testReReviewAsk(db, w, { ...deps.reReview, slackSelf: deps.slackSelf }, b.url as string) };
+  } finally {
+    db.close();
+  }
+  json(out.status, out.body);
+}
+
 /** Mark Shadow rows reviewed: `event_ids`, or every unreviewed row of watcher `id`. */
 export async function reviewHandler({ json, body }: RouteCtx): Promise<void> {
   const b = await body();
@@ -327,6 +353,7 @@ export const routes: RouteDef[] = [
   bc('/api/watchers/run-mode', runModeHandler),
   b('/api/watchers/run-now', runNowHandler),
   bc('/api/watchers/test', testHandler),
+  bc('/api/watchers/test-ask', testAskHandler),
   b('/api/watchers/review', reviewHandler),
   b('/api/watchers/from-permalink', fromPermalinkHandler),
 ];

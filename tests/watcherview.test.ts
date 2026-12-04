@@ -124,7 +124,7 @@ describe('watchers view', () => {
     p.wvSetSource(ask, 'slack');
     p.wvSetTrigger(ask, 're-review-ask');
     p.wvSetAction(ask, 'resume_chat');
-    expect(ask.trigger.params).toEqual({ repos: [], days: 14, names: [] });
+    expect(ask.trigger.params).toEqual({ repos: [], days: 14, names: [], model: 'sonnet', instructions: '' });
     p.wvSetTrigger(ask, 'mentions-me');
     expect(ask.action.kind).toBe('notify');
     const d = p.wvBlank();

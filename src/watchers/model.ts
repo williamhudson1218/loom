@@ -28,7 +28,7 @@ export const TRIGGERS: Record<SourceKind, Record<string, { label: string; defaul
     'pr-link-post': { label: 'Post linking a pull request', defaults: { repos: [], exclude_user_ids: [] } },
     'mentions-me': { label: 'Post that mentions me', defaults: {} },
     phrase: { label: 'Post containing a phrase', defaults: { needle: '', any_author: false } },
-    're-review-ask': { label: 'Someone asks me to re-review a PR', defaults: { repos: [], days: 14, names: [] } },
+    're-review-ask': { label: 'Someone asks me to re-review a PR', defaults: { repos: [], days: 14, names: [], model: 'sonnet', instructions: '' } },
   },
   chats: {
     blocked_on_tool: { label: 'Stuck waiting on a tool', defaults: { min: 5 } },
@@ -262,6 +262,7 @@ export function validateDraft(
     if ((tp.repos as string[]).some((r) => !/^[\w.-]+\/[\w.-]+$/.test(r))) return { ok: false, detail: 'trigger.params.repos must be owner/name strings' };
     if (!(Number.isInteger(tp.days) && (tp.days as number) >= 1 && (tp.days as number) <= 90)) return { ok: false, detail: 'trigger.params.days must be a whole number from 1 to 90' };
     if (opts.forEnable && !(tp.repos as string[]).length) return { ok: false, detail: 'name at least one repo (owner/name)' };
+    if (!String(tp.model).trim()) return { ok: false, detail: 'trigger.params.model must not be empty' };
   }
 
   // Action

@@ -795,6 +795,8 @@ export interface TestDeps {
   prs(): PrState[];
   work(url: string): Promise<Finding[]>;
   now(): number;
+  /** The re-review-ask I/O, for testing one Slack link. */
+  reReview?: Pick<ReReviewDeps, 'replies' | 'selfNames' | 'userName' | 'classify' | 'prOpen'>;
 }
 
 export interface TestRow {

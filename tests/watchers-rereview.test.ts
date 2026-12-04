@@ -4,7 +4,7 @@ import { applySchema } from '../src/schema.ts';
 import type { SlackMessage } from '../src/slack.ts';
 import { getWatcher, insertWatcher, validateDraft, type WatcherDraft } from '../src/watchers/model.ts';
 import { newEngineState, resumeChatAction, tickWatchers, type EngineDeps } from '../src/watchers/engine.ts';
-import { askPrompt, parseYesNo, prRefsIn, type AskInput } from '../src/watchers/sources/rereview.ts';
+import { askPrompt, parseYesNo, prRefsIn, testReReviewAsk, type AskInput } from '../src/watchers/sources/rereview.ts';
 import { getTemplate } from '../src/watchers/templates.ts';
 
 const NOW = 1_800_000_000_000;
@@ -328,5 +328,98 @@ describe('re-review-ask sweep', () => {
     const id = db.prepare(`INSERT INTO watcher_events (watcher_id, event_key, detected_at, decision) VALUES ('w', 'x', 1, 'fired')`).run().lastInsertRowid as number;
     const res = await resumeChatAction(db, w, id, { key: 'x', subject: 'pr:a/b#1', title: 't', permalink: '', vars: { WHO: 'Ana', PR: 'a/b#1' }, chat: null }, deps(r));
     expect(res).toBe('notified');
+  });
+});
+
+describe('classifier model and instructions', () => {
+  const withParams = (extra: Record<string, unknown>) => draft({ trigger: { kind: 're-review-ask', params: { repos: [REPO], days: 14, names: ['Pat'], ...extra } } });
+
+  it('defaults to sonnet and no custom instructions', () => {
+    const w = getWatcher(db, add())!;
+    expect(w.trigger.params).toMatchObject({ model: 'sonnet', instructions: '' });
+  });
+
+  it('rejects an empty or non-string model', () => {
+    expect(validateDraft(withParams({ model: '' }))).toMatchObject({ ok: false });
+    expect(validateDraft(withParams({ model: 42 }))).toMatchObject({ ok: false });
+    expect(validateDraft(withParams({ instructions: 7 }))).toMatchObject({ ok: false });
+    expect(validateDraft(withParams({ model: 'haiku', instructions: 'x' })).ok).toBe(true);
+  });
+
+  it('instructions replace the question, keep the message block, and fill {{NAME}}', () => {
+    const p = askPrompt({ text: 'please look again', parent: '', name: 'Pat', author: 'Sam', instructions: 'Is this for {{NAME}}? Be strict, {{NAME}}.' });
+    expect(p).toContain('Is this for Pat? Be strict, Pat.');
+    expect(p).not.toContain('ALREADY reviewed');
+    expect(p).toContain('Written by: Sam');
+    expect(p).toContain('please look again');
+    expect(p.trimEnd().endsWith('Answer yes or no.')).toBe(true);
+    expect(askPrompt({ text: 'm', parent: '', name: 'Pat', instructions: '   ' })).toContain('ALREADY reviewed');
+  });
+
+  it('the watcher model and instructions reach classify on the next poll, with no restart', async () => {
+    add(withParams({ model: 'haiku', instructions: 'Custom for {{NAME}}' }));
+    reviewChat('chat-12', 12);
+    const r = rig();
+    await tick(r);
+    r.history = [post(ts(30), `<@${ME}> ${pr(12)} needs your re-approval`)];
+    await tick(r, NOW + 60_000);
+    expect(r.asked).toHaveLength(1);
+    expect(r.asked[0]).toMatchObject({ model: 'haiku', instructions: 'Custom for {{NAME}}', name: 'Pat' });
+    // An edit takes effect on the next poll.
+    const w = getWatcher(db, 'w')!;
+    db.prepare(`UPDATE watchers SET trigger_params = ? WHERE id = 'w'`).run(JSON.stringify({ ...w.trigger.params, model: 'opus' }));
+    r.history = [post(ts(90), `<@${ME}> ${pr(12)} needs your re-approval again`)];
+    await tick(r, NOW + 120_000);
+    expect(r.asked[1].model).toBe('opus');
+  });
+});
+
+describe('testReReviewAsk', () => {
+  const link = (t: string, thread?: string) => `https://acme.slack.com/archives/${CH}/p${t.replace('.', '')}${thread ? `?thread_ts=${thread}&cid=${CH}` : ''}`;
+
+  function io(r: Rig, threads: Record<string, SlackMessage[]>) {
+    const d = deps(r).reReview!;
+    return { ...d, slackSelf: () => ME, replies: async (_c: string, t: string) => threads[t] ?? [] };
+  }
+
+  it('traces a reply ask through to a chat match, and records nothing', async () => {
+    const w = getWatcher(db, add())!;
+    reviewChat('chat-12', 12);
+    const parent = parentPost(ts(-100), 12, ts(-50));
+    const reply = post(ts(-50), 'could you re-approve when you can?');
+    const r = rig();
+    const before = db.prepare(`SELECT COUNT(*) AS n FROM watcher_events`).get();
+    const res = await testReReviewAsk(db, w, io(r, { [ts(-100)]: [parent, reply] }), link(ts(-50), ts(-100)));
+    expect(res.ok).toBe(true);
+    const names = res.steps.map((s) => s.step);
+    expect(names).toEqual(['message', 'eligible', 'prs', 'prefilter', 'classifier', 'pr_open', 'chat', 'match']);
+    expect(res.steps.find((s) => s.step === 'prs')).toMatchObject({ found: [`${REPO}#12`], from: 'thread parent' });
+    expect(res.steps.find((s) => s.step === 'classifier')).toMatchObject({ model: 'sonnet', answer: 'yes' });
+    expect(res.steps.find((s) => s.step === 'chat')).toMatchObject({ chat: 'claude:chat-12' });
+    expect(res.matches).toMatchObject([{ pr: `${REPO}#12`, subject: 'claude:chat-12' }]);
+    expect(res.matches[0].vars.WHO).toBe('Ana');
+    // Nothing recorded.
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM watcher_seen`).get()).toEqual({ n: 0 });
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM watcher_events`).get()).toEqual(before);
+    expect(getWatcher(db, 'w')!.poll).toMatchObject({ baselined: false, watermark: '' });
+  });
+
+  it('stops at the prefilter and says why, with no model call', async () => {
+    const w = getWatcher(db, add())!;
+    const msg = post(ts(-50), `${pr(12)} is merged`);
+    const r = rig();
+    const res = await testReReviewAsk(db, w, io(r, { [ts(-50)]: [msg] }), link(ts(-50)));
+    expect(res.ok).toBe(true);
+    expect(res.matches).toEqual([]);
+    expect(res.steps.at(-1)).toMatchObject({ step: 'prefilter', ok: false });
+    expect(r.asked).toEqual([]);
+  });
+
+  it('refuses a link from another channel or a non-link', async () => {
+    const w = getWatcher(db, add())!;
+    const r = rig();
+    expect(await testReReviewAsk(db, w, io(r, {}), 'hello')).toMatchObject({ ok: false });
+    const other = `https://acme.slack.com/archives/C0OTHER/p${ts(-5).replace('.', '')}`;
+    expect(await testReReviewAsk(db, w, io(r, {}), other)).toMatchObject({ ok: false, detail: expect.stringContaining('C0OTHER') });
   });
 });

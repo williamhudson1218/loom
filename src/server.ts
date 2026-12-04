@@ -1092,41 +1092,7 @@ function watcherEngineDeps(): EngineDeps {
     dryRun: isDryRun(),
     briefsDir: WATCHER_BRIEFS_DIR,
     selfPane: process.env.TMUX_PANE,
-    reReview: {
-      replies: async (channel, ts) => {
-        if (!slackFeatureOn('watchers')) throw new Error('Slack is not connected');
-        return conversationsReplies(channel, ts, { limit: 200 });
-      },
-      selfNames: () => {
-        const id = slackSelfId();
-        let handle = '';
-        try {
-          handle = withWatcherDb((db) => {
-            const raw = (db.prepare(`SELECT value FROM settings WHERE key = 'slack_identity'`).get() as { value: string } | undefined)?.value;
-            const u = raw ? JSON.parse(raw)?.user : '';
-            return typeof u === 'string' ? u : '';
-          });
-        } catch {
-          /* the directory name alone */
-        }
-        const first = (s: string) => s.trim().split(/[\s._-]+/)[0] ?? '';
-        return [...new Set([first(slackNames()[id] ?? ''), first(handle)].filter(Boolean))];
-      },
-      userName: (id) => slackNames()[id] ?? id,
-      // Sonnet, not the pane-label model: Haiku missed most real re-approval asks ("#4759 needs
-      // your re-approval") in a hand-checked set, and only prefiltered messages reach this call.
-      classify: async (i) => parseYesNo(await askModel(RE_REVIEW_MODEL, 120_000, RE_REVIEW_SYSTEM)(askPrompt(i))),
-      prOpen: async (repo, n) => {
-        try {
-          const j = JSON.parse(await ghRun(['api', `repos/${repo}/pulls/${n}`])) as { state?: string; merged?: boolean };
-          return j.state === 'open' && !j.merged;
-        } catch (e) {
-          // An issue number or a repo that is not there is not a PR; anything else is retried.
-          if (/\b404\b|Not Found/i.test((e as Error).message)) return null;
-          throw e;
-        }
-      },
-    },
+    reReview: reReviewIo(),
     activity: {
       ghNotifications: (since) => ghNotificationsVia(ghRun, since),
       ghDetail: async (n) => ghDetailVia(ghRun, await ghLoginCached(), n),
@@ -1172,6 +1138,45 @@ function watcherWork(url: string): Promise<Finding[]> {
   return fetchFindings(url, t.trim());
 }
 
+/** The re-review-ask trigger's I/O, shared by the poll and the "Test a Slack link" route. */
+function reReviewIo(): NonNullable<EngineDeps['reReview']> {
+  return {
+    replies: async (channel, ts) => {
+      if (!slackFeatureOn('watchers')) throw new Error('Slack is not connected');
+      return conversationsReplies(channel, ts, { limit: 200 });
+    },
+    selfNames: () => {
+      const id = slackSelfId();
+      let handle = '';
+      try {
+        handle = withWatcherDb((db) => {
+          const raw = (db.prepare(`SELECT value FROM settings WHERE key = 'slack_identity'`).get() as { value: string } | undefined)?.value;
+          const u = raw ? JSON.parse(raw)?.user : '';
+          return typeof u === 'string' ? u : '';
+        });
+      } catch {
+        /* the directory name alone */
+      }
+      const first = (s: string) => s.trim().split(/[\s._-]+/)[0] ?? '';
+      return [...new Set([first(slackNames()[id] ?? ''), first(handle)].filter(Boolean))];
+    },
+    userName: (id) => slackNames()[id] ?? id,
+    // Sonnet, not the pane-label model: Haiku missed most real re-approval asks ("#4759 needs
+    // your re-approval") in a hand-checked set, and only prefiltered messages reach this call.
+    classify: async (i) => parseYesNo(await askModel(i.model || RE_REVIEW_MODEL, 120_000, RE_REVIEW_SYSTEM)(askPrompt(i))),
+    prOpen: async (repo, n) => {
+      try {
+        const j = JSON.parse(await ghRun(['api', `repos/${repo}/pulls/${n}`])) as { state?: string; merged?: boolean };
+        return j.state === 'open' && !j.merged;
+      } catch (e) {
+        // An issue number or a repo that is not there is not a PR; anything else is retried.
+        if (/\b404\b|Not Found/i.test((e as Error).message)) return null;
+        throw e;
+      }
+    },
+  };
+}
+
 function watcherTestDeps(): TestDeps {
   return {
     recent: (channel) => conversationsHistory(channel, { limit: 200, maxPages: 1 }),
@@ -1184,6 +1189,7 @@ function watcherTestDeps(): TestDeps {
     prs: watcherPrs,
     work: watcherWork,
     now: () => Date.now(),
+    reReview: reReviewIo(),
   };
 }
 

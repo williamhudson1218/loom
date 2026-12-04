@@ -125,7 +125,7 @@ export const TEMPLATES: WatcherTemplate[] = [
     ['start_chat', { project_dir: '', target: 'managed', brief_template: SLACK_ASK_BRIEF, perm: 'inherit' }]),
   T('slack-re-review', 'Slack', 'Re-review asked in Slack', 'Someone asks you in a PR channel (usually in the thread under the PR post) to re-review or re-approve a pull request: the review chat for it is resumed with a re-review prompt, or you are notified when there is none.', 'slack_direct',
     ['source.params.channel', 'trigger.params.repos'],
-    ['slack', { channel: '' }], ['re-review-ask', { repos: [], days: 14, names: [] }],
+    ['slack', { channel: '' }], ['re-review-ask', { repos: [], days: 14, names: [], model: 'sonnet', instructions: '' }],
     ['resume_chat', { template: SLACK_RE_REVIEW_PROMPT }], { max_per_hour: 0, cooldown_min: 0 }),
   // Chats
   T('chat-blocked-tool', 'Chats', 'Stuck waiting on a tool', 'A chat has waited 5 minutes on a tool call (often a permission prompt): get a notification.', null, [],

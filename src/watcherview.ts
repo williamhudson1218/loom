@@ -169,7 +169,7 @@ var WV_ACT=[['start_chat','Start a chat with a brief'],['message_chat','Send a m
 /* Reopening needs a closed chat, which only the activity source names; activity can reopen or notify. */
 function wvActsFor(src,trig){if(src==='activity')return ['reopen_chat','resume_chat','notify'].map(function(k){return WV_ACT.filter(function(a){return a[0]===k;})[0];});var ask=src==='slack'&&trig==='re-review-ask';return WV_ACT.filter(function(a){return a[0]!=='reopen_chat'&&(a[0]!=='resume_chat'||ask);});}
 var WV_CHIPS={slack:['WATCHER','TITLE','URL','TEXT','AUTHOR','CHANNEL','PR_URLS','WHO','PR_URL','PR','THREAD_TS'],chats:['WATCHER','CHAT_TITLE','PROJECT','PANE','IDLE_MIN','PERCENT'],prs:['WATCHER','TITLE','PR','PR_TITLE','URL','CHECK'],work:['WATCHER','TITLE','RULE','TICKET','SUBJECT','DETAIL','CLEAR','BATCH_FILE','COUNT'],activity:['WATCHER','TITLE','KIND','WHO','TEXT','URL','PR_URL','PR','LAST_REVIEW_STATE','LAST_REVIEW_SHA','LAST_REVIEW_URL']};
-var WV_LABELS={bot_ids:['Bot ids','Comma separated Slack bot ids (B...).'],user_ids:['User ids','Comma separated Slack user ids (U...).'],needle:['Phrase','Slack bot posts match the exact text; people posts ignore case.'],repos:['Repos','Comma separated owner/name. Empty means any repo.'],exclude_user_ids:['Ignore these user ids','Comma separated. Your own id is always ignored when "Ignore my own posts" is on.'],any_author:['Include posts by bots','Off means people only.'],min:['Minutes',''],min_sec:['Seconds waiting',''],max_h:['Ignore after (hours)','Chats waiting longer than this are old news.'],fraction:['Fraction of context used','0.85 means 85 percent.'],days:['Look back (days)','How far back to read the channel and its threads for new replies.'],names:['Names to listen for','Comma separated. Messages that name you, or @-mention you, or reply in a PR post thread are checked. Your Slack name is always included.']};
+var WV_LABELS={bot_ids:['Bot ids','Comma separated Slack bot ids (B...).'],user_ids:['User ids','Comma separated Slack user ids (U...).'],needle:['Phrase','Slack bot posts match the exact text; people posts ignore case.'],repos:['Repos','Comma separated owner/name. Empty means any repo.'],exclude_user_ids:['Ignore these user ids','Comma separated. Your own id is always ignored when "Ignore my own posts" is on.'],any_author:['Include posts by bots','Off means people only.'],min:['Minutes',''],min_sec:['Seconds waiting',''],max_h:['Ignore after (hours)','Chats waiting longer than this are old news.'],fraction:['Fraction of context used','0.85 means 85 percent.'],days:['Look back (days)','How far back to read the channel and its threads for new replies.'],model:['Classifier model','haiku, sonnet, opus, or a full model id. Applies from the next poll.'],instructions:['Classifier instructions','Replaces the question the model is asked. Blank uses the built-in text shown here. {{NAME}} is your name. The message and "Answer yes or no." are always added.'],names:['Names to listen for','Comma separated. Messages that name you, or @-mention you, or reply in a PR post thread are checked. Your Slack name is always included.']};
 var WV={built:false,sel:'',draft:null,orig:null,dirty:false,tpls:[],have:{},chan:{},projects:[],lanes:[],groups:[],newGroup:null,cfg:{},test:null,testing:false,shadow:[],fires:[],msg:'',msgErr:false,skipOk:false,confirmDel:false,editorFor:'__none__',loaded:false,link:'',linkMsg:'',firesShown:20,inv:{},invQ:'',chipTarget:'wv-brief',pane:'',termSid:'',termHost:null,optsOpen:false,addOpen:false,spawnsOpen:false,open:{},moreOpen:false};
 
 /* ---- pure helpers (no DOM; the unit tests run these) ---- */
@@ -523,13 +523,53 @@ function wvDrawTrigger(right,d){
   var def=wvTrigDef(d.source.kind,d.trigger.kind);var keys=Object.keys(def.defaults);
   if(keys.length){var g2=wvEl('div','wvg2');keys.forEach(function(k){
     var dv=def.defaults[k];var lab=WV_LABELS[k]||[k,''];var tp=d.trigger.params;var ctl;
-    if(Array.isArray(dv))ctl=wvText(function(){return wvListText(tp[k]);},function(v){tp[k]=wvList(v);});
+    if(k==='instructions'){ctl=wvArea(function(){return tp[k]||'';},function(v){tp[k]=v;},6);ctl.placeholder=WV_ASK_DEFAULT;ctl.style.width='100%';}
+    else if(Array.isArray(dv))ctl=wvText(function(){return wvListText(tp[k]);},function(v){tp[k]=wvList(v);});
     else if(typeof dv==='boolean')ctl=wvSel([['yes','Yes'],['no','No']],tp[k]?'yes':'no',function(v){tp[k]=v==='yes';});
     else if(typeof dv==='number')ctl=wvText(function(){return String(tp[k]);},function(v){tp[k]=v===''?0:Number(v);},{num:true,step:k==='fraction'?'0.05':'1',min:0});
     else ctl=wvText(function(){return tp[k];},function(v){tp[k]=v;});
     ctl.setAttribute('data-tp',k);g2.appendChild(wvFld(lab[0],ctl,lab[1]));});c.appendChild(g2);}
   else c.appendChild(wvEl('div','wvdef','This trigger has no settings.'));
+  if(d.source.kind==='slack'&&d.trigger.kind==='re-review-ask'&&WV.sel!=='new')wvDrawAskTest(c);
   right.appendChild(c);
+}
+var WV_ASK_DEFAULT=['Team chat in a pull-request channel. You review and approve pull requests.','Question: does this message ask you to review or approve a pull request that you have ALREADY reviewed or approved before? That includes asking for a re-review, a re-approval, a fresh approval because the code changed, turning a comment review into an approval, or another look after fixes.','Answer no if: you wrote the message; it asks someone else; it only reports progress or a merge with nothing for you to do; or it is the first time the pull request is put up for review.'].join(String.fromCharCode(10));
+var WV_ASKT={url:'',busy:false,res:null};
+function wvDrawAskTest(c){
+  var box=wvEl('div');box.id='wv-asktest';box.style.marginTop='14px';
+  box.appendChild(wvEl('h4','','Test a Slack link'));
+  box.appendChild(wvEl('div','wvdef','Paste a message link from this channel. It runs through the saved settings of this watcher (save first to try edits). Nothing is recorded or started.'));
+  var row=wvEl('div','wvrow');row.style.marginTop='6px';
+  var i=wvEl('input');i.type='text';i.id='wv-askurl';i.placeholder='https://workspace.slack.com/archives/C.../p...';i.value=WV_ASKT.url;i.style.flex='1';i.oninput=function(){WV_ASKT.url=i.value;};row.appendChild(i);
+  var b=wvBtn(WV_ASKT.busy?'Running...':'Run','sm',function(){wvRunAskTest();});b.id='wv-askrun';b.disabled=WV_ASKT.busy;row.appendChild(b);box.appendChild(row);
+  var out=wvEl('div');out.id='wv-askres';out.style.marginTop='8px';box.appendChild(out);c.appendChild(box);wvDrawAskResult();
+}
+function wvRunAskTest(){
+  if(!WV_ASKT.url.trim()||WV.sel==='new')return;WV_ASKT.busy=true;WV_ASKT.res=null;wvDrawAskResult();
+  wvPost('/api/watchers/test-ask',{id:WV.sel,url:WV_ASKT.url.trim()}).then(function(j){WV_ASKT.busy=false;WV_ASKT.res=j;wvDrawAskResult();});
+}
+function wvAskStepText(s){
+  var v=function(x){return x===true?'yes':x===false?'no':x==null?'none':Array.isArray(x)?(x.length?x.join(', '):'none'):String(x);};
+  switch(s.step){
+    case 'message':return 'Message read: '+(s.reply?'a reply':'a top-level post')+' by '+s.author;
+    case 'eligible':return 'Eligible: '+v(s.ok)+(s.why?' ('+s.why+')':'');
+    case 'prs':return 'Pull requests: '+v(s.found)+(s.found&&s.found.length?' (from the '+s.from+')':' (repos watched: '+v(s.repos)+')');
+    case 'prefilter':return 'Prefilter: '+(s.ok?'passed':'stopped')+' (mentions you: '+v(s.mentions)+', names you: '+v(s.named)+', in a PR thread: '+v(s.inPrThread)+')';
+    case 'classifier':return 'Classifier '+s.model+(s.custom_instructions?' (custom instructions)':'')+' answered: '+s.answer;
+    case 'pr_open':return s.pr+' open: '+v(s.open);
+    case 'chat':return s.pr+' chat: '+(s.chat?s.chat+(s.title?' - '+s.title:''):'none found (you would get a notification)');
+    case 'match':return 'Variables: '+Object.keys(s.vars).map(function(k){return k+'='+String(s.vars[k]).slice(0,80);}).join('; ');
+  }
+  return JSON.stringify(s);
+}
+function wvDrawAskResult(){
+  var out=document.getElementById('wv-askres');if(!out)return;out.textContent='';
+  var b=document.getElementById('wv-askrun');if(b){b.disabled=WV_ASKT.busy;b.textContent=WV_ASKT.busy?'Running...':'Run';}
+  if(WV_ASKT.busy){out.appendChild(wvEl('div','wvmsg','Running...'));return;}
+  var j=WV_ASKT.res;if(!j)return;
+  var ul=wvEl('div');(j.steps||[]).forEach(function(s){var r=wvEl('div','wvdef',wvAskStepText(s));r.style.padding='2px 0';ul.appendChild(r);});out.appendChild(ul);
+  if(!j.ok)out.appendChild(wvEl('div','wvmsg err',j.detail||'The test could not run.'));
+  else out.appendChild(wvEl('div','wvmsg',j.matches&&j.matches.length?'Would fire for '+j.matches.map(function(m){return m.pr;}).join(', ')+'.':'Would not fire.'));
 }
 function wvInvEntry(key){var e=WV.inv[key];if(e&&Date.now()-e.at<30000)return e;if(e&&e.busy)return e;WV.inv[key]={at:e?e.at:0,list:e?e.list:null,busy:true};wvGet('/api/watchers/invocables?project='+encodeURIComponent(key)).then(function(r){WV.inv[key]={at:Date.now(),list:r&&r.ok?(r.invocables||[]):[],busy:false};if(document.getElementById('wv-invpick'))wvDrawEditor();});return WV.inv[key];}
 function wvDrawPicker(c,d,ap,mode){
