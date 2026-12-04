@@ -310,6 +310,27 @@ describe('slack.ts background fills go through the API, not a CLI', () => {
     expect(calls).toContain('users.info');
   });
 
+  it('re-resolves a cached channel label older than the TTL, serving the stale one meanwhile', async () => {
+    const file = path.join(process.env.LOOM_HOME!, 'slack-cache.json');
+    const old = Date.now() - 25 * 60 * 60_000;
+    fs.writeFileSync(file, JSON.stringify({ roots: {}, channels: { C8: '#old-name', C9: '#kept' }, channelsFetchedAt: { C8: old, C9: Date.now() } }));
+    vi.resetModules();
+    const slack = await import('../src/slack.ts');
+    const calls: string[] = [];
+    const api = {
+      conversationsInfo: async (id: string) => (calls.push(id), { id, name: 'new-name' }),
+      users: () => ({}),
+    } as unknown as SlackLookups;
+    expect(slack.channelLabelFor('C8', api)).toBe('#old-name'); // never blank while refreshing
+    await flush();
+    expect(calls).toContain('C8');
+    expect(calls).not.toContain('C9'); // fresh, left alone
+    expect(slack.channelLabelFor('C8', api)).toBe('#new-name');
+    const saved = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    expect(saved.channels.C8).toBe('#new-name');
+    expect(saved.channelsFetchedAt.C8).toBeGreaterThan(old);
+  });
+
   it('the directory refresh uses the API client with the resolved token', async () => {
     setKeychainBackend(memoryBackend({ [KEYCHAIN_SERVICE + '\u0000default']: TOKEN }));
     clearTokenCache();

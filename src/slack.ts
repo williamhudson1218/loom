@@ -135,13 +135,15 @@ interface SlackCache {
   roots: Record<string, { text: string; author: string }>;
   /** channel id -> `#name` / `@person`, filled by conversations.info. */
   channels: Record<string, string>;
+  /** channel id -> epoch ms of the last successful lookup. Absent = never stamped, so stale. */
+  channelsFetchedAt?: Record<string, number>;
 }
 
 let cacheMemo: SlackCache | null = null;
 function cache(): SlackCache {
   if (!cacheMemo) {
     const d = readJson<Partial<SlackCache>>(CACHE_PATH, {});
-    cacheMemo = { ...d, roots: d.roots ?? {}, channels: d.channels ?? {} };
+    cacheMemo = { ...d, roots: d.roots ?? {}, channels: d.channels ?? {}, channelsFetchedAt: d.channelsFetchedAt ?? {} };
   }
   return cacheMemo;
 }
@@ -158,8 +160,24 @@ function saveCache(): void {
  * Channel labels: Loom's own cache over the hook's older one, which is only
  * read (an install that had the hook keeps its labels without a refetch).
  */
-export function channelLabels(legacyFile: string = CHANNELS_PATH): Record<string, string> {
-  return { ...readJson<Record<string, string>>(legacyFile, {}), ...cache().channels };
+export function channelLabels(legacyFile: string = CHANNELS_PATH, api: SlackLookups = defaultLookups, want?: string[]): Record<string, string> {
+  const labels = { ...readJson<Record<string, string>>(legacyFile, {}), ...cache().channels };
+  // A rename in the workspace must reach the screen: stale labels keep being served
+  // while a background lookup replaces them. Only the real cache path refreshes.
+  if (legacyFile === CHANNELS_PATH) refreshStaleLabels((want ?? Object.keys(labels)).filter((id) => labels[id]), api);
+  return labels;
+}
+
+/** How long a resolved channel label is trusted before it is looked up again. */
+export const LABEL_TTL_MS = 24 * 60 * 60_000;
+/** Stale labels re-resolved per pass, so a first run over old cache files is not a burst. */
+const REFRESH_BATCH = 10;
+
+function refreshStaleLabels(ids: string[], api: SlackLookups): void {
+  const at = cache().channelsFetchedAt ?? {};
+  const now = Date.now();
+  const stale = ids.filter((id) => !(now - (at[id] ?? 0) < LABEL_TTL_MS)).slice(0, REFRESH_BATCH);
+  if (stale.length) fillLabels(stale, api);
 }
 
 /** The team id from the last auth.test, '' until one has run. */
@@ -248,6 +266,7 @@ function fillLabels(ids: string[], api: SlackLookups): void {
         const label = conversationLabel(c, c.is_im && c.user ? await dmLabel(c.user, api) : undefined);
         if (!label) throw new Error('no label');
         cache().channels[id] = label;
+        (cache().channelsFetchedAt ??= {})[id] = Date.now();
         changed = true;
       } catch {
         failedAt.set('label:' + id, Date.now());
@@ -282,7 +301,7 @@ export function threadsFor(sessionId: string, api: SlackLookups = defaultLookups
   const owned = Object.entries(threads).filter(([, t]) => t.session_id === sessionId);
   if (!owned.length) return [];
   fillTeamId(api);
-  const labels = channelLabels();
+  const labels = channelLabels(CHANNELS_PATH, api, owned.map(([key]) => key.split('/')[0]));
   const out: OwnedThread[] = [];
   const unlabeled: string[] = [];
   for (const [key, t] of owned) {
@@ -412,7 +431,7 @@ export function rootTextFor(key: string, api: SlackLookups = defaultLookups): st
 
 /** #name / DM name for a channel id from the labels cache; the raw id when unresolved (a lookup is started). */
 export function channelLabelFor(channel: string, api: SlackLookups = defaultLookups): string {
-  const labels = channelLabels();
+  const labels = channelLabels(CHANNELS_PATH, api, [channel]);
   if (!labels[channel]) fillLabels([channel], api);
   return labels[channel] ?? channel;
 }
