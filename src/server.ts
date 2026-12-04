@@ -84,7 +84,7 @@ import { handleOrchRoute, orchPhoneInfo, orchSummary, orchTick } from './orchser
 import { actionTick, deliveryHold, scheduledDraftIds, scheduledDrafts, type ActionIo } from './actionserver.ts';
 import { PRESEND_SYSTEM, PreSendWork, dbPreSendStore } from './actionsend.ts';
 import { JUDGE, askModel } from './orchjudge.ts';
-import { RE_REVIEW_SYSTEM, askPrompt, parseYesNo } from './watchers/sources/rereview.ts';
+import { RE_REVIEW_MODEL, RE_REVIEW_SYSTEM, askPrompt, parseYesNo } from './watchers/sources/rereview.ts';
 import { actionSummary } from './routes/actions.ts';
 import { ensureCliToken, gate, legacyGetPaths, requireWrite, runRoute } from './routes/index.ts';
 import { clientFetchJs } from './clientfetch.ts';
@@ -1113,7 +1113,9 @@ function watcherEngineDeps(): EngineDeps {
         return [...new Set([first(slackNames()[id] ?? ''), first(handle)].filter(Boolean))];
       },
       userName: (id) => slackNames()[id] ?? id,
-      classify: async (i) => parseYesNo(await askModel(withDbHandle((db) => paneLabelConfig(db).model) || 'haiku', 90_000, RE_REVIEW_SYSTEM)(askPrompt(i))),
+      // Sonnet, not the pane-label model: Haiku missed most real re-approval asks ("#4759 needs
+      // your re-approval") in a hand-checked set, and only prefiltered messages reach this call.
+      classify: async (i) => parseYesNo(await askModel(RE_REVIEW_MODEL, 120_000, RE_REVIEW_SYSTEM)(askPrompt(i))),
       prOpen: async (repo, n) => {
         try {
           const j = JSON.parse(await ghRun(['api', `repos/${repo}/pulls/${n}`])) as { state?: string; merged?: boolean };

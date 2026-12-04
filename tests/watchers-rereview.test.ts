@@ -144,7 +144,10 @@ describe('classifier plumbing', () => {
     expect(() => parseYesNo('maybe')).toThrow();
     expect(askPrompt({ text: 'm', parent: '', name: 'Pat' })).toContain('top-level');
     // A first review request for a new PR belongs to the PR-post watcher, not this one.
-    expect(askPrompt({ text: 'm', parent: '', name: 'Pat' })).toContain('first request to review a newly posted pull request');
+    expect(askPrompt({ text: 'm', parent: '', name: 'Pat' })).toContain('first time the pull request is put up for review');
+    // "needs your re-approval" is an ask, not a status report.
+    expect(askPrompt({ text: 'm', parent: '', name: 'Pat' })).toContain('"needs your re-approval" counts as asking');
+    expect(askPrompt({ text: 'm', parent: '', name: 'Pat', author: 'Sam' })).toContain('Written by: Sam');
   });
 });
 
