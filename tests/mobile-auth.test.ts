@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createServer } from '../src/server.ts';
 import { termToken } from '../src/ptybridge.ts';
 import { ROUTES, setTailnetHostSource } from '../src/routes/index.ts';
+import type { Draft } from '../src/outbox.ts';
 import type { UpdateHost } from '../src/routes/update.ts';
 import type { UpdateState } from '../src/updater.ts';
 import { MOBILE_ROUTES, resetPairRate, setMobileDeps, type MobileChat, type MobileDeps } from '../src/mobile/api.ts';
@@ -93,6 +94,11 @@ function fakeDeps(): Partial<MobileDeps> {
       return { status: 200, ok: true, detail: 'dismissed' };
     },
     drafts: () => [{ id: 'd1', session_id: 's1', channel: 'C0123', label: '#general', thread_ts: '1.2', messages: ['hello'], status: 'pending', created_at: '2026-01-01T10:00:00' }],
+    allDrafts: () => [
+      { id: 'd1', session_id: 's1', channel: 'C0123', label: '#general', messages: ['hello'], status: 'pending', created_at: '2026-01-01T10:00:00' },
+      { id: 'h1', session_id: 's1', channel: 'C0123', label: '#general', messages: ['shipped it'], status: 'sent', created_at: '2026-01-01T08:00:00', closed_at: '2026-01-01T09:00:00', sent_at: '2026-01-01T09:00:00', sent_by: 'loom', permalink: 'https://example.slack.com/archives/C0123/p1' },
+      { id: 'h2', session_id: 's1', channel: 'C0123', label: '#general', messages: ['never mind'], status: 'discarded', created_at: '2026-01-01T07:00:00', closed_at: '2026-01-01T07:30:00' },
+    ] as Draft[],
     outboxSend: async (b) => {
       outboxCalls.push({ kind: 'send', arg: b });
       return { status: 200, body: { ok: true } };
@@ -583,6 +589,16 @@ describe('what a paired phone can do', () => {
     for (const bad of ['', 's1', 'claude%3A', 'claude%3As1%20x', '%3As1', 'claude%3A..%2Fx%2Fy']) {
       expect((await raw('GET', '/m/api/outbox?session=' + bad, ph())).status, bad).toBe(400);
     }
+  });
+
+  it('lists the sent and discarded history with ?status=, and refuses an unknown status', async () => {
+    const sent = await raw('GET', '/m/api/outbox?status=sent', ph());
+    expect(sent.status).toBe(200);
+    expect(sent.body.drafts).toEqual([expect.objectContaining({ id: 'h1', kind: 'channel', where: '#general', text: 'shipped it', from: 'blue-vanilla', from_key: 'claude:s1', closed_at: '2026-01-01T09:00:00', permalink: 'https://example.slack.com/archives/C0123/p1' })]);
+    const gone = await raw('GET', '/m/api/outbox?status=discarded', ph());
+    expect((gone.body.drafts as { id: string }[]).map((d) => d.id)).toEqual(['h2']);
+    expect((await raw('GET', '/m/api/outbox?status=pending', ph())).body.drafts).toHaveLength(1);
+    expect((await raw('GET', '/m/api/outbox?status=bogus', ph())).status).toBe(400);
   });
 
   it('keeps prefs per device and validates push subscriptions', async () => {

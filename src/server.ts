@@ -34,7 +34,7 @@ import { isLaunchPreference, type Agent, type LaunchPreference } from './types.t
 import { getTrees, filesFor, diffFor, removeWorktrees, panesFromLive, knownWorktree, type ScanInput } from './trees.ts';
 import type { DiffMode } from './git.ts';
 import { buildDetail, lastMessageTail } from './detail.ts';
-import { openThread, readAllThreads, threadOwners } from './slack.ts';
+import { channelLabels, openThread, readAllThreads, threadOwners } from './slack.ts';
 import { slackCounts } from './slackthreads.ts';
 import { defaultGotoDeps, threadGoto, parseSlackThread } from './slackgoto.ts';
 import { discardDraft, setSeen, LEGACY_OUTBOX_PATH, setLegacyWriteBack, legacyStateDir, draftImage, pendingDrafts as pendingDraftsRaw, readOutbox, readOutboxShared, readStaleMarks, reconcileLive, sendDraft, sendNow, sendProgress, setScheduledDrafts, type Draft, type SendResult } from './outbox.ts';
@@ -1736,6 +1736,11 @@ function wireMobile(): void {
     },
     dismissLaunch: dismissFailedLaunch,
     drafts: () => pendingDrafts(),
+    allDrafts: () => {
+      let labels: Record<string, string> = {};
+      try { labels = channelLabels(); } catch { /* unlabeled */ }
+      return Object.values(readOutboxShared()).map((d) => ({ ...d, label: labels[d.channel] ?? d.channel }));
+    },
     fresh: async (d) => {
       const deps = freshDeps();
       if (!slackFeatureOn('send')) Object.assign(deps, { slackMe: undefined });

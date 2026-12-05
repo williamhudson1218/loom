@@ -100,6 +100,58 @@ describe('index html under the CSP', () => {
   });
 });
 
+describe('phone shell', () => {
+  it('has three tabs, no header rows, and New chat only in the floating pill', () => {
+    expect(APP_JS).toContain("[['chat', 'Chat'], ['outbox', 'Outbox'], ['settings', 'Settings']]");
+    expect(APP_JS).not.toContain("class: 'hdr'");
+    expect(APP_JS).not.toContain('sessionsScreen');
+    // The bar no longer hides inside a chat.
+    expect(APP_JS).not.toMatch(/tabbarEl\.style\.display/);
+    // New chat is built in exactly one place: setFloat's pill (the tab bar and list header lost theirs).
+    expect([...APP_JS.matchAll(/gbtn\('New chat'/g)].length).toBe(1);
+    expect(APP_JS).not.toContain("'aria-label': 'New chat'");
+    expect(APP_JS).toContain("gbtn('Search chats'");
+    expect(APP_CSS).toContain('grid-template-columns: repeat(3, minmax(0, 1fr))');
+    expect(APP_CSS).toMatch(/#app\.kb \.tabbar \{ display: none; \}/);
+  });
+
+  it('opens the last chat from the Chat tab, #sessions and the empty hash, and keeps #s= links', () => {
+    expect(APP_JS).toContain("var LAST_CHAT = 'loom.lastchat'");
+    expect(APP_JS).toContain("return { screen: 'chat' };");
+    expect(APP_JS).toContain("{ screen: 'detail', key: decodeURIComponent(x.slice(2)) }");
+    expect(APP_JS).toContain("location.replace('#s=' + encodeURIComponent(last))");
+  });
+
+  it('slides the chat list in as a transform-based drawer that respects reduced motion', () => {
+    expect(APP_CSS).toContain('.dpanel');
+    expect(APP_CSS).toContain('transform: translateX(-102%)');
+    expect(APP_CSS).toContain('width: 86%');
+    expect(APP_CSS).toMatch(/prefers-reduced-motion: reduce\) \{[^}]*\.dpanel/);
+    expect(APP_JS).toContain("backdrop.addEventListener('click'");
+  });
+
+  it('shrinks attach and mic in the reply box, and drops mic once there is text', () => {
+    expect(APP_CSS).toContain('.crow.sm button.attachbtn, .crow.sm button.micbtn { width: 30px; height: 30px;');
+    expect(APP_CSS).toContain('.crow.txt button.micbtn { display: none; }');
+    expect(APP_JS).toContain("crow.classList.toggle('sm'");
+    expect(APP_JS).toContain("crow.classList.toggle('txt'");
+  });
+
+  it('groups waiting drafts under their chat, newest group first', () => {
+    const src = /function groupDrafts\(list\) \{[\s\S]*?\n\}\n/.exec(APP_JS)![0];
+    const ctx: { groupDrafts?: (l: unknown[]) => { key: string; name: string; drafts: { id: string }[] }[] } = {};
+    vm.createContext(ctx);
+    vm.runInContext(src + ';this.groupDrafts = groupDrafts;', ctx);
+    const out = ctx.groupDrafts!([
+      { id: '1', from_key: 'claude:a', from: 'blue' },
+      { id: '2', from_key: 'claude:b', from: 'red' },
+      { id: '3', from_key: 'claude:a', from: 'blue' },
+      { id: '4', from_key: '', from: '' },
+    ]);
+    expect(out.map((g) => [g.key, g.drafts.map((d) => d.id)])).toEqual([['claude:a', ['1', '3']], ['claude:b', ['2']], ['', ['4']]]);
+  });
+});
+
 describe('page scripts are safe to splice', () => {
   it('app.js and css are safe inside a template string', () => {
     for (const s of [APP_JS, APP_CSS]) {

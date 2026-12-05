@@ -122,7 +122,11 @@ function h(tag, props) {
 }
 function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
 var ICONS = {
-  sessions: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"></path></svg>',
+  chat: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-10.9 6.7L4 19.5l1.3-4.6A7.5 7.5 0 1 1 20 11.5z"></path></svg>',
+  menu: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h10"></path></svg>',
+  mail: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="M3.5 7l8.5 6 8.5-6"></path></svg>',
+  slack: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 3L7 21M17 3l-2 18M4 9h17M3 15h17"></path></svg>',
+  pr: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"></circle><circle cx="6" cy="18" r="2.5"></circle><circle cx="18" cy="18" r="2.5"></circle><path d="M6 8.5v7M18 15.5V10a3 3 0 0 0-3-3h-3m2-2.5L11.5 7 14 9.5"></path></svg>',
   outbox: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13l3-8h12l3 8M3 13v6h18v-6M3 13h5l1.5 2.5h5L16 13h5"></path></svg>',
   settings: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg>',
   newchat: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"></rect><path d="M12 8v8M8 12h8"></path></svg>',
@@ -194,7 +198,7 @@ function applyTheme(t) {
 try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncThemeColor); } catch (e) {}
 
 // ---- api -------------------------------------------------------------------------
-var S = { me: null, raw: null, groups: [], sections: [], sessions: [], counts: { working: 0, turn: 0, waiting: 0, saved: 0, recent: 0 }, outboxPending: 0, live: true, onSessions: null, tabs: null };
+var S = { me: null, raw: null, tried: false, groups: [], sections: [], sessions: [], counts: { working: 0, turn: 0, waiting: 0, saved: 0, recent: 0 }, outboxPending: 0, live: true, onSessions: null, tabs: null };
 var shellUp = false;
 
 // Fill the screen: #app is fixed to the layout viewport (CSS). With the keyboard up, iOS keeps the
@@ -316,39 +320,79 @@ function stageOf(s) { return GLYPH[s.stage] ? s.stage : 'implementation'; }
 function glyphEl(s) { var st = stageOf(s); return h('span', { class: 'glyph st-' + st, title: STAGE[st], text: GLYPH[st] }); }
 
 // ---- shell -----------------------------------------------------------------------
-var screenEl = null, tabbarEl = null, curScreen = null, tabBtns = {};
+// Layout: #screen (the page, with the floating glass row over it), the tab bar below it (always
+// there; with the keyboard up CSS hides it so the reply box sits on the keyboard), and the chat
+// list drawer over everything. The page is rebuilt on every route; the tab bar and drawer persist.
+var screenEl = null, tabbarEl = null, topEl = null, curScreen = null, tabBtns = {}, drawer = null, topRO = null;
+var LAST_CHAT = 'loom.lastchat';
 function buildShell() {
   clear(app);
   hideToast();
   screenEl = h('div', { class: 'scr', id: 'screen' });
   tabbarEl = h('nav', { class: 'tabbar', 'aria-label': 'Main' });
   tabBtns = {};
-  [['sessions', 'Sessions'], ['outbox', 'Outbox'], ['settings', 'Settings']].forEach(function (t) {
+  [['chat', 'Chat'], ['outbox', 'Outbox'], ['settings', 'Settings']].forEach(function (t) {
     var badge = h('span', { class: 'badge' });
     badge.style.display = 'none';
-    var b = h('button', { class: 'tab', 'aria-label': t[1], on: { click: function () { location.hash = '#' + t[0]; } } }, icon(t[0]), t[0] === 'settings' ? null : badge);
+    var b = h('button', { class: 'tab', 'aria-label': t[1], on: { click: function () { tabTap(t[0]); } } }, icon(t[0]), t[0] === 'settings' ? null : badge);
     tabBtns[t[0]] = { btn: b, badge: badge };
     tabbarEl.appendChild(b);
   });
-  // An action, not a screen: it opens the New chat sheet over whatever is showing.
-  tabbarEl.appendChild(h('button', { class: 'tab', 'aria-label': 'New chat', on: { click: function () { newChatSheet(); } } }, icon('newchat')));
   app.appendChild(screenEl);
   app.appendChild(tabbarEl);
+  drawer = buildDrawer();
+  app.appendChild(drawer.el);
+  S.onSessions = drawer.render;
   shellUp = true;
+}
+// Chat opens the last chat (the route resolves it); on a chat already, or with nothing to open, it is the drawer.
+function tabTap(name) {
+  var r = parseHash();
+  if (name === 'chat') {
+    if (r.screen === 'detail') return;
+    if (r.screen === 'chat') { drawer.open(); return; }
+    location.hash = '#sessions';
+    return;
+  }
+  location.hash = '#' + name;
 }
 function updateBadges() {
   var n = S.counts.turn || 0, o = S.outboxPending || 0;
   function set(k, v, label) {
     var t = tabBtns[k]; if (!t) return;
     t.badge.textContent = String(v); t.badge.style.display = v > 0 ? '' : 'none';
-    t.btn.setAttribute('aria-label', label + (v > 0 ? ', ' + v + (k === 'sessions' ? ' need you' : ' drafts') : ''));
+    t.btn.setAttribute('aria-label', label + (v > 0 ? ', ' + v + (k === 'chat' ? ' need you' : ' drafts') : ''));
   }
-  set('sessions', n, 'Sessions'); set('outbox', o, 'Outbox');
+  set('chat', n, 'Chat'); set('outbox', o, 'Outbox');
 }
 function setActiveTab(name) {
   Object.keys(tabBtns).forEach(function (k) { tabBtns[k].btn.classList.toggle('on', k === name); });
-  tabbarEl.style.display = name === 'detail' ? 'none' : '';
 }
+
+// The floating glass row at the top of every page: the chat list button at the left, an optional
+// label in the middle (a chat's name and status dot, or a page's name), and a glass pill at the
+// right (Search and New chat everywhere; a chat adds Talk and More). Content scrolls under it.
+// o.back: a way back that stays beside the list button (an archived chat goes back to Search).
+function gbtn(label, ic, fn, cls) { return h('button', { class: 'iconbtn ' + (cls || ''), 'aria-label': label, title: label, on: { click: fn } }, ic); }
+function setFloat(o) {
+  o = o || {};
+  clear(topEl);
+  var left = h('div', { class: 'glass gleft' }, gbtn('Chats', icon('menu'), function () { drawer.toggle(); }, 'menubtn'));
+  if (o.back) left.appendChild(gbtn(o.back.label, icon('back'), o.back.fn, 'dback'));
+  var dot = o.dot ? h('span', { class: 'ldot' }) : null;
+  var text = h('span', { class: 'ltext', text: o.label || '' });
+  var label = h('div', { class: 'flabel' }, dot, text);
+  var pill = h('div', { class: 'glass gpill' }, gbtn('Search chats', icon('search'), function () { location.hash = '#search'; }, 'searchbtn'), gbtn('New chat', icon('newchat'), newChatSheet, 'newbtn'));
+  (o.extra || []).forEach(function (b) { pill.appendChild(b); });
+  topEl.appendChild(h('div', { class: 'fbar' }, left, label, pill));
+  return { dot: dot, text: text, pill: pill };
+}
+// Pages pad their top by the row's height (--dtop) so nothing starts hidden under it.
+function fitTop() {
+  var t = topEl ? topEl.offsetHeight : 0;
+  if (t > 0) screenEl.style.setProperty('--dtop', t + 'px');
+}
+function reducedMotion() { try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } }
 
 // ---- routing ---------------------------------------------------------------------
 function parseHash() {
@@ -359,18 +403,25 @@ function parseHash() {
   if (x.indexOf('outbox?s=') === 0) { try { return { screen: 'detail', key: decodeURIComponent(x.slice(9)) }; } catch (e) {} }
   if (x === 'settings') return { screen: 'settings' };
   if (x === 'search') return { screen: 'search' };
-  return { screen: 'sessions' };
+  // #sessions and an empty hash: the Chat tab, which opens the last chat viewed.
+  return { screen: 'chat' };
 }
 function route() {
   if (!S.me || !shellUp) return;
   var r = parseHash();
   if (curScreen && curScreen.stop) curScreen.stop();
+  if (topRO) { topRO.disconnect(); topRO = null; }
   hideToast();
+  drawer.close(true);
   clear(screenEl);
-  S.onSessions = null;
-  setActiveTab(r.screen === 'detail' ? 'detail' : r.screen);
-  if (r.screen === 'detail') { tabBtns.sessions.btn.classList.add('on'); }
+  screenEl.style.removeProperty('--dtop');
+  topEl = h('div', { class: 'ftop' });
+  screenEl.appendChild(topEl);
+  setActiveTab(r.screen === 'detail' || r.screen === 'chat' ? 'chat' : r.screen);
+  if (r.screen === 'detail' && r.key.indexOf('archive:') !== 0) ls(LAST_CHAT, r.key);
   curScreen = SCREENS[r.screen](r) || {};
+  fitTop();
+  if (window.ResizeObserver) { topRO = new ResizeObserver(fitTop); topRO.observe(topEl); }
   if (pendingToast) { toast(pendingToast); pendingToast = ''; }
 }
 
@@ -481,6 +532,8 @@ function newChatSheet() {
 }
 function loadSessions() {
   return api('/m/api/sessions').then(function (r) {
+    var first = !S.tried;
+    S.tried = true;
     if (r.ok) {
       S.live = true;
       S.raw = r.json;
@@ -493,6 +546,8 @@ function loadSessions() {
     } else if (r.status !== 401) S.live = false;
     updateBadges();
     if (S.onSessions) S.onSessions();
+    // The Chat tab was waiting on the first answer to know which chat to open.
+    if (first && homeWait) route();
   });
 }
 // ---- groups: optimistic moves, held over polls until the server agrees (grouping.ts) ----
@@ -650,23 +705,75 @@ function orchCard(o) {
   return h('div', { class: 'orchcard' + (live ? '' : ' off') }, main, voice);
 }
 
-function sessionsScreen() {
+// The chat list, a drawer that slides in from the left over whatever page is showing. Built once
+// per app load and kept: the list keeps its scroll, collapsed sections and drag state between opens.
+// It repaints from the same 5 s sessions poll the app already runs; while shut it only notes that a
+// repaint is due and does it on the next open.
+function buildDrawer() {
   var chipDot = h('span', { class: 'dot' }), chipText = h('span', { text: 'Mac · live' });
   var line = h('p', { text: '' });
-  var newBtn = h('button', { class: 'reloadbtn newbtn', 'aria-label': 'New chat', title: 'New chat', on: { click: newChatSheet } }, h('span', { 'aria-hidden': 'true', text: '+' }));
-  var searchBtn = h('button', { class: 'reloadbtn newbtn', 'aria-label': 'Search chats', title: 'Search chats', on: { click: function () { location.hash = '#search'; } } }, icon('search'));
   var list = h('div', { class: 'list' });
   var ptr = h('div', { class: 'ptr' }, h('span', { class: 'ptrt', text: 'Pull to refresh' }));
   var scroller = h('div', { class: 'scroll noover' }, ptr, list);
-  screenEl.appendChild(h('div', { class: 'scr' },
-    h('header', { class: 'hdr' }, h('div', { class: 'row' }, h('h1', { text: 'Sessions' }), h('span', { class: 'hdrr' }, searchBtn, newBtn, h('span', { class: 'chip' }, chipDot, chipText))), line),
-    scroller));
+  var panel = h('aside', { class: 'dpanel', 'aria-label': 'Chats' },
+    h('div', { class: 'dpanel-hd' }, h('span', { class: 'chip' }, chipDot, chipText), line),
+    scroller);
+  var backdrop = h('div', { class: 'dbackdrop' });
+  var el = h('div', { class: 'drawer', 'aria-hidden': 'true' }, backdrop, panel);
+  var isOpen = false, dirty = true;
+  function setX(px, anim) { panel.style.transition = anim ? '' : 'none'; panel.style.transform = px === null ? '' : 'translateX(' + px + 'px)'; if (px === null) backdrop.style.opacity = ''; else backdrop.style.opacity = String(Math.max(0, 1 + px / panel.offsetWidth)); }
+  function open() {
+    if (isOpen) return;
+    isOpen = true;
+    el.classList.add('open'); el.setAttribute('aria-hidden', 'false');
+    setX(null, true);
+    if (dirty) render();
+  }
+  function close(instant) {
+    if (!isOpen) return;
+    isOpen = false;
+    if (instant === true || reducedMotion()) el.classList.add('nomo');
+    el.classList.remove('open'); el.setAttribute('aria-hidden', 'true');
+    setX(null, true);
+    if (el.classList.contains('nomo')) setTimeout(function () { el.classList.remove('nomo'); }, 30);
+  }
+  backdrop.addEventListener('click', function () { close(); });
+  // Swipe left to close. Rows of a live chat swipe on their own (Close behind them), so a touch
+  // that starts on one is left to that; everywhere else on the panel a leftward drag closes it.
+  var X = null;
+  panel.addEventListener('touchstart', function (e) {
+    X = null;
+    if (e.touches.length !== 1 || (e.target.closest && e.target.closest('.swrap'))) return;
+    X = { sx: e.touches[0].clientX, sy: e.touches[0].clientY, dx: 0, on: false };
+  }, { passive: true });
+  panel.addEventListener('touchmove', function (e) {
+    if (!X) return;
+    var t = e.touches[0], dx = t.clientX - X.sx, dy = t.clientY - X.sy;
+    if (!X.on) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (dx >= 0 || Math.abs(dx) < Math.abs(dy) * 1.5) { X = null; return; }
+      X.on = true;
+    }
+    X.dx = Math.min(0, dx);
+    setX(X.dx, false);
+  }, { passive: true });
+  function swipeEnd() {
+    if (!X) return;
+    var x = X; X = null;
+    if (!x.on) return;
+    if (x.dx < -panel.offsetWidth * 0.25) close(); else setX(null, true);
+  }
+  panel.addEventListener('touchend', swipeEnd, { passive: true });
+  panel.addEventListener('touchcancel', function () { if (X && X.on) setX(null, true); X = null; }, { passive: true });
+
   var last = '', deferred = false, justDragged = 0;
   function render() {
     chipDot.className = 'dot' + (S.live ? '' : ' off');
     chipText.textContent = S.live ? 'Mac · live' : 'Mac · offline';
     var c = S.counts;
     line.textContent = '~ ' + (c.working || 0) + ' working · ● ' + (c.turn || 0) + ' your turn · ‖ ' + (c.waiting || 0) + ' waiting';
+    if (!isOpen) { dirty = true; return; } // shut: repaint on the next open
+    dirty = false;
     if (D) { deferred = true; return; } // never rebuild the list under a finger
     var shut = collapsedMap();
     var pend = (S.launches || []).filter(function (l) { return !l.key; });
@@ -714,6 +821,7 @@ function sessionsScreen() {
           var rowEl = h('button', { class: 'srow' + (s.depth ? ' kid d' + s.depth : ''), 'data-key': s.key, on: { click: function () {
             if (Date.now() - justDragged < 600) return;
             if (SW) { swipeShut(); return; } // a tap with a row swiped open only closes the swipe
+            close();
             location.hash = '#s=' + encodeURIComponent(s.key);
           } } },
             glyphEl(s),
@@ -915,9 +1023,34 @@ function sessionsScreen() {
   scroller.addEventListener('touchcancel', function () { if (P && P.on) ptrSet(0, 'Pull to refresh', true); P = null; }, { passive: true });
   list.addEventListener('contextmenu', function (e) { if (D) e.preventDefault(); });
 
-  S.onSessions = render;
   render();
-  return { stop: function () { endDrag(); S.onSessions = null; } };
+  return { el: el, render: render, open: open, close: close, toggle: function () { if (isOpen) close(); else open(); }, isOpen: function () { return isOpen; } };
+}
+
+// The Chat tab with nothing to open: a light empty state, and the drawer to pick from.
+var homeWait = false;
+function chatKnown(key) {
+  if (!key) return false;
+  var o = S.raw && S.raw.orchestrator;
+  return !!sessionByKey(key) || !!(o && o.key === key);
+}
+function chatHomeScreen() {
+  homeWait = false;
+  setFloat({ label: '' });
+  var last = ls(LAST_CHAT);
+  if (!S.tried) {
+    homeWait = true; // the first sessions answer tells whether the last chat is still there
+    screenEl.appendChild(h('div', { class: 'empty chome', text: 'Loading…' }));
+    return {};
+  }
+  if (chatKnown(last)) { location.replace('#s=' + encodeURIComponent(last)); return {}; }
+  if (last) ls(LAST_CHAT, null);
+  screenEl.appendChild(h('div', { class: 'chome' },
+    h('div', { class: 'cht', text: 'Pick a chat' }),
+    h('div', { class: 'muted', text: S.live ? 'Choose one from your list, or start a new one.' : 'Can’t reach Loom on your Mac. Check that it is running and that Phone access is on.' }),
+    h('button', { class: 'btn big', style: 'flex:none;max-width:240px', text: 'Open chats', on: { click: function () { drawer.open(); } } })));
+  if (!reducedMotion()) setTimeout(function () { if (curScreen && curScreen.home) drawer.open(); }, 60); else drawer.open();
+  return { home: true };
 }
 
 // ---- session detail --------------------------------------------------------------
@@ -933,13 +1066,11 @@ function detailScreen(r) {
   var moreBtn = h('button', { class: 'iconbtn more', 'aria-label': 'More', 'aria-haspopup': 'dialog', text: '⋯' });
   // Conversation mode (src/mobile/voiceapp.ts): this tap also unlocks audio playback on iOS.
   var talkBtn = h('button', { class: 'iconbtn talkbtn', 'aria-label': 'Talk (conversation mode)', title: 'Talk' }, icon('talk'));
-  var title = h('div', { class: 'a' }), sub = h('div', { class: 'b' }), chip = h('span', { class: 'stagechip' });
-  var status = h('span'), pane = h('span', { class: 'mono' });
   var msgsEl = h('div', { class: 'msgs' }), optEl = h('div', { class: 'optmsgs' }), liveEl = h('div', { class: 'mlive', 'aria-live': 'polite' });
   var earlierEl = h('button', { class: 'm-earlier', style: 'display:none' });
   var emptyEl = h('div', { class: 'empty', text: 'No messages yet.', style: 'display:none' });
   var pillEl = h('button', { class: 'newpill', style: 'display:none', text: '↓ New messages' });
-  var scroller = h('div', { class: 'scroll noover dscroll' }, h('div', { class: 'msgs-top' }, earlierEl), msgsEl, emptyEl, optEl, liveEl, h('div', { class: 'pillwrap' }, pillEl));
+  var scroller = h('div', { class: 'scroll noover padtop' }, h('div', { class: 'msgs-top' }, earlierEl), msgsEl, emptyEl, optEl, liveEl, h('div', { class: 'pillwrap' }, pillEl));
   var ta = h('textarea', { class: 'tinput', rows: '1', placeholder: 'Reply', enterkeyhint: 'enter', 'aria-label': 'Reply' });
   var sendBtn = h('button', { class: 'sendbtn', 'aria-label': 'Send reply' }, icon('send'));
   var stopBtn = h('button', { class: 'stopbtn', 'aria-label': 'Interrupt (sends Esc)', title: 'Interrupt (Esc)' }, icon('stop'));
@@ -949,7 +1080,8 @@ function detailScreen(r) {
   var micBtn = h('button', { class: 'micbtn', 'aria-label': 'Dictate', title: 'Dictate', style: 'display:none' }, icon('mic'));
   var fileIn = h('input', { type: 'file', accept: 'image/*', multiple: 'multiple', class: 'filein', 'aria-hidden': 'true', tabindex: '-1' });
   var thumbs = h('div', { class: 'thumbs' });
-  var composer = h('div', { class: 'composer' }, quick, thumbs, h('div', { class: 'crow' }, attachBtn, h('div', { class: 'tbox' }, ta), micBtn, stopBtn, sendBtn, fileIn));
+  var crow = h('div', { class: 'crow' }, attachBtn, h('div', { class: 'tbox' }, ta), micBtn, stopBtn, sendBtn, fileIn);
+  var composer = h('div', { class: 'composer' }, quick, thumbs, crow);
   var pending = [];
   var canReply = true, lastSig = '', busy = false, alive = true, archived = key.indexOf('archive:') === 0;
   // The live row: while the chat works (or for a minute after a reply, before the board catches
@@ -1017,7 +1149,18 @@ function detailScreen(r) {
 
   ta.value = drafts[key] || '';
   function grow() { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; }
-  ta.addEventListener('input', function () { drafts[key] = ta.value; grow(); });
+  // The reply box gives the text the room: with the box focused or holding text, attach and mic
+  // shrink (CSS .sm), and mic goes away once there is text (.txt). Send and Stop keep their size.
+  function paintCompose() {
+    var has = ta.value.length > 0;
+    crow.classList.toggle('sm', has || document.activeElement === ta);
+    crow.classList.toggle('txt', has);
+  }
+  // paintCompose first: hiding mic widens the box, and the height must be measured at the new width.
+  ta.addEventListener('input', function () { drafts[key] = ta.value; paintCompose(); grow(); });
+  crow.addEventListener('transitionend', function (e) { if (e.target !== ta && ta.value) grow(); });
+  ta.addEventListener('focus', paintCompose);
+  ta.addEventListener('blur', paintCompose);
 
   // Photos: downscaled in the browser (2048 px long edge, JPEG), uploaded as soon as they are picked,
   // and sent with the reply as ids. A gif goes up as it is.
@@ -1052,22 +1195,17 @@ function detailScreen(r) {
     if (fs.length) { e.preventDefault(); addFiles(fs); }
   });
 
+  // The floating row names the chat in one small line with a status dot; the rest (stage, status,
+  // pane, project) is in the More sheet. Everything here is built from sess at the moment it is shown.
+  function statusText() {
+    var age = ago(sess.last_active_at), g = sess.group, at = age ? ' · ' + age : '';
+    return g === 'working' ? '~ working' : g === 'waiting' ? '‖ waiting on others' + at : g === 'turn' ? '● your turn' + at : g === 'saved' ? '○ saved for later' + at : '○ idle' + at;
+  }
+  var top = null;
   function paintHead() {
-    title.textContent = sess.topic || sess.name || 'Session';
-    sub.textContent = '';
-    sub.appendChild(h('span', { class: 'mono', text: sess.name || '' }));
-    sub.appendChild(document.createTextNode(' · ' + (sess.project || '')));
-    var st = stageOf(sess);
-    chip.className = 'stagechip st-' + st;
-    chip.textContent = '';
-    chip.appendChild(h('span', { class: 'mono', text: GLYPH[st] }));
-    chip.appendChild(document.createTextNode(' ' + STAGE[st]));
-    var age = ago(sess.last_active_at);
-    var g = sess.group, at = age ? ' · ' + age : '';
-    status.textContent = g === 'working' ? '~ working' : g === 'waiting' ? '‖ waiting on others' + at : g === 'turn' ? '● your turn' + at : g === 'saved' ? '○ saved for later' + at : '○ idle' + at;
-    status.style.color = statusInfo(g).color;
-    status.style.fontWeight = '600';
-    pane.textContent = sess.pane || '';
+    var name = sess.topic || sess.name || 'Session';
+    if (top && top.text.textContent !== name) top.text.textContent = name;
+    if (top && top.dot) top.dot.style.background = statusInfo(sess.group).color;
     ta.placeholder = 'Reply to ' + (sess.name || 'session');
   }
   // Polls repaint the head, quick replies, sending bubbles and live row every 1.5-3 s. Rebuilding
@@ -1191,7 +1329,7 @@ function detailScreen(r) {
     var live = (Date.now() - sentAt < 60000 ? '&live=1' : '') + (fromIdx !== null ? '&from=' + fromIdx : '');
     return api('/m/api/session?key=' + encodeURIComponent(key) + live).then(function (x) {
       if (!alive) return;
-      if (x.status === 404) { toast0(archived ? 'That chat is gone' : 'That session has ended'); location.hash = archived ? '#search' : '#sessions'; return; }
+      if (x.status === 404) { toast0(archived ? 'That chat is gone' : 'That session has ended'); if (ls(LAST_CHAT) === key) ls(LAST_CHAT, null); location.hash = archived ? '#search' : '#sessions'; return; }
       if (!x.ok) return;
       if (x.json.session) { sess = x.json.session; markSeen(key, sess.last_active_at); }
       canReply = x.json.can_reply !== false;
@@ -1219,7 +1357,7 @@ function detailScreen(r) {
     api('/m/api/reply', { body: payload }).then(function (x) {
       busy = false; sendBtn.disabled = !canReply;
       if (x.ok) {
-        ta.value = ''; drafts[key] = ''; grow();
+        ta.value = ''; drafts[key] = ''; grow(); paintCompose();
         if (own) { pending.forEach(function (p) { if (q.urls.indexOf(p.url) < 0) URL.revokeObjectURL(p.url); }); pending = []; paintThumbs(); }
         q.sent = true; q.at = Date.now();
         follow = true; showPill(false); sentAt = Date.now(); liveOn = true;
@@ -1251,7 +1389,7 @@ function detailScreen(r) {
       if (!text) { toast('Didn’t catch that'); return; }
       var cur = ta.value.replace(/\s+$/, '');
       ta.value = cur ? cur + ' ' + text : text;
-      drafts[key] = ta.value; grow();
+      drafts[key] = ta.value; grow(); paintCompose();
     }, function (e) {
       if (dict === d) dict = null;
       if (!alive) return;
@@ -1273,7 +1411,7 @@ function detailScreen(r) {
     confirmSheet('Close ' + nm + '?', 'The session stays resumable from the Mac.', 'Close chat', true).then(function (ok) {
       if (!ok) return;
       api('/m/api/close', { body: { key: key } }).then(function (x) {
-        if (x.ok) { toast0('Closed ' + nm); location.hash = '#sessions'; loadSessions(); setTimeout(loadSessions, 1500); }
+        if (x.ok) { toast0('Closed ' + nm); if (ls(LAST_CHAT) === key) ls(LAST_CHAT, null); location.hash = '#sessions'; loadSessions(); setTimeout(loadSessions, 1500); }
         else if (x.status === 409) { toast('That session isn’t live anymore'); load(); }
         else if (x.status === 403) toast('That pane isn’t running Claude or Codex');
         else toast(errText(x, 'Could not close the chat'));
@@ -1283,6 +1421,16 @@ function detailScreen(r) {
   moreBtn.addEventListener('click', function () {
     openSheet(function (sheet, close) {
       sheet.appendChild(h('div', { class: 'ttl', text: sess.topic || sess.name || 'Session' }));
+      var st = stageOf(sess);
+      var info = h('div', { class: 'cinfo' },
+        h('span', { class: 'stagechip st-' + st }, h('span', { class: 'mono', text: GLYPH[st] }), ' ' + STAGE[st]),
+        h('span', { class: 'cstat', style: 'color:' + statusInfo(sess.group).color, text: statusText() }));
+      sheet.appendChild(info);
+      var meta = h('div', { class: 'muted cmeta' });
+      if (sess.name) meta.appendChild(h('span', { class: 'mono', text: sess.name }));
+      if (sess.pane) meta.appendChild(h('span', { class: 'mono', text: sess.pane }));
+      if (sess.project) meta.appendChild(h('span', { text: sess.project }));
+      if (meta.childNodes.length) sheet.appendChild(meta);
       sheet.appendChild(h('button', { class: 'btn big dng', style: 'flex:none', text: 'Close chat', on: { click: function () { close(); closeChat(); } } }));
       sheet.appendChild(h('button', { class: 'btn big', style: 'flex:none', text: 'Cancel', on: { click: close } }));
     });
@@ -1329,29 +1477,23 @@ function detailScreen(r) {
     if (follow) toBottom();
   }
 
-  var dtop = h('div', { class: 'dtop' },
-    h('header', { class: 'dhdr' },
-      h('button', { class: 'iconbtn dback', 'aria-label': key.indexOf('archive:') === 0 ? 'Back to search' : 'Back to sessions', on: { click: function () { location.hash = key.indexOf('archive:') === 0 ? '#search' : '#sessions'; } } }, icon('back')),
-      h('div', { class: 'dtitle' }, title, sub), h('div', { class: 'gpill' }, talkBtn, moreBtn)),
-    h('div', { class: 'band' }, chip, status, pane));
-  var dscr = h('div', { class: 'scr dscr' }, dtop, scroller, dock, composer);
+  var dscr = h('div', { class: 'scr dscr' }, scroller, dock, composer);
   screenEl.appendChild(dscr);
-  // The header floats over the transcript, so the scroller pads its top by the header's height.
-  function fitTop() { var t = dtop.offsetHeight; if (t > 0) dscr.style.setProperty('--dtop', t + 'px'); }
-  fitTop();
-  if (window.ResizeObserver) new ResizeObserver(fitTop).observe(dtop);
+  top = setFloat({ label: sess.topic || sess.name || 'Session', dot: true, extra: [talkBtn, moreBtn], back: key.indexOf('archive:') === 0 ? { label: 'Back to search', fn: function () { location.hash = '#search'; } } : null });
   talkBtn.addEventListener('click', function () {
     if (!canReply) { toast('This session isn’t live on your Mac'); return; }
     if (!window.LoomTalk) { toast('Conversation mode didn’t load'); return; }
     window.LoomTalk.open({ key: key, name: sess.name || sess.topic || 'session', onClose: function () { if (alive) load(); } });
   });
-  paintHead(); paintEnabled(); grow();
+  paintHead(); paintEnabled(); grow(); paintCompose();
   var p = poll(function () { if (liveOn || Date.now() - lastLoad >= 2900) load(); }, 1500);
   return { stop: function () { alive = false; if (dict) { dict.cancel(); dict = null; } p.stop(); sentQ.forEach(dropSent); sentQ = []; kit.stop(); if (window.LoomTalk) window.LoomTalk.close(); } };
 }
 
 // ---- drafts: the card and its sheets, shared by the Outbox tab and a chat's dock -------
 var KIND = { thread: 'Thread', dm: 'DM', channel: 'Channel', email: 'Email', review: 'PR review' };
+// Slack, email or PR review: the small mark ahead of a draft's kind.
+function kindIcon(kind) { return icon(kind === 'email' ? 'mail' : kind === 'review' ? 'pr' : 'slack'); }
 // Edits and undo-able discards are per draft, not per screen: an edit started in the chat shows in the Outbox too.
 var DEDITS = {}, DHIDDEN = {};
 // o.render(): repaint the host. o.reload(): fetch the drafts again. o.mini: the chat's dock (no "from", clamped text).
@@ -1372,7 +1514,7 @@ function draftKit(o) {
   };
   k.stop = function () { k.editing = null; k.sheet = false; };
   function verbOf(d) { return d.kind === 'email' ? 'Send' : 'Post'; }
-  function openLink(d) { return d.url ? h('a', { class: 'openlnk', href: d.url, target: '_blank', rel: 'noopener noreferrer', text: d.kind === 'review' ? 'Open PR' : 'Open in Slack' }) : null; }
+  function openLink(d) { return d.url ? h('a', { class: 'openlnk', href: d.url, target: '_blank', rel: 'noopener noreferrer', text: d.kind === 'review' ? 'Open PR' : d.kind === 'email' ? 'Open email' : 'Open in Slack' }) : null; }
   k.card = function (d) {
     var editing = k.editing === d.id;
     var msgs = k.msgsOf(d);
@@ -1390,8 +1532,8 @@ function draftKit(o) {
       });
     } else body = msgs.map(function (m) { return h('p', { class: 'dtext' }, linked(m)); });
     var stale = d.stale ? h('div', { class: 'warnband' }, icon('warn'), h('span', { text: d.stale_note || 'There is new activity since this was drafted.' })) : null;
-    var top = h('div', { class: 'top' }, h('div', { class: 'l' }, h('span', { class: 'kind', text: KIND[d.kind] || d.kind || 'Draft' }), h('span', { class: 'where', text: d.where || '' })), h('span', { class: 'sage', text: ago(d.created_at) }));
-    var ctx = o.mini ? null : h('div', { class: 'ctx' }, (d.ctx || '') + (d.from ? ' · from ' : ''), d.from ? h('span', { class: 'mono', text: d.from }) : null, openLink(d));
+    var top = h('div', { class: 'top' }, h('div', { class: 'l' }, h('span', { class: 'kindico', 'aria-hidden': 'true' }, kindIcon(d.kind)), h('span', { class: 'kind', text: KIND[d.kind] || d.kind || 'Draft' }), h('span', { class: 'where', text: d.where || '' })), h('span', { class: 'sage', text: ago(d.created_at) }));
+    var ctx = o.mini ? null : h('div', { class: 'ctx' }, d.ctx || '', openLink(d));
     return h('article', { class: 'draft' + (o.mini ? ' mini' : '') }, top, ctx, stale, body,
       h('div', { class: 'actions' },
         o.mini ? openLink(d) : null,
@@ -1461,32 +1603,96 @@ function draftKit(o) {
 }
 
 // ---- outbox ----------------------------------------------------------------------
+// Waiting (the pending drafts, grouped under the chat that wrote them), then Sent and Discarded:
+// read-only history, the newest 50, from the same /m/api/outbox with ?status=.
+var OB = { seg: 'pending' };
+var OB_SEGS = [['pending', 'Waiting'], ['sent', 'Sent'], ['discarded', 'Discarded']];
+var OB_EMPTY = { pending: 'Nothing waiting. Drafts land here as sessions write them.', sent: 'Nothing sent yet.', discarded: 'Nothing discarded.' };
+// Drafts grouped by the chat that wrote them, in order of each group's newest draft.
+function groupDrafts(list) {
+  var out = [], at = {};
+  list.forEach(function (d) {
+    var k = d.from_key || d.from || '';
+    if (at[k] === undefined) { at[k] = out.length; out.push({ key: d.from_key || '', name: d.from || '', drafts: [] }); }
+    out[at[k]].drafts.push(d);
+  });
+  return out;
+}
+function chatTitle(g) {
+  var s = g.key ? sessionByKey(g.key) : null;
+  return (s && (s.topic || s.name)) || g.name || 'No chat';
+}
+function closedRow(d) {
+  var label = d.label || '';
+  var when = ago(d.closed_at);
+  var foot = h('div', { class: 'hfoot' },
+    h('span', { class: 'hfrom', text: d.from ? d.from : '' }),
+    d.permalink ? h('a', { class: 'openlnk', href: d.permalink, target: '_blank', rel: 'noopener noreferrer', text: 'Open' }) : null);
+  return h('article', { class: 'hrow' },
+    h('span', { class: 'kindico big', 'aria-hidden': 'true' }, kindIcon(d.kind)),
+    h('div', { class: 'hbody' },
+      h('div', { class: 'top' }, h('span', { class: 'where', text: d.where || KIND[d.kind] || 'Draft' }), h('span', { class: 'sage', text: (label ? label + ' · ' : '') + when })),
+      d.text ? h('div', { class: 'htext', text: d.text }) : null,
+      foot));
+}
 function outboxScreen() {
-  var line = h('p', { text: '' });
-  var list = h('div', { class: 'list', style: 'gap:12px' });
-  var scroller = h('div', { class: 'scroll' }, list);
-  screenEl.appendChild(h('div', { class: 'scr' }, h('header', { class: 'hdr' }, h('h1', { text: 'Outbox' }), line), scroller));
-  var alive = true, loaded = false;
+  setFloat({ label: 'Outbox' });
+  var seg = h('div', { class: 'seg obseg', role: 'tablist' });
+  var line = h('p', { class: 'oline', text: '' });
+  var list = h('div', { class: 'list', style: 'gap:12px;padding-top:0' });
+  var scroller = h('div', { class: 'scroll padtop' }, h('div', { class: 'list', style: 'padding-bottom:0' }, seg), list);
+  screenEl.appendChild(h('div', { class: 'scr' }, scroller));
+  var alive = true, loaded = {}, closed = { sent: [], discarded: [] };
   var kit = draftKit({ render: render, reload: loadOutbox });
+  function paintSeg() {
+    clear(seg);
+    OB_SEGS.forEach(function (x) {
+      var n = x[0] === 'pending' ? kit.visible().length : 0;
+      seg.appendChild(h('button', { role: 'tab', text: x[1] + (n ? ' · ' + n : ''), 'aria-pressed': OB.seg === x[0] ? 'true' : 'false', on: { click: function () {
+        if (OB.seg === x[0]) return;
+        OB.seg = x[0]; paintSeg(); render(); loadOutbox();
+      } } }));
+    });
+  }
   function render() {
     if (!alive) return;
-    var vis = kit.visible();
-    line.textContent = vis.length === 0 ? 'Nothing waiting. Drafts land here as sessions write them.' : vis.length + (vis.length === 1 ? ' draft waiting on you.' : ' drafts waiting on you.') + ' Nothing posts until you tap Post.';
+    paintSeg();
     var keep = scroller.scrollTop;
     clear(list);
-    vis.forEach(function (d) { list.appendChild(kit.card(d)); });
-    kit.done.forEach(function (x) { list.appendChild(h('div', { class: 'done' }, h('span', { class: 'dot' + (x.accent ? ' accent' : '') }), h('span', { style: 'flex:1', text: x.text }))); });
-    if (!vis.length && !kit.done.length && loaded) list.appendChild(h('div', { class: 'empty', text: 'No drafts.' }));
+    if (OB.seg === 'pending') {
+      var vis = kit.visible();
+      if (vis.length) list.appendChild(h('p', { class: 'oline', text: 'Nothing posts until you tap ' + (vis.some(function (d) { return d.kind !== 'email'; }) ? 'Post' : 'Send') + '.' }));
+      groupDrafts(vis).forEach(function (g) {
+        var live = g.key && sessionByKey(g.key);
+        var head = h(live ? 'button' : 'div', { class: 'ogh' + (live ? ' tap' : '') }, h('span', { class: 'ogt', text: chatTitle(g) }), live ? h('span', { class: 'ogc', 'aria-hidden': 'true', text: '›' }) : null);
+        if (live) head.addEventListener('click', function () { location.hash = '#s=' + encodeURIComponent(g.key); });
+        var sec = h('section', { class: 'ogrp' }, head);
+        g.drafts.forEach(function (d) { sec.appendChild(kit.card(d)); });
+        list.appendChild(sec);
+      });
+      kit.done.forEach(function (x) { list.appendChild(h('div', { class: 'done' }, h('span', { class: 'dot' + (x.accent ? ' accent' : '') }), h('span', { style: 'flex:1', text: x.text }))); });
+      if (!vis.length && !kit.done.length && loaded.pending) list.appendChild(h('div', { class: 'empty', text: OB_EMPTY.pending }));
+    } else {
+      var rows = closed[OB.seg];
+      if (rows.length) list.appendChild(h('div', { class: 'card hlist' }, rows.map(closedRow)));
+      else if (loaded[OB.seg]) list.appendChild(h('div', { class: 'empty', text: OB_EMPTY[OB.seg] }));
+    }
     scroller.scrollTop = keep;
   }
   function loadOutbox() {
     if (!alive) return Promise.resolve();
-    return api('/m/api/outbox').then(function (x) {
+    var seg0 = OB.seg;
+    return api('/m/api/outbox' + (seg0 === 'pending' ? '' : '?status=' + seg0)).then(function (x) {
       if (!x.ok || !alive) return;
       var next = x.json.drafts || [];
-      loaded = true;
-      S.outboxPending = next.length; updateBadges();
-      if (kit.take(next)) render();
+      loaded[seg0] = true;
+      if (seg0 === 'pending') {
+        S.outboxPending = next.length; updateBadges();
+        if (kit.take(next)) render();
+      } else {
+        closed[seg0] = next;
+        if (OB.seg === seg0) render();
+      }
     });
   }
   render();
@@ -1592,7 +1798,8 @@ function stalePage() { return !!(S.version && S.bootVersion && S.version !== S.b
 function settingsScreen() {
   var alive = true, devices = [], pstate = 'off', upd = null, updTimer = 0, updBusy = false;
   var body = h('div', { class: 'list', style: 'gap:22px;padding-bottom:24px' });
-  screenEl.appendChild(h('div', { class: 'scr' }, h('header', { class: 'hdr' }, h('h1', { text: 'Settings' })), h('div', { class: 'scroll' }, body)));
+  setFloat({ label: 'Settings' });
+  screenEl.appendChild(h('div', { class: 'scr' }, h('div', { class: 'scroll padtop' }, body)));
 
   function render() {
     if (!alive) return;
@@ -1891,9 +2098,8 @@ function searchScreen() {
   var goBtn = h('button', { class: 'btn pri', text: 'Search' });
   var out = h('div', { class: 'list' });
   var scroller = h('div', { class: 'scroll noover' }, out);
-  var backBtn = h('button', { class: 'iconbtn dback', 'aria-label': 'Back to sessions', on: { click: function () { location.hash = '#sessions'; } } }, icon('back'));
-  screenEl.appendChild(h('div', { class: 'scr' },
-    h('header', { class: 'hdr' }, h('div', { class: 'row' }, h('div', { class: 'hl' }, backBtn, h('h1', { text: 'Search' })))),
+  setFloat({ label: 'Search' });
+  screenEl.appendChild(h('div', { class: 'scr padtop' },
     h('div', { class: 'sbar' }, inp, goBtn),
     h('div', { class: 'sopts' }, smartBtn, h('span', { class: 'shint', id: 'shint' })),
     scroller));
@@ -1945,7 +2151,7 @@ function searchScreen() {
 }
 
 // ---- boot ------------------------------------------------------------------------
-var SCREENS = { sessions: sessionsScreen, search: searchScreen, detail: detailScreen, outbox: outboxScreen, settings: settingsScreen };
+var SCREENS = { chat: chatHomeScreen, search: searchScreen, detail: detailScreen, outbox: outboxScreen, settings: settingsScreen };
 function startApp() {
   buildShell();
   stopPollsOnly();

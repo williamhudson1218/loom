@@ -115,6 +115,8 @@ export interface MobileDeps {
   retryLaunch(id: string): Promise<{ status: number; ok: boolean; detail: string }>;
   dismissLaunch(id: string): { status: number; ok: boolean; detail: string };
   drafts(): Draft[];
+  /** Every draft, any status, read-only (the Outbox's Sent and Discarded lists). Rows carry `label` like drafts(). */
+  allDrafts(): Draft[];
   fresh?(d: Draft): Promise<FreshItem[]>;
   outboxSend(body: Record<string, unknown>): Promise<OutboxResult>;
   outboxDiscard(id: string): Promise<OutboxResult>;
@@ -165,6 +167,7 @@ let deps: MobileDeps = {
   retryLaunch: async () => ({ status: 503, ok: false, detail: 'not wired' }),
   dismissLaunch: () => ({ status: 503, ok: false, detail: 'not wired' }),
   drafts: () => [],
+  allDrafts: () => [],
   outboxSend: async () => ({ status: 503, body: { ok: false, detail: 'not wired' } }),
   outboxDiscard: async () => ({ status: 503, body: { ok: false, detail: 'not wired' } }),
   outboxRedraft: async () => ({ status: 503, body: { ok: false, detail: 'not wired' } }),
@@ -632,6 +635,7 @@ function draftMessages(d: Draft): string[] {
 
 export async function outboxPayload(drafts: Draft[], chats: MobileChat[], freshFor?: (d: Draft) => Promise<FreshItem[]>) {
   const names = new Map(chats.map((c) => [c.session_id, c.live.name ?? '']));
+  const keys = new Map(chats.map((c) => [c.session_id, `${c.agent}:${c.session_id}`]));
   const rows = await Promise.all(
     drafts.map(async (d) => {
       let items: FreshItem[] = [];
@@ -650,6 +654,7 @@ export async function outboxPayload(drafts: Draft[], chats: MobileChat[], freshF
         where,
         ctx,
         from: names.get(d.session_id) ?? '',
+        from_key: keys.get(d.session_id) ?? '',
         url: draftUrl(d),
         created_at: d.created_at,
         messages: draftMessages(d),
@@ -662,6 +667,45 @@ export async function outboxPayload(drafts: Draft[], chats: MobileChat[], freshF
   // Newest first. created_at is local 'YYYY-MM-DDTHH:MM:SS', so string order is time order.
   rows.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
   return { drafts: rows };
+}
+
+/** Outbox list sizes: a closed list returns the newest this many by closed_at. */
+export const OUTBOX_HISTORY_MAX = 50;
+export type OutboxStatus = 'pending' | 'sent' | 'discarded';
+/** The `status` query: absent or unknown-empty is pending; null is a value we do not serve (400). */
+export function parseOutboxStatus(v: string | null): OutboxStatus | null {
+  if (v === null || v === '' || v === 'pending') return 'pending';
+  return v === 'sent' || v === 'discarded' ? v : null;
+}
+
+/** Sent or discarded drafts (superseded folds into discarded, labelled), newest closed first, capped. Read-only. */
+export function closedPayload(all: Draft[], status: 'sent' | 'discarded', chats: MobileChat[], max = OUTBOX_HISTORY_MAX) {
+  const names = new Map(chats.map((c) => [c.session_id, c.live.name ?? '']));
+  const keys = new Map(chats.map((c) => [c.session_id, `${c.agent}:${c.session_id}`]));
+  const closedAt = (d: Draft): string => d.closed_at || d.sent_at || d.revised_at || d.created_at || '';
+  const rows = all
+    .filter((d) => (status === 'sent' ? d.status === 'sent' : d.status === 'discarded' || d.status === 'superseded'))
+    .sort((a, b) => closedAt(b).localeCompare(closedAt(a)) || b.id.localeCompare(a.id))
+    .slice(0, max)
+    .map((d) => {
+      const { where } = draftWhere(d);
+      const text = draftMessages(d).join('\n\n').slice(0, 400);
+      return {
+        id: d.id,
+        kind: draftKind(d),
+        where,
+        text,
+        from: names.get(d.session_id) ?? '',
+        from_key: keys.get(d.session_id) ?? '',
+        created_at: d.created_at,
+        closed_at: closedAt(d),
+        ...(d.sent_at ? { sent_at: d.sent_at } : {}),
+        ...(d.sent_by ? { sent_by: d.sent_by } : {}),
+        ...(d.status === 'superseded' ? { label: 'Superseded' } : {}),
+        ...(d.permalink && /^https:\/\//.test(d.permalink) ? { permalink: d.permalink } : {}),
+      };
+    });
+  return { status, drafts: rows };
 }
 
 /* ------------------------------------------------------------------ handlers */
@@ -1020,6 +1064,9 @@ async function getOutbox(ctx: RouteCtx): Promise<void> {
   me(ctx);
   const want = ctx.url.searchParams.get('session');
   if (want !== null && !SESSION_KEY_RE.test(want)) return ctx.json(400, { ok: false, detail: 'bad session key' });
+  const status = parseOutboxStatus(ctx.url.searchParams.get('status'));
+  if (status === null) return ctx.json(400, { ok: false, detail: 'bad status' });
+  if (status !== 'pending') return ctx.json(200, closedPayload(deps.allDrafts(), status, deps.chats()));
   const sid = want === null ? null : want.slice(want.indexOf(':') + 1);
   const drafts = deps.drafts().filter((d) => sid === null || d.session_id === sid);
   ctx.json(200, await outboxPayload(drafts, deps.chats(), deps.fresh));
