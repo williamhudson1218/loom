@@ -481,3 +481,26 @@ describe('the apply script', () => {
     expect(fs.existsSync(path.join(cache, 'swap.lock'))).toBe(true);
   });
 });
+
+describe('rangeParts', () => {
+  it('covers the file exactly, in order, with no gap or overlap', async () => {
+    const { rangeParts } = await import('../src/updater.ts');
+    for (const total of [8 * 1024 * 1024, 103_905_773, 100_000_000]) {
+      const parts = rangeParts(total);
+      expect(parts.length).toBeGreaterThan(1);
+      expect(parts.length).toBeLessThanOrEqual(8);
+      expect(parts[0][0]).toBe(0);
+      expect(parts[parts.length - 1][1]).toBe(total - 1);
+      parts.forEach(([from, to], i) => {
+        expect(to).toBeGreaterThanOrEqual(from);
+        if (i) expect(from).toBe(parts[i - 1][1] + 1);
+      });
+    }
+  });
+  it('is one stream for an unknown or small size', async () => {
+    const { rangeParts } = await import('../src/updater.ts');
+    expect(rangeParts(0)).toEqual([]);
+    expect(rangeParts(1024)).toEqual([]);
+    expect(rangeParts(NaN)).toEqual([]);
+  });
+});

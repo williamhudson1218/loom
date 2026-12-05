@@ -201,6 +201,21 @@ export interface UpdaterOpts {
 /** Downloads per check: one retry covers a transfer cut short by sleep or a network change. */
 export const DOWNLOAD_TRIES = 2;
 
+/** Parallel byte ranges per download, and tries per range. */
+export const DOWNLOAD_PARTS = 8;
+export const PART_TRIES = 3;
+/** Below this a download is one stream: ranges only pay off on a big file. */
+export const MIN_RANGED_BYTES = 8 * 1024 * 1024;
+
+/** Inclusive [from, to] byte ranges covering `total` exactly; empty when the size is unknown or small (one stream). */
+export function rangeParts(total: number, n = DOWNLOAD_PARTS): [number, number][] {
+  if (!Number.isInteger(total) || total < MIN_RANGED_BYTES || n < 2) return [];
+  const size = Math.ceil(total / n);
+  const out: [number, number][] = [];
+  for (let from = 0; from < total; from += size) out.push([from, Math.min(from + size, total) - 1]);
+  return out;
+}
+
 export const defaultCacheDir = (): string => path.join(os.homedir(), 'Library', 'Caches', 'Loom', 'updates');
 
 const run = (cmd: string, args: string[]): Promise<string> =>
@@ -229,26 +244,58 @@ export const defaultDeps: UpdaterDeps = {
       /* progress is just unknown */
     }
     if (total > MAX_ZIP_BYTES) throw new Error('download is larger than any Loom release');
-    const tick = setInterval(() => {
+    const parts = rangeParts(total);
+    const partFile = (i: number): string => `${dest}.part${i}`;
+    const sizeOf = (f: string): number => {
       try {
-        onProgress?.(fs.statSync(dest).size, total);
+        return fs.statSync(f).size;
       } catch {
-        /* not created yet */
+        return 0; // not created yet
       }
-    }, 500);
-    try {
-      await new Promise<void>((resolve, reject) => {
+    };
+    const tick = setInterval(() => onProgress?.(parts.length ? parts.reduce((n, _p, i) => n + sizeOf(partFile(i)), 0) : sizeOf(dest), total), 500);
+    // A transfer that stalls (seen at 99% from GitHub's CDN) is cut after 20 s under
+    // 10 KB/s rather than sitting until --max-time; it is retried.
+    const curl = (out: string, maxBytes: number, extra: string[]): Promise<void> =>
+      new Promise<void>((resolve, reject) => {
         execFile(
           '/usr/bin/curl',
-          // A transfer that stalls (seen at 99% from GitHub's CDN) is cut after 20 s under
-          // 10 KB/s rather than sitting until --max-time; the caller retries it.
-          ['--fail', '--location', '--silent', '--show-error', '--max-time', '900', '--speed-limit', '10240', '--speed-time', '20', '--max-filesize', String(MAX_ZIP_BYTES), '--user-agent', 'Loom-updater', '--output', dest, url],
+          ['--fail', '--location', '--silent', '--show-error', '--max-time', '900', '--speed-limit', '10240', '--speed-time', '20', '--max-filesize', String(maxBytes), '--user-agent', 'Loom-updater', ...extra, '--output', out, url],
           { encoding: 'utf8' },
           (err, _out, stderr) => (err ? reject(new Error(`download failed: ${(stderr || err.message).trim().split('\n').slice(-1)[0]}`)) : resolve()),
         );
       });
+    try {
+      if (!parts.length) {
+        await curl(dest, MAX_ZIP_BYTES, []);
+      } else {
+        // The release host has been seen serving one connection at ~120 KB/s while
+        // six at once added up to 2.7 MB/s, so the zip comes down as byte ranges in
+        // parallel. A part that is not exactly its range (cut short, or a server that
+        // ignored Range) is fetched again; the sha256 check still covers the whole file.
+        await Promise.all(
+          parts.map(async ([from, to], i) => {
+            const want = to - from + 1;
+            let last: unknown = null;
+            for (let n = 0; n < PART_TRIES; n++) {
+              fs.rmSync(partFile(i), { force: true });
+              try {
+                await curl(partFile(i), want, ['--range', `${from}-${to}`]);
+                if (sizeOf(partFile(i)) === want) return;
+                last = new Error(`download ended early (part ${i + 1} of ${parts.length})`);
+              } catch (e) {
+                last = e;
+              }
+            }
+            throw last;
+          }),
+        );
+        fs.rmSync(dest, { force: true });
+        for (let i = 0; i < parts.length; i++) await pipeline(fs.createReadStream(partFile(i)), fs.createWriteStream(dest, { flags: 'a' }));
+      }
     } finally {
       clearInterval(tick);
+      parts.forEach((_p, i) => fs.rmSync(partFile(i), { force: true }));
     }
     const got = fs.statSync(dest).size;
     // A connection dropped mid-body can end cleanly; a short file is a failed download.
