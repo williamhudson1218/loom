@@ -167,6 +167,7 @@ html.dragging, html.dragging body { overscroll-behavior: none; }
 .m-think.open { white-space: pre-wrap; word-break: break-word; }
 .optmsgs { padding: 0 16px 12px; display: flex; flex-direction: column; gap: 12px; }
 .m-user.sending { opacity: .6; }
+.mtag { display: inline-block; vertical-align: 1px; margin-right: 7px; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; line-height: 1.3; letter-spacing: .5px; text-transform: uppercase; background: rgba(255,255,255,.22); color: #fff; }
 .optthumbs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
 .optthumbs img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; }
 .mlive { padding: 0 16px 16px; display: flex; flex-direction: column; gap: 4px; }

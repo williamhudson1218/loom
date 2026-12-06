@@ -1281,7 +1281,11 @@ function detailScreen(r) {
   function msgKey(m) { return m.role + '\u0001' + (m.src ? m.src.kind + ':' + m.src.label : '') + '\u0001' + m.text; }
   function msgEl(m) {
     if (m.role === 'user' && m.src) return h('div', { class: 'm-agent k-' + m.src.kind + (m.src.kind === 'agent' ? ' md' : '') }, h('div', { class: 'm-from', text: m.src.kind === 'agent' ? 'from ' + m.src.label : m.src.label }), m.src.kind === 'agent' ? mdView(m.text) : linked(m.text));
-    if (m.role === 'user') return h('div', { class: 'm-user' }, linked(m.text));
+    if (m.role === 'user') {
+      // A message sent from this app carries a leading [mobile] for the agent; here it is a small tag.
+      var tagged = /^\[mobile\](\s+|$)/.exec(m.text);
+      return h('div', { class: 'm-user' }, tagged ? h('span', { class: 'mtag', text: 'mobile' }) : null, linked(tagged ? m.text.slice(tagged[0].length) : m.text));
+    }
     if (m.role === 'thinking') return thinkingRow(m.text);
     if (m.role === 'event') return h('div', { class: 'm-event', role: 'separator' }, h('span', { text: m.text }));
     if (m.role === 'tool') return h('div', { class: 'm-tool' }, h('span', { 'aria-hidden': 'true', text: '▸' }), h('span', { text: m.text }));
@@ -1358,7 +1362,7 @@ function detailScreen(r) {
     sentQ.forEach(function (q) {
       var b = h('div', { class: 'm-user sending', 'aria-label': 'Sending' });
       if (q.urls.length) b.appendChild(h('div', { class: 'optthumbs' }, q.urls.map(function (u) { return h('img', { src: u, alt: '' }); })));
-      if (q.shown) b.appendChild(h('div', { text: q.shown }));
+      if (q.shown) b.appendChild(h('div', {}, /^[\/!]/.test(q.shown) ? null : h('span', { class: 'mtag', text: 'mobile' }), q.shown)); // slash commands and ! lines go untagged
       optEl.appendChild(b);
     });
     toBottomIfFollowing();
