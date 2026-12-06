@@ -1858,6 +1858,8 @@ function versionLabel() { return S.version ? 'Loom ' + S.version : ''; }
 function stalePage() { return !!(S.version && S.bootVersion && S.version !== S.bootVersion); }
 function settingsScreen() {
   var alive = true, devices = [], pstate = 'off', upd = null, updTimer = 0, updBusy = false;
+  // Stay awake: aw is the Mac's answer; awAt is when it arrived, so the countdown runs on the Mac's clock.
+  var aw = null, awAt = 0, awBusy = false, awTimer = 0;
   var body = h('div', { class: 'list', style: 'gap:22px;padding-bottom:24px' });
   setFloat({ label: 'Settings' });
   screenEl.appendChild(h('div', { class: 'scr' }, h('div', { class: 'scroll padtop' }, body)));
@@ -1866,6 +1868,22 @@ function settingsScreen() {
     if (!alive) return;
     var prefs = prefsNow();
     clear(body);
+    // stay awake (the Mac's lid-closed timer; the same run its menu bar item starts)
+    if (aw) {
+      var left = aw.until ? aw.until - aw.now - (Date.now() - awAt) : 0;
+      var acard = h('div', { class: 'card conn' }, h('div', left > 0 ? { class: 'accent' } : {},
+        h('span', { text: left > 0 ? 'Staying awake' : aw.leftover ? 'Lid-close sleep is off' : 'Off' }),
+        h('span', { class: 'mono', text: left > 0 ? awLeft(left) + ' left' : '' })));
+      var aact = null;
+      if (left > 0) aact = h('div', { class: 'note' }, h('button', { class: 'btn', text: 'Stop', disabled: awBusy ? 'disabled' : null, on: { click: function () { awPost({ stop: true }); } } }));
+      else if (aw.leftover) aact = h('div', { class: 'note' }, h('button', { class: 'btn', text: 'Restore lid-close sleep', disabled: awBusy ? 'disabled' : null, on: { click: function () { awPost({ restore: true }); } } }));
+      else {
+        aact = h('div', { class: 'seg', style: 'grid-template-columns:repeat(' + (aw.choices || []).length + ',minmax(0,1fr))' });
+        (aw.choices || []).forEach(function (c) { aact.appendChild(h('button', { text: c.label.replace(' minutes', ' min').replace(/ hours?/, ' hr'), disabled: awBusy ? 'disabled' : null, on: { click: function () { awPost({ minutes: c.minutes }); } } })); });
+      }
+      body.appendChild(h('section', { class: 'setgrp' }, h('h2', { text: 'Stay awake' }), acard, aact,
+        h('p', { class: 'note', text: left > 0 ? 'Your Mac keeps running with the lid closed, then sleeps normally again.' : aw.ready ? 'Keep your Mac running with the lid closed for a set time.' : 'Start it once from the Loom menu bar icon on your Mac. After that it works from here.' })));
+    }
     // push
     var tcard = h('div', { class: 'card' });
     var pushRow = null;
@@ -1934,6 +1952,26 @@ function settingsScreen() {
     if (us.status !== 'disabled') uact.appendChild(h('button', { class: 'btn link', style: 'padding:0;height:auto;font-size:15px', text: 'Check for updates', disabled: busy || updBusy || us.status === 'applying' ? 'disabled' : null, on: { click: checkUpdate } }));
     body.appendChild(h('section', { class: 'setgrp' }, h('h2', { text: 'Updates' }), ucard, uact.childNodes.length ? uact : null));
   }
+  function awLeft(ms) { var m = Math.max(1, Math.ceil(ms / 60000)), hh = Math.floor(m / 60), mm = m % 60; return hh ? (mm ? hh + 'h ' + mm + 'm' : hh + 'h') : mm + 'm'; }
+  function awTake(x) { if (x.ok) { aw = x.json; awAt = Date.now(); } }
+  function loadAwake() { return api('/m/api/awake').then(function (x) { if (!alive) return; awTake(x); render(); }); }
+  function awPost(b) {
+    if (awBusy) return;
+    awBusy = true; render();
+    api('/m/api/awake', { body: b }).then(function (x) {
+      awBusy = false;
+      if (!alive) return;
+      if (!x.ok) toast(errText(x, 'Could not change it'));
+      awTake(x); render();
+      // A stopped run takes a few seconds to put sleep back; look again once it has.
+      if (b.stop) setTimeout(function () { if (alive) loadAwake(); }, 8000);
+    });
+  }
+  // The countdown: repaint every 20 s, and ask the Mac again when the time is up.
+  awTimer = setInterval(function () {
+    if (!alive || !aw || !aw.until) return;
+    if (aw.until - aw.now - (Date.now() - awAt) <= 0) loadAwake(); else render();
+  }, 20000);
   function loadUpdate() {
     api('/m/api/update').then(function (x) { if (!alive) return; if (x.ok) upd = x.json.state || null; render(); keepUpdPolling(); });
   }
@@ -1965,11 +2003,12 @@ function settingsScreen() {
   }
   function refresh() {
     loadUpdate();
+    loadAwake();
     api('/m/api/devices').then(function (x) { if (x.ok) devices = x.json.devices || []; render(); });
     pushState().then(function (s) { pstate = s; render(); });
   }
   render(); refresh();
-  return { stop: function () { alive = false; clearTimeout(updTimer); } };
+  return { stop: function () { alive = false; clearTimeout(updTimer); clearInterval(awTimer); } };
 }
 
 // ---- pairing ---------------------------------------------------------------------

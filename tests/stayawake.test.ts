@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { adminArgs, formatLeft, probeStayAwake, readRun, rootCommand, startStayAwake, stopStayAwake, type Exec } from '../src/stayawake.ts';
+import { adminArgs, formatLeft, installRuleCommand, probeStayAwake, readRun, restoreLidSleep, runCommand, startStayAwake, stayAwakeStatus, stopStayAwake, sudoersRule, type Exec } from '../src/stayawake.ts';
 
 const tmp = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 'loomawake-'));
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -45,8 +45,8 @@ describe('stay awake', () => {
   });
 
   it('rejects a run id or duration that is not plain', () => {
-    expect(() => rootCommand({ flag: '/x', id: 'a b', seconds: 60 })).toThrow();
-    expect(() => rootCommand({ flag: '/x', id: 'ab', seconds: 0 })).toThrow();
+    expect(() => runCommand({ flag: '/x', id: 'a b', seconds: 60 })).toThrow();
+    expect(() => runCommand({ flag: '/x', id: 'ab', seconds: 0 })).toThrow();
   });
 
   it('escapes the command for AppleScript', () => {
@@ -55,13 +55,24 @@ describe('stay awake', () => {
     expect(script).toBe('do shell script "echo \\"a\\\\b\\"" with prompt "Why" with administrator privileges');
   });
 
+  it('writes a sudoers rule for exactly the two lid-close commands', () => {
+    expect(sudoersRule('sam')).toBe('sam ALL=(root) NOPASSWD: /usr/bin/pmset -b disablesleep 0, /usr/bin/pmset -b disablesleep 1');
+    expect(() => sudoersRule('sam ALL=(ALL) NOPASSWD: ALL #')).toThrow();
+    expect(() => sudoersRule("x'y")).toThrow();
+    const cmd = installRuleCommand('sam');
+    expect(cmd).toContain('/usr/sbin/visudo -cf "$T" >/dev/null && /usr/bin/install -m 0440 -o root -g wheel "$T" /etc/sudoers.d/loom-stay-awake');
+    // What the shell writes to the file is the rule and a newline.
+    const out = execFileSync('/bin/sh', ['-c', cmd.split('; ')[1].replace('> "$T"', '')]).toString();
+    expect(out).toBe(sudoersRule('sam') + '\n');
+  });
+
   it('disables sleep, then restores it and removes its flag when the time is up', async () => {
     const dir = tmp();
     const s = stubs(dir);
     const flag = path.join(dir, 'a "quoted" $dir', 'stay-awake.json');
     fs.mkdirSync(path.dirname(flag));
     fs.writeFileSync(flag, JSON.stringify({ id: 'aa11', until: 0 }));
-    execFileSync('/bin/sh', ['-c', rootCommand({ flag, id: 'aa11', seconds: 3, poll: 0.2, pmset: s.pmset, caffeinate: s.caffeinate })]);
+    execFileSync('/bin/sh', ['-c', runCommand({ flag, id: 'aa11', seconds: 3, poll: 0.2, pmset: s.pmset, caffeinate: s.caffeinate })]);
     expect(s.log()[0]).toBe('pmset -b disablesleep 1');
     // Seen while the run is still going: on a loaded machine a one-second run can end before the stand-in logs.
     await waitFor(() => s.log().includes('caffeinate -i -s -t 3'), 2500);
@@ -70,59 +81,102 @@ describe('stay awake', () => {
     await waitFor(() => !fs.existsSync(flag));
   });
 
-  it('stops early when the flag goes away, and leaves a newer run\'s flag alone', async () => {
+  it('stops early and restores sleep when the flag goes away', async () => {
     const dir = tmp();
     const s = stubs(dir);
     const flag = path.join(dir, 'stay-awake.json');
     fs.writeFileSync(flag, JSON.stringify({ id: 'aa11', until: 0 }));
-    execFileSync('/bin/sh', ['-c', rootCommand({ flag, id: 'aa11', seconds: 600, poll: 0.2, pmset: s.pmset, caffeinate: s.caffeinate })]);
+    execFileSync('/bin/sh', ['-c', runCommand({ flag, id: 'aa11', seconds: 600, poll: 0.2, pmset: s.pmset, caffeinate: s.caffeinate })]);
     await waitFor(() => s.log().length >= 2);
     expect(s.log()).not.toContain('pmset -b disablesleep 0');
-    // Stopped, and the next run's flag is already in place.
-    fs.writeFileSync(flag, JSON.stringify({ id: 'bb22', until: 0 }));
+    fs.rmSync(flag);
     await waitFor(() => s.log().includes('pmset -b disablesleep 0'));
+  });
+
+  it('a run replaced by a newer one ends without restoring sleep or touching the new flag', async () => {
+    const dir = tmp();
+    const s = stubs(dir);
+    const flag = path.join(dir, 'stay-awake.json');
+    const done = path.join(dir, 'ended');
+    fs.writeFileSync(flag, JSON.stringify({ id: 'aa11', until: 0 }));
+    // The caffeinate stand-in notes when it is killed, which is how the test sees the old run end.
+    fs.writeFileSync(s.caffeinate, `#!/bin/sh\ntrap 'touch "${done}"; exit 0' TERM\nsleep 30 &\nwait\n`, { mode: 0o755 });
+    execFileSync('/bin/sh', ['-c', runCommand({ flag, id: 'aa11', seconds: 600, poll: 0.2, pmset: s.pmset, caffeinate: s.caffeinate })]);
+    await waitFor(() => s.log().length >= 1);
+    await sleep(600); // the stand-in needs its trap in place before it is killed
+    fs.writeFileSync(flag, JSON.stringify({ id: 'bb22', until: 0 }));
+    await waitFor(() => fs.existsSync(done));
     await sleep(300);
+    expect(s.log()).toEqual(['pmset -b disablesleep 1']);
     expect(fs.existsSync(flag)).toBe(true);
   });
 
-  it('start writes the flag and removes it when the password dialog is cancelled', async () => {
-    const file = path.join(tmp(), 'stay-awake.json');
-    const calls: string[][] = [];
-    let seen: unknown = null;
-    const ok: Exec = async (f, a) => {
-      calls.push([f, ...a]);
-      seen = readRun(0, file);
+  const fake = (file: string, o: { ready: boolean; installs?: boolean; holding?: boolean; disabled?: boolean }) => {
+    const calls: string[] = [];
+    let ready = o.ready;
+    const exec: Exec = async (f, a) => {
+      calls.push([path.basename(f), ...a].join(' '));
+      if (f.endsWith('osascript')) {
+        if (o.installs) ready = true;
+        return { ok: !!o.installs, stdout: '' };
+      }
+      if (f.endsWith('sudo')) return { ok: ready, stdout: '' };
+      if (f.endsWith('pgrep')) return { ok: !!o.holding, stdout: '' };
+      if (f.endsWith('pmset')) return { ok: true, stdout: ` SleepDisabled\t\t${o.disabled ? 1 : 0}\n` };
       return { ok: true, stdout: '' };
     };
-    expect(await startStayAwake(60, { exec: ok, file, now: () => 1000 })).toBe(true);
-    expect(seen).not.toBeNull();
-    expect(readRun(1000, file)?.until).toBe(1000 + 3600_000);
-    expect(calls[0][0]).toBe('/usr/bin/osascript');
-    expect(calls[0][2]).toContain('with administrator privileges');
-    expect(calls[0][2]).toContain(readRun(1000, file)!.id);
+    return { calls, deps: { exec, file, now: () => 1000, user: () => 'sam' } };
+  };
 
+  it('starts with no password dialog once the rule is installed', async () => {
+    const file = path.join(tmp(), 'stay-awake.json');
+    const f = fake(file, { ready: true });
+    expect(await startStayAwake(60, false, f.deps)).toEqual({ ok: true });
+    expect(readRun(1000, file)?.until).toBe(1000 + 3600_000);
+    expect(f.calls.some((c) => c.startsWith('osascript'))).toBe(false);
+    const run = f.calls.find((c) => c.startsWith('sh -c'))!;
+    expect(run).toContain('/usr/bin/sudo -n /usr/bin/pmset -b disablesleep 1');
+    expect(run).toContain(readRun(1000, file)!.id);
     stopStayAwake(file);
     expect(fs.existsSync(file)).toBe(false);
+  });
 
-    const cancelled: Exec = async () => ({ ok: false, stdout: '' });
-    expect(await startStayAwake(60, { exec: cancelled, file, now: () => 1000 })).toBe(false);
+  it('installs the rule behind one password dialog on the Mac, and never asks from the phone', async () => {
+    const file = path.join(tmp(), 'stay-awake.json');
+    const phone = fake(file, { ready: false, installs: true });
+    const r = await startStayAwake(60, false, phone.deps);
+    expect(r.ok).toBe(false);
+    expect(r.detail).toMatch(/once from the Loom menu bar/);
+    expect(phone.calls.some((c) => c.startsWith('osascript'))).toBe(false);
     expect(fs.existsSync(file)).toBe(false);
+
+    const mac = fake(file, { ready: false, installs: true });
+    expect(await startStayAwake(60, true, mac.deps)).toEqual({ ok: true });
+    expect(mac.calls.filter((c) => c.startsWith('osascript'))).toHaveLength(1);
+    expect(mac.calls.find((c) => c.startsWith('osascript'))).toContain('loom-stay-awake');
+
+    const cancelled = fake(path.join(tmp(), 'stay-awake.json'), { ready: false });
+    expect((await startStayAwake(60, true, cancelled.deps)).ok).toBe(false);
+    expect((await startStayAwake(0, true, mac.deps)).ok).toBe(false);
   });
 
   it('probe drops a run whose process is gone and reports sleep left disabled', async () => {
     const file = path.join(tmp(), 'stay-awake.json');
-    const exec = (holding: boolean, disabled: boolean): Exec => async (f) =>
-      f.endsWith('pgrep') ? { ok: holding, stdout: '' } : { ok: true, stdout: ` SleepDisabled\t\t${disabled ? 1 : 0}\n` };
     const write = (): void => fs.writeFileSync(file, JSON.stringify({ id: 'aa11', until: 9000 }));
 
     write();
-    expect(await probeStayAwake({ exec: exec(true, true), file, now: () => 1000 })).toEqual({ run: { id: 'aa11', until: 9000 }, leftover: false });
+    expect(await stayAwakeStatus(fake(file, { ready: true, holding: true, disabled: true }).deps)).toEqual({ run: { id: 'aa11', until: 9000 }, leftover: false, ready: true });
 
-    expect(await probeStayAwake({ exec: exec(false, true), file, now: () => 1000 })).toEqual({ run: null, leftover: true });
+    expect(await probeStayAwake(fake(file, { ready: true, disabled: true }).deps)).toEqual({ run: null, leftover: true });
     expect(fs.existsSync(file)).toBe(false);
 
-    expect(await probeStayAwake({ exec: exec(false, false), file, now: () => 1000 })).toEqual({ run: null, leftover: false });
-    // Someone else's caffeinate run (the shell script) is not ours to flag.
-    expect(await probeStayAwake({ exec: exec(true, true), file, now: () => 1000 })).toEqual({ run: null, leftover: false });
+    expect(await probeStayAwake(fake(file, { ready: true }).deps)).toEqual({ run: null, leftover: false });
+    // Someone else's caffeinate run (a shell script of the user's own) is not ours to flag.
+    expect(await probeStayAwake(fake(file, { ready: true, holding: true, disabled: true }).deps)).toEqual({ run: null, leftover: false });
+
+    const r = fake(file, { ready: true });
+    expect(await restoreLidSleep(false, r.deps)).toBe(true);
+    expect(r.calls).toEqual(['sudo -n /usr/bin/pmset -b disablesleep 0']);
+    expect(await restoreLidSleep(false, fake(file, { ready: false }).deps)).toBe(false);
   });
 });

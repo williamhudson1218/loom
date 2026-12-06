@@ -443,22 +443,29 @@ function syncSoundsItem(): void {
   if (item) item.label = soundsLabel();
 }
 
-// Stay awake (src/stayawake.ts). The countdown comes from the flag file on every
-// tray tick; whether a run died and left lid-close sleep off needs two short
-// commands, so that is probed every 30 s and after each click.
+// Stay awake (src/stayawake.ts). macOS does not repaint a tray menu item whose label or
+// visibility changes after the menu is set, so the menu is rebuilt whenever what it should
+// say changes: a run starting or ending, and each minute of the countdown. Whether a run
+// died and left lid-close sleep off takes two short commands, probed every 30 s and after
+// each click.
 let awakeLeftover = false;
 let awakeProbedAt = 0;
+let awakeShown = '';
+
+function awakeLabel(): string {
+  const run = readRun(Date.now());
+  return run ? `Staying awake · ${formatLeft(run.until - Date.now())} left (click to stop)` : awakeLeftover ? 'Restore lid-close sleep' : 'Stay awake (lid closed)';
+}
+
+function awakeItem(): Electron.MenuItemConstructorOptions {
+  const label = awakeLabel();
+  if (readRun(Date.now())) return { label, click: awakeStop };
+  if (awakeLeftover) return { label, click: () => void awakeRestore() };
+  return { label, submenu: STAY_AWAKE_CHOICES.map((c) => ({ label: c.label, click: () => void awakeStart(c.minutes) })) };
+}
 
 function syncAwakeItems(): void {
-  const run = readRun(Date.now());
-  const start = trayMenu?.getMenuItemById('awake-start');
-  const stop = trayMenu?.getMenuItemById('awake-stop');
-  const restore = trayMenu?.getMenuItemById('awake-restore');
-  if (!start || !stop || !restore) return;
-  stop.visible = !!run;
-  if (run) stop.label = `Staying awake · ${formatLeft(run.until - Date.now())} left (click to stop)`;
-  restore.visible = !run && awakeLeftover;
-  start.visible = !run && !awakeLeftover;
+  if (trayMenu && awakeLabel() !== awakeShown) buildTrayMenu();
 }
 
 async function probeAwake(): Promise<void> {
@@ -472,20 +479,20 @@ async function probeAwake(): Promise<void> {
 }
 
 async function awakeStart(minutes: number): Promise<void> {
-  const ok = await startStayAwake(minutes);
-  if (!ok) console.error('[loom] tray: stay awake was not started (cancelled or failed)');
+  const r = await startStayAwake(minutes, true);
+  if (!r.ok) console.error('[loom] tray: stay awake was not started:', r.detail);
   await probeAwake();
 }
 
 function awakeStop(): void {
   stopStayAwake();
   syncAwakeItems();
-  // The root process notices within its 5 s poll; look again once it has.
+  // The run notices within its 5 s poll; look again once it has.
   setTimeout(() => void probeAwake(), 8000);
 }
 
 async function awakeRestore(): Promise<void> {
-  await restoreLidSleep();
+  await restoreLidSleep(true);
   await probeAwake();
 }
 
@@ -1068,6 +1075,7 @@ let trayShowsUpdate = false;
 function buildTrayMenu(): void {
   if (!tray) return;
   trayShowsUpdate = updater.state().status === 'ready';
+  awakeShown = awakeLabel();
   trayMenu = Menu.buildFromTemplate([
     { label: 'Open Loom', click: showWindow },
     { type: 'separator' },
@@ -1083,13 +1091,7 @@ function buildTrayMenu(): void {
       click: (item) => setCompactEnabled(item.checked),
     },
     { id: 'sounds', label: soundsLabel(), click: toggleSoundsMuted },
-    {
-      id: 'awake-start',
-      label: 'Stay awake (lid closed)',
-      submenu: STAY_AWAKE_CHOICES.map((c) => ({ label: c.label, click: () => void awakeStart(c.minutes) })),
-    },
-    { id: 'awake-stop', label: 'Staying awake', visible: false, click: awakeStop },
-    { id: 'awake-restore', label: 'Restore lid-close sleep', visible: false, click: () => void awakeRestore() },
+    awakeItem(),
     { label: 'Refresh now', click: () => void runOnce() },
     {
       label: 'Pick a Slack message to open its chat' + (slackAccel ? `  (${slackAccel.replace(/Command/g, 'Cmd').replace(/Control/g, 'Ctrl').replace(/Alt/g, 'Option')})` : ''),

@@ -26,6 +26,7 @@ import { currentUpdateHost, updateApplyReply, updateCheckReply, updateStateReply
 import { searchArchive, type ArchiveResult } from '../findchat.ts';
 import { defaultRunner as defaultClaudeRunner, type ClaudeRunner } from '../analyzer.ts';
 import { getSetting } from '../settingsSchema.ts';
+import { STAY_AWAKE_CHOICES, restoreLidSleep, startStayAwake, stayAwakeStatus, stopStayAwake } from '../stayawake.ts';
 import { ARCHIVE_KEY, boardRowsFrom, modelOpts, resolveArchived, runSearch } from './search.ts';
 import { famFlatten, nestFamilies, type Families } from '../chattree.ts';
 import { listGroups, reorderGroups, setChatGroup, type GroupResult } from '../chatgroups.ts';
@@ -766,6 +767,39 @@ const updateApply = (ctx: RouteCtx): void => {
   sendReply(ctx, r);
 };
 
+// Stay awake from the phone (src/stayawake.ts): the same run the Mac's menu bar item starts.
+// Nothing here can raise the Mac's password dialog; until the one-time setup has been done
+// there, a start answers with what to do.
+let awake = { status: () => stayAwakeStatus(), start: (minutes: number) => startStayAwake(minutes, false), stop: () => stopStayAwake(), restore: () => restoreLidSleep(false) };
+/** Tests: stand-ins for the stay-awake calls. Returns the previous set. */
+export function setAwakeFns(over: Partial<typeof awake>): typeof awake {
+  const prev = awake;
+  awake = { ...awake, ...over };
+  return prev;
+}
+async function awakeReply(ctx: RouteCtx, extra: Record<string, unknown> = {}): Promise<void> {
+  const s = await awake.status();
+  ctx.json(200, { ok: true, until: s.run?.until ?? null, now: Date.now(), ready: s.ready, leftover: s.leftover, choices: STAY_AWAKE_CHOICES, ...extra });
+}
+async function awakeGet(ctx: RouteCtx): Promise<void> {
+  me(ctx);
+  await awakeReply(ctx);
+}
+async function awakePost(ctx: RouteCtx): Promise<void> {
+  me(ctx);
+  const b = await ctx.body();
+  if (b?.stop === true) awake.stop();
+  else if (b?.restore === true) {
+    if (!(await awake.restore())) return ctx.json(409, { ok: false, detail: 'Restore it from the Loom menu bar icon on your Mac.' });
+  } else {
+    const minutes = Number(b?.minutes);
+    if (!STAY_AWAKE_CHOICES.some((c) => c.minutes === minutes)) return ctx.json(400, { ok: false, detail: 'Pick one of the listed times' });
+    const r = await awake.start(minutes);
+    if (!r.ok) return ctx.json(409, { ok: false, detail: r.detail ?? 'Could not start' });
+  }
+  await awakeReply(ctx);
+}
+
 function getSessions(ctx: RouteCtx): void {
   me(ctx);
   // version: the running Loom, so a phone page loaded before an update can offer a reload.
@@ -1212,6 +1246,8 @@ export const MOBILE_ROUTES: RouteDef[] = [
   dv('GET', '/m/api/update', updateGet),
   dv('POST', '/m/api/update/check', updateCheck),
   dv('POST', '/m/api/update/apply', updateApply),
+  dv('GET', '/m/api/awake', awakeGet),
+  dv('POST', '/m/api/awake', awakePost),
   dv('GET', '/m/api/prefs', getPrefs),
   dv('PUT', '/m/api/prefs', putPrefs),
   dv('GET', '/m/api/devices', getDevices),
