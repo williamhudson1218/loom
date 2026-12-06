@@ -439,6 +439,25 @@ describe('sessions and transcripts for the phone', () => {
     ]);
   });
 
+  it('shows a message typed while the agent was working (Claude Code records it as a queued_command attachment)', () => {
+    const file = path.join(tmp(), 'queued.jsonl');
+    const queued = (prompt: unknown, commandMode = 'prompt', kind = 'human') => ({ type: 'attachment', attachment: { type: 'queued_command', prompt, commandMode, origin: { kind } } });
+    const lines = [
+      { type: 'user', message: { role: 'user', content: 'start' } },
+      { type: 'queue-operation', operation: 'enqueue', content: '[mobile] also this' },
+      queued('[mobile] also this'),
+      queued([{ type: 'text', text: '[Image #1] and the logo' }, { type: 'image', source: {} }]),
+      queued('<task-notification>\n<task-id>x</task-id>\n</task-notification>', 'task-notification', 'task-notification'),
+      { type: 'attachment', attachment: { type: 'todo_reminder', prompt: 'not a message' } },
+    ];
+    fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    expect(mobileTranscript('claude', file).map((m) => [m.role, m.text])).toEqual([
+      ['user', 'start'],
+      ['user', '[mobile] also this'],
+      ['user', '[Image #1] and the logo'],
+    ]);
+  });
+
   it('pages back through a long transcript, reads only what was appended, and shows a compaction as a divider', () => {
     const file = path.join(tmp(), 'long.jsonl');
     const turn = (i: number) => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `m${i}` }] } });

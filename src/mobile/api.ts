@@ -502,7 +502,7 @@ export interface MobileMsg {
 /** One transcript record as phone messages. A compaction is a divider; its summary (a long
  *  user turn Claude Code writes for itself) is left out. */
 function claudeRecord(line: string, out: MobileMsg[]): void {
-  let o: { type?: string; subtype?: string; isMeta?: boolean; isCompactSummary?: boolean; message?: { role?: string; content?: unknown } };
+  let o: { type?: string; subtype?: string; isMeta?: boolean; isCompactSummary?: boolean; message?: { role?: string; content?: unknown }; attachment?: { type?: string; commandMode?: string; prompt?: unknown } };
   try {
     o = JSON.parse(line);
   } catch {
@@ -512,8 +512,12 @@ function claudeRecord(line: string, out: MobileMsg[]): void {
     out.push({ role: 'event', text: 'Context compacted' });
     return;
   }
-  const content = o.message?.content;
-  if (o.type === 'user' && o.message?.role === 'user' && !o.isMeta && !o.isCompactSummary) {
+  // A message typed while the agent was mid-turn never becomes a user record: Claude Code
+  // writes it as a queued_command attachment (task notifications use the same record with
+  // another commandMode, and are left out as before).
+  const queued = o.type === 'attachment' && o.attachment?.type === 'queued_command' && o.attachment.commandMode === 'prompt';
+  const content = queued ? o.attachment!.prompt : o.message?.content;
+  if (queued || (o.type === 'user' && o.message?.role === 'user' && !o.isMeta && !o.isCompactSummary)) {
     const t = typeof content === 'string' ? content.trim() : Array.isArray(content) ? content.filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text.trim()).join('\n').trim() : '';
     if (t) out.push({ role: 'user', ...userTurn(t) });
   } else if (o.type === 'assistant' && o.message?.role === 'assistant') {
