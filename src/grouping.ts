@@ -20,6 +20,11 @@ function splitUserGroups(rows,groups,groupOf,keepEmpty){
   var out=[];groups.forEach(function(g){if(by[g.id]||keepEmpty)out.push({id:g.id,name:g.name,rows:by[g.id]||[]});});
   return {groups:out,rest:rest};
 }
+// Empty groups fold into one line (never a section each). emptyGroupsOf(groups, split) is the
+// definition list minus the groups splitUserGroups kept (definition order); emptyFoldLabel is the
+// line's text: a right caret closed, a down caret open, singular for one.
+function emptyGroupsOf(groups,split){var have={};split.groups.forEach(function(g){have[g.id]=1;});return groups.filter(function(g){return !have[g.id];});}
+function emptyFoldLabel(n,open){return (open?'\\u25BE ':'\\u25B8 ')+n+(n===1?' empty group':' empty groups');}
 // Drag and drop in the sidebar. reorderIds moves one group id next to another (after=true puts it
 // below) and returns a new list; unknown ids or a drop on itself return the list unchanged.
 // dropGroupOf reads the group id off a section header's data-gid (none = the ungrouped sections).

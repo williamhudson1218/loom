@@ -12,6 +12,8 @@ export interface GroupInfo {
   id: number;
   name: string;
   count: number;
+  /** tmux session name pattern (literal text and `*`) whose chats file themselves here; '' = none. */
+  session_pattern: string;
 }
 
 export type GroupResult<T = object> = ({ ok: true } & T) | { ok: false; detail: string; code: 400 | 404 | 409 };
@@ -24,8 +26,75 @@ export function cleanGroupName(v: unknown): string {
 
 export function listGroups(db: Database.Database): GroupInfo[] {
   return db
-    .prepare(`SELECT g.id, g.name, (SELECT COUNT(*) FROM chat_group_members m WHERE m.group_id = g.id) AS count FROM chat_groups g ORDER BY g.position, g.id`)
+    .prepare(`SELECT g.id, g.name, (SELECT COUNT(*) FROM chat_group_members m WHERE m.group_id = g.id) AS count, g.session_pattern FROM chat_groups g ORDER BY g.position, g.id`)
     .all() as GroupInfo[];
+}
+
+export function cleanSessionPattern(v: unknown): string {
+  return typeof v === 'string' ? v.trim().slice(0, 80) : '';
+}
+
+/** Literal text plus `*`, matched case-insensitively against the whole tmux session name. '' never matches. */
+export function sessionPatternMatches(pattern: string, session: string): boolean {
+  if (!pattern) return false;
+  const re = pattern
+    .split('*')
+    .map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+    .join('.*');
+  return new RegExp(`^${re}$`, 'is').test(session);
+}
+
+/**
+ * Which group should this live chat be filed into? The first in display order (callers pass
+ * groups in that order) whose pattern matches its tmux session; null when the chat already has a
+ * group (`member`) or was considered before (`filed`), which is what keeps a chat the user moved.
+ */
+export function autoFileTarget(groups: { id: number; session_pattern: string }[], session: string, state: { member: boolean; filed: boolean }): number | null {
+  if (state.member || state.filed) return null;
+  return groups.find((g) => sessionPatternMatches(g.session_pattern, session))?.id ?? null;
+}
+
+export function setGroupPattern(db: Database.Database, id: unknown, patternIn: unknown): GroupResult<{ group: { id: number; session_pattern: string } }> {
+  const gid = Number(id);
+  if (!db.prepare(`SELECT 1 FROM chat_groups WHERE id = ?`).get(gid)) return bad('unknown group', 404);
+  const session_pattern = cleanSessionPattern(patternIn);
+  db.prepare(`UPDATE chat_groups SET session_pattern = ? WHERE id = ?`).run(session_pattern, gid);
+  return { ok: true, group: { id: gid, session_pattern } };
+}
+
+/**
+ * File each live chat whose tmux session matches a group's pattern into that group, once. A chat
+ * is considered the first time it matches any pattern: it is filed if it has no group, and
+ * marked either way, so dragging it out or elsewhere later is never undone. One transaction; a
+ * single read of the groups and nothing else when no group has a pattern. Returns what it filed.
+ */
+export function autoFileLiveChats(
+  db: Database.Database,
+  live: { agent: string; session_id: string; tmux_session: string }[],
+): { agent: string; session_id: string; group: { id: number; name: string } }[] {
+  if (!live.length) return [];
+  const groups = db.prepare(`SELECT id, name, session_pattern FROM chat_groups WHERE session_pattern <> '' ORDER BY position, id`).all() as { id: number; name: string; session_pattern: string }[];
+  if (!groups.length) return [];
+  const isMember = db.prepare(`SELECT 1 FROM chat_group_members WHERE agent = ? AND session_id = ?`);
+  const isFiled = db.prepare(`SELECT 1 FROM chat_group_autofiled WHERE agent = ? AND session_id = ?`);
+  const mark = db.prepare(`INSERT OR IGNORE INTO chat_group_autofiled (agent, session_id) VALUES (?, ?)`);
+  const put = db.prepare(`INSERT INTO chat_group_members (agent, session_id, group_id) VALUES (?, ?, ?) ON CONFLICT(agent, session_id) DO NOTHING`);
+  const out: { agent: string; session_id: string; group: { id: number; name: string } }[] = [];
+  db.transaction(() => {
+    for (const l of live) {
+      if (!l.session_id || !l.tmux_session) continue;
+      if (!groups.some((g) => sessionPatternMatches(g.session_pattern, l.tmux_session))) continue;
+      const filed = !!isFiled.get(l.agent, l.session_id);
+      if (filed) continue; // the every-pass case: reads only, no write
+      const to = autoFileTarget(groups, l.tmux_session, { member: !!isMember.get(l.agent, l.session_id), filed });
+      // Not filed now because it already has a group: still mark it, so removing it later sticks.
+      mark.run(l.agent, l.session_id);
+      if (to === null) continue;
+      put.run(l.agent, l.session_id, to);
+      out.push({ agent: l.agent, session_id: l.session_id, group: { id: to, name: groups.find((g) => g.id === to)!.name } });
+    }
+  })();
+  return out;
 }
 
 export function createGroup(db: Database.Database, nameIn: unknown, now = Date.now()): GroupResult<{ group: { id: number; name: string } }> {

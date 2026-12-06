@@ -8,7 +8,7 @@ import { upsertChat } from '../src/indexer.ts';
 import { toChatViews, renderDashboard } from '../src/dashboard.ts';
 import { GROUPING_JS } from '../src/grouping.ts';
 import { SIDESORT_JS } from '../src/sidesort.ts';
-import { chatGroupMap, createGroup, deleteGroup, listGroups, renameGroup, reorderGroups, setChatGroup } from '../src/chatgroups.ts';
+import { autoFileLiveChats, autoFileTarget, chatGroupMap, cleanSessionPattern, createGroup, deleteGroup, listGroups, renameGroup, reorderGroups, sessionPatternMatches, setChatGroup, setGroupPattern } from '../src/chatgroups.ts';
 
 const FIX = path.join(__dirname, 'fixtures', 'sample-chat.jsonl');
 async function seeded(file = ':memory:') {
@@ -70,7 +70,105 @@ describe('chat groups data layer', () => {
       const db = openDb(file);
       const view = toChatViews(db).find((v) => v.session_id === first.sid)!;
       expect(view.group).toEqual({ id: g.group.id, name: 'Keep' });
-      expect(listGroups(db)).toEqual([{ id: g.group.id, name: 'Keep', count: 1 }]);
+      expect(listGroups(db)).toEqual([{ id: g.group.id, name: 'Keep', count: 1, session_pattern: '' }]);
+      db.close();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('group session patterns', () => {
+  it('matches literal text and * only, case-insensitively, against the whole name', () => {
+    expect(sessionPatternMatches('loom-research-*', 'loom-research-1')).toBe(true);
+    expect(sessionPatternMatches('LOOM-Research-*', 'loom-research-')).toBe(true);
+    expect(sessionPatternMatches('loom-research-*', 'my-loom-research-1')).toBe(false);
+    expect(sessionPatternMatches('loom-research', 'loom-research-1')).toBe(false);
+    expect(sessionPatternMatches('*-research-*', 'loom-research-9')).toBe(true);
+    expect(sessionPatternMatches('loom-a.c', 'loom-abc')).toBe(false);
+    expect(sessionPatternMatches('loom-a.c', 'loom-a.c')).toBe(true);
+    expect(sessionPatternMatches('', 'anything')).toBe(false);
+    expect(sessionPatternMatches('*', '')).toBe(true);
+  });
+  it('cleans a pattern: trimmed, capped, nothing else rejected', () => {
+    expect(cleanSessionPattern('  loom-x-*  ')).toBe('loom-x-*');
+    expect(cleanSessionPattern('a'.repeat(200))).toHaveLength(80);
+    expect(cleanSessionPattern(5)).toBe('');
+  });
+  it('picks the first group in display order whose pattern matches, unless the chat is settled', () => {
+    const groups = [{ id: 1, session_pattern: '' }, { id: 2, session_pattern: 'loom-r-*' }, { id: 3, session_pattern: 'loom-*' }];
+    expect(autoFileTarget(groups, 'loom-r-1', { member: false, filed: false })).toBe(2);
+    expect(autoFileTarget(groups, 'loom-z', { member: false, filed: false })).toBe(3);
+    expect(autoFileTarget(groups, 'other', { member: false, filed: false })).toBeNull();
+    expect(autoFileTarget(groups, 'loom-r-1', { member: true, filed: false })).toBeNull();
+    expect(autoFileTarget(groups, 'loom-r-1', { member: false, filed: true })).toBeNull();
+  });
+
+  it('stores the pattern, lists it, and rejects an unknown group', async () => {
+    const { db } = await seeded();
+    const g = createGroup(db, 'Research') as { group: { id: number } };
+    expect(listGroups(db)[0].session_pattern).toBe('');
+    expect(setGroupPattern(db, g.group.id, '  loom-research-*  ')).toMatchObject({ ok: true, group: { id: g.group.id, session_pattern: 'loom-research-*' } });
+    expect(listGroups(db)[0].session_pattern).toBe('loom-research-*');
+    expect(setGroupPattern(db, g.group.id, '')).toMatchObject({ ok: true });
+    expect(listGroups(db)[0].session_pattern).toBe('');
+    expect(setGroupPattern(db, 999, 'x')).toMatchObject({ ok: false, code: 404 });
+    db.close();
+  });
+
+  it('files a live chat once, and leaves it where the user puts it afterwards', async () => {
+    const { db, agent, sid } = await seeded();
+    const a = (createGroup(db, 'A') as any).group.id;
+    const b = (createGroup(db, 'B') as any).group.id;
+    const live = [{ agent, session_id: sid, tmux_session: 'loom-research-2' }];
+    expect(autoFileLiveChats(db, live)).toEqual([]);
+    setGroupPattern(db, b, 'loom-research-*');
+    setGroupPattern(db, a, 'loom-*');
+    // A is first in display order, so it wins.
+    expect(autoFileLiveChats(db, live)).toEqual([{ agent, session_id: sid, group: { id: a, name: 'A' } }]);
+    expect(chatGroupMap(db).get(`${agent}:${sid}`)).toMatchObject({ id: a });
+    // The user drags it out, then into another group: neither is undone.
+    setChatGroup(db, agent, sid, null);
+    expect(autoFileLiveChats(db, live)).toEqual([]);
+    expect(chatGroupMap(db).size).toBe(0);
+    setChatGroup(db, agent, sid, b);
+    expect(autoFileLiveChats(db, live)).toEqual([]);
+    expect(chatGroupMap(db).get(`${agent}:${sid}`)).toMatchObject({ id: b });
+    db.close();
+  });
+
+  it('never moves a chat that already has a group, and does not retry it later', async () => {
+    const { db, agent, sid } = await seeded();
+    const a = (createGroup(db, 'A') as any).group.id;
+    const b = (createGroup(db, 'B') as any).group.id;
+    setChatGroup(db, agent, sid, b);
+    setGroupPattern(db, a, 'loom-*');
+    const live = [{ agent, session_id: sid, tmux_session: 'loom-x' }];
+    expect(autoFileLiveChats(db, live)).toEqual([]);
+    setChatGroup(db, agent, sid, null);
+    expect(autoFileLiveChats(db, live)).toEqual([]);
+    db.close();
+  });
+
+  it('does nothing for a chat whose session matches no pattern, and files it once it does', async () => {
+    const { db, agent, sid } = await seeded();
+    const a = (createGroup(db, 'A') as any).group.id;
+    setGroupPattern(db, a, 'loom-research-*');
+    expect(autoFileLiveChats(db, [{ agent, session_id: sid, tmux_session: 'loom-other' }])).toEqual([]);
+    expect(autoFileLiveChats(db, [{ agent, session_id: sid, tmux_session: 'loom-research-1' }])).toHaveLength(1);
+    db.close();
+  });
+
+  it('adds the column to a database made before it', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-groups-'));
+    const file = path.join(dir, 'loom.db');
+    try {
+      const first = await seeded(file);
+      createGroup(first.db, 'One');
+      first.db.exec(`ALTER TABLE chat_groups DROP COLUMN session_pattern`);
+      first.db.close();
+      const db = openDb(file);
+      expect(listGroups(db)[0].session_pattern).toBe('');
       db.close();
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -106,10 +204,39 @@ describe('splitUserGroups', () => {
   });
 });
 
+describe('empty group fold', () => {
+  const { splitUserGroups, emptyGroupsOf, emptyFoldLabel } = new Function(`${GROUPING_JS}; return {splitUserGroups, emptyGroupsOf, emptyFoldLabel};`)() as any;
+  const groups = [{ id: 1, name: 'One' }, { id: 2, name: 'Two' }, { id: 3, name: 'Three' }];
+  it('lists the groups with no chats, in definition order', () => {
+    const rows = [{ g: 2 }, { g: 0 }];
+    const sp = splitUserGroups(rows, groups, (c: { g: number }) => c.g, false);
+    expect(sp.groups.map((g: { id: number }) => g.id)).toEqual([2]);
+    expect(emptyGroupsOf(groups, sp).map((g: { id: number }) => g.id)).toEqual([1, 3]);
+    expect(emptyGroupsOf(groups, splitUserGroups([], groups, () => 0, false))).toHaveLength(3);
+    expect(emptyGroupsOf([], splitUserGroups(rows, [], () => 0, false))).toEqual([]);
+  });
+  it('words the line for one and many, closed and open', () => {
+    expect(emptyFoldLabel(3, false)).toBe('▸ 3 empty groups');
+    expect(emptyFoldLabel(1, false)).toBe('▸ 1 empty group');
+    expect(emptyFoldLabel(2, true)).toBe('▾ 2 empty groups');
+  });
+});
+
 describe('sidebar wiring', () => {
-  const html = renderDashboard([], 1000, {}, 'claude', [], [], '', null, [], {}, [{ id: 1, name: 'Billing', count: 0 }]);
+  it('drops the old placeholder and folds empty groups behind one line, kept in the DOM for drags', () => {
+    const html = renderDashboard([], 1000, {}, 'claude', [], [], '', null, [], {}, [{ id: 1, name: 'Billing', count: 0, session_pattern: '' }]);
+    expect(html).not.toContain('Empty. Drag a chat here');
+    expect(html).toContain("'ugrp:empty'");
+    expect(html).toContain('emptyFoldLabel(');
+    expect(html).toContain("classList.toggle('dragchat'");
+    expect(html).toContain('#sidelist.dragchat .emptybox');
+    expect(html).toContain('/api/groups/pattern');
+    expect(html).toContain('Auto-file sessions');
+    expect(html).toContain('loom-research-*');
+  });
+  const html = renderDashboard([], 1000, {}, 'claude', [], [], '', null, [], {}, [{ id: 1, name: 'Billing', count: 0, session_pattern: '' }]);
   it('embeds the group list and renders user groups through the shared ordering and collapse code', () => {
-    expect(html).toContain('"groups":[{"id":1,"name":"Billing","count":0}]');
+    expect(html).toContain('"groups":[{"id":1,"name":"Billing","count":0,"session_pattern":""}]');
     expect(html).toContain("orderRows(gk,gfm.roots,selKey)");
     expect(html).toContain("'ugrp:'+g.id");
   });

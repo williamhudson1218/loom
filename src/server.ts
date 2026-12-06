@@ -79,7 +79,7 @@ import { addProject, defaultProjectDir, listProjects, removeProject, seedProject
 import { trustedFolders } from './orchstart.ts';
 import { MAX_LABEL, setOverride, setShipLabel } from './shipview.ts';
 import { createTag, deleteTag, listTags, setChatTags, updateTag } from './tags.ts';
-import { listGroups } from './chatgroups.ts';
+import { autoFileLiveChats, listGroups } from './chatgroups.ts';
 import { handleOrchRoute, orchPhoneInfo, orchSummary, orchTick } from './orchserver.ts';
 import { actionTick, deliveryHold, scheduledDraftIds, scheduledDrafts, type ActionIo } from './actionserver.ts';
 import { PRESEND_SYSTEM, PreSendWork, dbPreSendStore } from './actionsend.ts';
@@ -1298,6 +1298,17 @@ async function buildSnapshotAsync(): Promise<Snap> {
   return assembleSnapshot(base, { liveMap, names: paneNameMap(nameRows), stages: new Map(rows.map((r) => [r.pane_id, r] as const)), midTurn });
 }
 
+/** autoFileLiveChats on its own short DB handle. */
+function autoFileFromLive(live: LiveLoc[]): ReturnType<typeof autoFileLiveChats> {
+  if (!live.length) return [];
+  const db = openDb();
+  try {
+    return autoFileLiveChats(db, live);
+  } finally {
+    db.close();
+  }
+}
+
 function snapViews(): { defaultAgent: LaunchPreference; views: ChatView[] } {
   const db = openDb();
   // The orchestrator is pinned above the list with a view of its own, so it is
@@ -1398,6 +1409,19 @@ function assembleSnapshot({ defaultAgent, views, mtime, now }: SnapBase, { liveM
   for (const v of views) {
     const n = live[agentSessionKey(v.agent, v.session_id)]?.name;
     if (n) v.pane_name = n;
+  }
+  // Groups with a tmux session pattern file their live chats here, on every snapshot rebuild
+  // (the sidebar's 5 s poll). Chats filed now show in the group on this very snapshot.
+  try {
+    // Indexed board chats only: not the orchestrator, and a brand-new session once it is indexed.
+    const onBoard = new Set(views.map((v) => agentSessionKey(v.agent, v.session_id)));
+    const filed = autoFileFromLive(Object.entries(live).filter(([k]) => onBoard.has(k)).map(([, l]) => l));
+    for (const f of filed) {
+      const v = views.find((x) => x.agent === f.agent && x.session_id === f.session_id);
+      if (v) v.group = f.group;
+    }
+  } catch {
+    /* best effort: the chat just stays in the main list until the next pass */
   }
   if (process.env.LOOM_DEBUG) {
     console.error(`[loom-debug] views=${views.length} live=${Object.keys(live).length}`);

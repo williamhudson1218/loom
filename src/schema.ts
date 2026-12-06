@@ -212,12 +212,20 @@ CREATE TABLE IF NOT EXISTS chat_groups (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
   created_at  INTEGER NOT NULL,
-  position    INTEGER NOT NULL DEFAULT 0
+  position    INTEGER NOT NULL DEFAULT 0,
+  session_pattern TEXT NOT NULL DEFAULT ''   -- tmux session name pattern (literal + *); '' = no auto-filing
 );
 CREATE TABLE IF NOT EXISTS chat_group_members (
   agent       TEXT NOT NULL,
   session_id  TEXT NOT NULL,
   group_id    INTEGER NOT NULL,
+  PRIMARY KEY (agent, session_id)
+);
+-- A chat a group's session pattern has already considered: it is auto-filed at most once, so a
+-- chat the user later moves out or elsewhere stays where they put it.
+CREATE TABLE IF NOT EXISTS chat_group_autofiled (
+  agent       TEXT NOT NULL,
+  session_id  TEXT NOT NULL,
   PRIMARY KEY (agent, session_id)
 );
 CREATE INDEX IF NOT EXISTS chat_group_members_group_idx ON chat_group_members(group_id);
@@ -257,9 +265,11 @@ function ensureOrchestratorColumns(db: Database.Database): void {
 /** position came after the table: an existing install gets it here, backfilled in id (creation) order. */
 export function ensureChatGroupColumns(db: Database.Database): void {
   const have = new Set((db.prepare(`PRAGMA table_info(chat_groups)`).all() as { name: string }[]).map((c) => c.name));
-  if (have.has('position')) return;
-  db.exec(`ALTER TABLE chat_groups ADD COLUMN position INTEGER NOT NULL DEFAULT 0`);
-  db.exec(`UPDATE chat_groups SET position = id`);
+  if (!have.has('position')) {
+    db.exec(`ALTER TABLE chat_groups ADD COLUMN position INTEGER NOT NULL DEFAULT 0`);
+    db.exec(`UPDATE chat_groups SET position = id`);
+  }
+  if (!have.has('session_pattern')) db.exec(`ALTER TABLE chat_groups ADD COLUMN session_pattern TEXT NOT NULL DEFAULT ''`);
 }
 
 export const ORCHESTRATOR_SCHEMA_SQL = `

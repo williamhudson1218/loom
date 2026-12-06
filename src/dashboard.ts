@@ -763,6 +763,12 @@ ${PRUNE_VIEW_CSS}
   .sidehint { padding:14px 16px 4px; font-size:11px; color:#6f778a; }
   .sgrp { padding:12px 16px 6px; font-size:11px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:#8a90a2; display:flex; justify-content:space-between; }
   .sgrp .cnt { opacity:.6; }
+  /* Groups with no chats: one dim line; its headers stay in the DOM so a chat drag can reveal them without a re-render. */
+  .emptyln { padding:6px 16px 4px; font-size:11px; color:#6f778a; cursor:pointer; user-select:none; }
+  .emptyln:hover { color:#c4ccdc; }
+  .emptybox { display:none; }
+  .emptybox.open, #sidelist.dragchat .emptybox { display:block; }
+  .emptybox .sgrp { cursor:default; opacity:.8; }
   .sidetop { position:relative; padding:10px 10px 6px; gap:6px; }
   .searchrow { display:flex; gap:6px; }
   .sidetop .controls, .sidetop .searchrow { width:100%; box-sizing:border-box; }
@@ -1045,6 +1051,7 @@ ${TEST_LINKS_CSS}
   .cmi.danger.dis { color:#6b4a4e; }
   .cmh { font-size:11px; color:#8a90a2; }
   .cmdiv { height:1px; background:#2a2f40; margin:4px 2px; }
+  .cmlbl { display:block; padding:4px 10px 0; font-size:11px; color:#8a90a2; }
   #termbox { z-index:20; background:rgba(0,0,0,.55); }
   .sgrp .tnew { padding:0 7px; height:20px; font-size:13px; line-height:1; border-radius:5px; }
   .tsel-win { height:28px; border-radius:7px; padding:0 8px; }
@@ -1418,11 +1425,11 @@ function wireSideTop(){$('#sort').value=sortMode;
   $('#fdraft').onchange=e=>{fDraft=e.target.checked;render();};$('#fissue').onchange=e=>{fIssue=e.target.checked;render();};
   const sl=$('#sidelist');sl.addEventListener('scroll',()=>{$('#side').classList.toggle('listscrolled',sl.scrollTop>2);},{passive:true});sl.addEventListener('mouseenter',()=>{pointerIn=true;});
   sl.addEventListener('mouseleave',()=>{pointerIn=false;if(pendingReorder){pendingReorder=false;render();}});
-  sl.addEventListener('click',e=>{const h=e.target.closest('.sgrp[data-gk]');if(!h)return;
+  sl.addEventListener('click',e=>{const h=e.target.closest('.sgrp[data-gk],.emptyln');if(!h)return;
     if(e.altKey){onlyGroup=onlyGroup===h.dataset.gn?null:h.dataset.gn;}
     else{const i=collapsed.indexOf(h.dataset.gk);if(i>=0)collapsed.splice(i,1);else collapsed.push(h.dataset.gk);lsSet('loom.grpCollapsed',JSON.stringify(collapsed));}
     render();});
-  sl.addEventListener('keydown',e=>{if(e.key!=='Enter'&&e.key!==' ')return;const h=e.target.closest&&e.target.closest('.sgrp[data-gk]');if(!h||e.target!==h)return;e.preventDefault();h.click();});}
+  sl.addEventListener('keydown',e=>{if(e.key!=='Enter'&&e.key!==' ')return;const h=e.target.closest&&e.target.closest('.sgrp[data-gk],.emptyln');if(!h||e.target!==h)return;e.preventDefault();h.click();});}
 function matchFilter(c){if(fDraft&&!hasDrafts(c))return false;if(fIssue){const s=st(c);if(!(s==='warning'||s==='error'))return false;}return true;}
 function render(){if(tab!=='watch'&&typeof wvLeave==='function')wvLeave();syncHomeTab();renderTabs();if(typeof syncQClear==='function')syncQClear();renderOrchPin();syncControls();if(tab==='trees'){renderTrees();return;}if(tab==='watch'){renderWatch();return;}if(tab==='sched'){renderSched();return;}if(tab==='settings'){renderSettings();return;}renderTagBtn();if(dnd){dndPending=true;return;}const q=$('#q').value.toLowerCase();const proj=$('#proj').value;const sv=sortModeOf($('#sort').value);if(sv!==sortMode){sortMode=sv;lsSet('loom.sort',sortMode);lastOrder={};}renderFilterChips();
 // On the Saved tab "Most recent" means most-recently-saved; elsewhere, last active.
@@ -1515,11 +1522,22 @@ function staleSection(stale,selKey){if(!stale.length||(onlyGroup&&onlyGroup!=='S
 // User groups (chatgroups.ts) sit above the main list, each its own isolated instance: its
 // rows are ordered by the same comparator and the same orderRows hold as the main list, and a
 // chat in one stays there even when it goes stale (Stale only takes ungrouped chats).
+function groupPatternOf(g){const x=(DATA.groups||[]).find(y=>y.id===g.id);return x&&x.session_pattern?x.session_pattern:'';}
+function groupAutoHint(g){const p=groupPatternOf(g);return p?' Auto-files chats in tmux sessions named '+esc(p)+'.':'';}
 function userGroupSection(g,selKey){if(onlyGroup&&onlyGroup!==g.name)return '';const gk='ugrp:'+g.id,closed=collapsed.indexOf(gk)>=0,gfm=famBuild(g.rows);
-  return '<div class="sgrp ugrp'+(closed?' closed':'')+'" data-tour="group" role="button" tabindex="0" aria-expanded="'+!closed+'" data-gk="'+gk+'" data-gn="'+esc(g.name)+'" data-gid="'+g.id+'" draggable="true" title="Click to collapse or expand. Drag to reorder. Right-click to rename or delete the group."><span><span class="car">▾</span>'+esc(g.name)+'</span><span class="cnt">'+famSum(g.rows)+'</span></div>'+(closed?'':(g.rows.length?orderRows(gk,gfm.roots,selKey).map(srowTree).join(''):'<p class="meta sidehint">Empty. Drag a chat here, or use Move to group.</p>'));}
+  return '<div class="sgrp ugrp'+(closed?' closed':'')+'" data-tour="group" role="button" tabindex="0" aria-expanded="'+!closed+'" data-gk="'+gk+'" data-gn="'+esc(g.name)+'" data-gid="'+g.id+'" draggable="true" title="Click to collapse or expand. Drag to reorder. Right-click to rename, delete or set auto-filing.'+groupAutoHint(g)+'"><span><span class="car">▾</span>'+esc(g.name)+'</span><span class="cnt">'+famSum(g.rows)+'</span></div>'+(closed?'':orderRows(gk,gfm.roots,selKey).map(srowTree).join(''));}
+// Groups with no chats fold into one dim line after the last group that has chats. The line toggles
+// 'ugrp:empty' in the collapse list (present = open; every other key there means closed). The empty
+// headers are always in the DOM inside .emptybox, hidden by CSS unless the line is open or a chat
+// is being dragged (#sidelist.dragchat), so a drag needs no re-render. A header carries data-gid
+// (right-click, drop target) but no data-gk: there is nothing to collapse.
+function emptyGroupHeader(g){return '<div class="sgrp ugrp emptyhd" data-gn="'+esc(g.name)+'" data-gid="'+g.id+'" draggable="true" title="Drag a chat here. Drag to reorder. Right-click to rename, delete or set auto-filing.'+groupAutoHint(g)+'"><span><span class="car"></span>'+esc(g.name)+'</span><span class="cnt">0</span></div>';}
+function emptyFold(empties){if(!empties.length||onlyGroup)return '';const open=collapsed.indexOf('ugrp:empty')>=0;
+  return '<div class="emptyfold"><div class="emptyln" role="button" tabindex="0" aria-expanded="'+open+'" data-gk="ugrp:empty" title="Groups with no chats. Click to show or hide them.">'+emptyFoldLabel(empties.length,open)+'</div><div class="emptybox'+(open?' open':'')+'">'+empties.map(emptyGroupHeader).join('')+'</div></div>';}
 function sidebarRows(rows,noStale){famReset();let h=ghostRows();const selKey=sel?sel.agent+':'+sel.sid:'';let stale=[],hasUg=false;
   if(!noStale&&tab==='board'){const q=$('#q');const narrowed=!!((q&&q.value)||$('#proj').value||tagSel.length||fDraft||fIssue||shipFilter!==null);
-    const ug=splitUserGroups(rows,DATA.groups||[],c=>c.group?c.group.id:0,!narrowed);rows=ug.rest;hasUg=ug.groups.length>0;h+=ug.groups.map(g=>userGroupSection(g,selKey)).join('');}
+    const ug=splitUserGroups(rows,DATA.groups||[],c=>c.group?c.group.id:0,false);rows=ug.rest;hasUg=ug.groups.length>0;h+=ug.groups.map(g=>userGroupSection(g,selKey)).join('');
+    if(!narrowed)h+=emptyFold(emptyGroupsOf(DATA.groups||[],ug));}
   // Families first: a family is one unit for staleness and for its section (the most urgent member decides).
   const fm=famBuild(rows),famFresh=c=>fm.kids[chatKey(c)]?Math.max.apply(null,famFlatten(fm,c,chatKey).map(fresh)):fresh(c);rows=fm.roots;
   if(!noStale&&tab==='board'){const sp=splitStale(rows,chatKey,famFresh,staleSeen,pointerIn,Date.now());if(sp.moved)pendingReorder=true;staleSeen=sp.next;rows=sp.main;stale=sp.stale;}
@@ -1550,10 +1568,12 @@ function wireSidebar(){const sl=$('#sidelist');
 // While a drag is live render() only notes that it was asked (dndPending): rebuilding the list
 // would delete the dragged node and cancel the drag. dragend replays the render.
 var dnd=null, dndPending=false;
-function dndHeader(el){let n=el&&el.closest?el.closest('.srow,.sgrp'):null;while(n&&!n.classList.contains('sgrp'))n=n.previousElementSibling;return n;}
-function dndSection(h){const out=[h];let n=h.nextElementSibling;while(n&&!n.classList.contains('sgrp')){out.push(n);n=n.nextElementSibling;}return out;}
+// .emptyfold (the empty-groups line and its hidden headers) belongs to no section: a walk back from a
+// main-list row stops at it, and a group's section stops before it.
+function dndHeader(el){let n=el&&el.closest?el.closest('.srow,.sgrp'):null;while(n&&!n.classList.contains('sgrp')){if(n.classList.contains('emptyfold'))return null;n=n.previousElementSibling;}return n;}
+function dndSection(h){const out=[h];let n=h.nextElementSibling;while(n&&!n.classList.contains('sgrp')&&!n.classList.contains('emptyfold')){out.push(n);n=n.nextElementSibling;}return out;}
 function dndClear(sl){sl.querySelectorAll('.dnd-over,.dnd-before,.dnd-after').forEach(n=>n.classList.remove('dnd-over','dnd-before','dnd-after'));}
-function dndEnd(sl){dndScrollV=0;dnd=null;dndClear(sl);sl.querySelectorAll('.dnd-src').forEach(n=>n.classList.remove('dnd-src'));if(dndPending){dndPending=false;render();}}
+function dndEnd(sl){dndScrollV=0;dnd=null;sl.classList.toggle('dragchat',false);dndClear(sl);sl.querySelectorAll('.dnd-src').forEach(n=>n.classList.remove('dnd-src'));if(dndPending){dndPending=false;render();}}
 function dndPlan(e,sl){const h=dndHeader(e.target);if(!h||!dnd)return null;const gid=dropGroupOf(h.dataset.gid);
   if(dnd.kind==='chat'){if(gid===dnd.cur)return null;return {h,gid};}
   if(!gid||gid===dnd.gid)return null;const els=dndSection(h),r1=h.getBoundingClientRect(),r2=els[els.length-1].getBoundingClientRect();
@@ -1561,7 +1581,9 @@ function dndPlan(e,sl){const h=dndHeader(e.target);if(!h||!dnd)return null;const
 function wireDnd(sl){if(sl._dnd)return;sl._dnd=true;
   sl.addEventListener('dragstart',e=>{const g=e.target.closest&&e.target.closest('.sgrp[data-gid]');const r=!g&&e.target.closest&&e.target.closest('.srow[data-sid]');
     if(g){dnd={kind:'group',gid:Number(g.dataset.gid)};g.classList.add('dnd-src');}
-    else if(r&&!r.dataset.jsonl){const c=rowChat(r);if(!c){e.preventDefault();return;}dnd={kind:'chat',agent:c.agent,sid:c.session_id,cur:c.group?c.group.id:0};r.classList.add('dnd-src');}
+    else if(r&&!r.dataset.jsonl){const c=rowChat(r);if(!c){e.preventDefault();return;}dnd={kind:'chat',agent:c.agent,sid:c.session_id,cur:c.group?c.group.id:0};r.classList.add('dnd-src');
+      // Reveal the folded empty groups as drop targets by CSS alone (render() is held during a drag); a tick later so the browser has taken the drag image.
+      setTimeout(()=>{if(dnd&&dnd.kind==='chat')sl.classList.toggle('dragchat',true);},0);}
     else return;
     e.dataTransfer.effectAllowed='move';try{e.dataTransfer.setData('text/plain',dnd.kind);}catch(x){}});
   sl.addEventListener('dragover',e=>{if(!dnd)return;const p=dndPlan(e,sl);dndClear(sl);if(!p)return;e.preventDefault();e.dataTransfer.dropEffect='move';
@@ -1914,7 +1936,7 @@ function createTagFor(c0,name){const c=currentChat(c0);name=name.trim();if(!name
 // from group, and an inline field that creates a group and moves the chat into it. A group
 // header's right-click menu renames (inline field) or deletes it (its chats go back to ungrouped).
 function groupsPanel(c){const cur=c.group?c.group.id:0;return '<div class="cmtags">'+((DATA.groups||[]).map(g=>'<button type="button" class="cmi tg" role="menuitemradio" aria-checked="'+(g.id===cur)+'" data-grp="'+g.id+'"><span class="tgck">'+(g.id===cur?'●':'○')+'</span><span class="tgn">'+esc(g.name)+'</span></button>').join(''))+(cur?'<button type="button" class="cmi" data-grp="none">Remove from group</button>':'')+'<input id="newgrp" class="newtag" maxlength="40" placeholder="New group…" aria-label="New group name"/></div>';}
-function grpMenuHtml(g){return '<input id="grpname" class="newtag" maxlength="40" value="'+esc(g.name)+'" aria-label="Group name"/><button type="button" class="cmi" data-grprename="1"><span>Rename group</span><span class="cmh">Enter</span></button><div class="cmdiv"></div><button type="button" class="cmi danger" data-grpdel="1"><span>'+(ctxState&&ctxState.armDel?'Click again to delete':'Delete group')+'</span><span class="cmh">chats stay</span></button>';}
+function grpMenuHtml(g){return '<input id="grpname" class="newtag" maxlength="40" value="'+esc(g.name)+'" aria-label="Group name"/><button type="button" class="cmi" data-grprename="1"><span>Rename group</span><span class="cmh">Enter</span></button><div class="cmdiv"></div><label class="cmlbl" for="grppat">Auto-file sessions</label><input id="grppat" class="newtag" maxlength="80" value="'+esc(groupPatternOf(g))+'" placeholder="loom-research-*" aria-label="Auto-file sessions"/><div class="cmdiv"></div><button type="button" class="cmi danger" data-grpdel="1"><span>'+(ctxState&&ctxState.armDel?'Click again to delete':'Delete group')+'</span><span class="cmh">chats stay</span></button>';}
 function grpPost(url,body){return fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json());}
 function grpDone(j,fix){if(!j.ok){toast(j.detail||'failed','#8a2b2e');return false;}if(j.groups)DATA.groups=j.groups;if(fix)fix(j);render();if(ctxState&&!ctxState.grp)renderCtx();setTimeout(refresh,300);return true;}
 function setChatGroupTo(c0,id){const c=currentChat(c0),k=chatKey(c),h=holdChatGroup(k,id);const x0=DATA.chats.find(v=>chatKey(v)===k);if(x0){x0.group=id?((DATA.groups||[]).find(g=>g.id===id)||x0.group):null;render();}
@@ -1930,6 +1952,7 @@ function createGroupFor(c0,name){const c=currentChat(c0);name=name.trim();if(!na
   grpPost('/api/groups',{name,session:c.session_id,agent:c.agent}).then(j=>{if(grpDone(j,j=>{const x=DATA.chats.find(v=>v.agent===c.agent&&v.session_id===c.session_id);if(x)x.group=j.group;}))closeCtx();}).catch(()=>toast('server off','#8a2b2e'));}
 function openGroupCtx(g,x,y){closeArm='';ctxState={c:null,x,y,anchor:null,only:'',grp:g,armDel:false};renderCtx();const i=$('#grpname');if(i){i.focus();i.select();}}
 function renameGroupTo(g,name){name=name.trim();if(!name||name===g.name){closeCtx();return;}grpPost('/api/groups/rename',{id:g.id,name}).then(j=>{if(grpDone(j,()=>{}))closeCtx();}).catch(()=>toast('server off','#8a2b2e'));}
+function setGroupPatternTo(g,pattern){pattern=pattern.trim();if(pattern===groupPatternOf(g)){closeCtx();return;}grpPost('/api/groups/pattern',{id:g.id,pattern}).then(j=>{if(grpDone(j,()=>{}))closeCtx();}).catch(()=>toast('server off','#8a2b2e'));}
 function deleteGroupNow(g){grpPost('/api/groups/delete',{id:g.id}).then(j=>{if(grpDone(j,()=>{DATA.chats.forEach(x=>{if(x.group&&x.group.id===g.id)x.group=null;});const i=collapsed.indexOf('ugrp:'+g.id);if(i>=0){collapsed.splice(i,1);lsSet('loom.grpCollapsed',JSON.stringify(collapsed));}}))closeCtx();}).catch(()=>toast('server off','#8a2b2e'));}
 function closeCtx(){ctxState=null;closeArm='';const m=$('#ctx');if(m){m.hidden=true;m.innerHTML='';}}
 function renderCtx(){const m=$('#ctx');if(!ctxState){m.hidden=true;m.innerHTML='';return;}
@@ -1958,7 +1981,7 @@ function wireMain(){
   $('#ctx').addEventListener('click',e=>{const b=e.target.closest('.cmi,.skrow');if(!b||b.classList.contains('dis')||!ctxState)return;
     if(ctxState.grp){if(b.dataset.grprename){const i=$('#grpname');renameGroupTo(ctxState.grp,i?i.value:'');}else if(b.dataset.grpdel){if(!ctxState.armDel){ctxState.armDel=true;renderCtx();return;}deleteGroupNow(ctxState.grp);}return;}
     if(b.dataset.grp!==undefined){setChatGroupTo(ctxState.c,b.dataset.grp==='none'?null:Number(b.dataset.grp));return;}if(b.dataset.tag!==undefined){toggleTag(ctxState.c,b.dataset.tag);return;}if(b.classList.contains('skrow')){const t=slackThreadsOf(currentChat(ctxState.c))[Number(b.dataset.i)];closeCtx();if(t)slackPost(t);return;}runAction(b.dataset.k,ctxState.c);});
-  $('#ctx').addEventListener('keydown',e=>{if(e.target.id==='newgrp'&&e.key==='Enter'&&ctxState){e.preventDefault();createGroupFor(ctxState.c,e.target.value);return;}if(e.target.id==='grpname'&&e.key==='Enter'&&ctxState&&ctxState.grp){e.preventDefault();renameGroupTo(ctxState.grp,e.target.value);return;}if(e.target.id==='newtag'&&e.key==='Enter'&&ctxState){e.preventDefault();createTagFor(ctxState.c,e.target.value);}});
+  $('#ctx').addEventListener('keydown',e=>{if(e.target.id==='newgrp'&&e.key==='Enter'&&ctxState){e.preventDefault();createGroupFor(ctxState.c,e.target.value);return;}if(e.target.id==='grpname'&&e.key==='Enter'&&ctxState&&ctxState.grp){e.preventDefault();renameGroupTo(ctxState.grp,e.target.value);return;}if(e.target.id==='grppat'&&e.key==='Enter'&&ctxState&&ctxState.grp){e.preventDefault();setGroupPatternTo(ctxState.grp,e.target.value);return;}if(e.target.id==='newtag'&&e.key==='Enter'&&ctxState){e.preventDefault();createTagFor(ctxState.c,e.target.value);}});
   wireTagFilter();
   document.addEventListener('mousedown',e=>{if(ctxState&&!e.target.closest('#ctx'))closeCtx();});
   window.addEventListener('blur',closeCtx);window.addEventListener('resize',closeCtx);
@@ -2129,7 +2152,7 @@ $('#tbcancel').onclick=closeTermBox;$('#tbgo').onclick=createTermSession;
 $('#termbox').addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();closeTermBox();}else if(e.key==='Enter'){e.preventDefault();createTermSession();}});
 loadTerminals();setInterval(visOnly(loadTerminals),5000);
 var lastRenderAt=0;
-function dataSig(){return DATA.defaultAgent+'##'+(DATA.groups||[]).map(g=>g.id+g.name).join(',')+'##'+DATA.chats.map(c=>chatKey(c)+':'+(c.state||'')+':'+(c.summary_pending?'p':'')+':'+(c.saved?'s':'')+':'+(c.tags||[]).join(',')+':'+(c.group?c.group.id:'')).sort().join('|')+'##'+Object.keys(DATA.live).sort().map(k=>k+(DATA.live[k].working?'⚡':'')).join(',')+'##'+(DATA.slackOwners||[]).slice().sort().join(',')+JSON.stringify(DATA.slackCounts||{})+'##'+(DATA.slackStarts||[]).map(x=>x.key+'@'+x.at).join(',')+'##'+(DATA.drafts||[]).map(x=>x.id+(x.stale?'~':'')).join(',')+'##'+(DATA.parked||[]).map(x=>x.session_id+x.state+x.label).join(',')+'##'+(DATA.launches||[]).map(x=>x.id+(x.status||'')).join(',')+'##'+pipeSig()+'##'+shipSig()+'##'+JSON.stringify(DATA.gitMarks||{})+'##'+JSON.stringify(DATA.orch||null)+'##'+JSON.stringify(DATA.tags||[])+JSON.stringify(DATA.groups||[])+'##'+JSON.stringify(DATA.testLinks||{})+'##'+JSON.stringify(DATA.actions||{})+'##'+(DATA.standing||[]).map(x=>x.watcher_id+'='+chatKey(x.chat)+':'+(x.chat.state||'')+':'+(x.chat.title||'')).join(',');}
+function dataSig(){return DATA.defaultAgent+'##'+(DATA.groups||[]).map(g=>g.id+g.name+'~'+(g.session_pattern||'')).join(',')+'##'+DATA.chats.map(c=>chatKey(c)+':'+(c.state||'')+':'+(c.summary_pending?'p':'')+':'+(c.saved?'s':'')+':'+(c.tags||[]).join(',')+':'+(c.group?c.group.id:'')).sort().join('|')+'##'+Object.keys(DATA.live).sort().map(k=>k+(DATA.live[k].working?'⚡':'')).join(',')+'##'+(DATA.slackOwners||[]).slice().sort().join(',')+JSON.stringify(DATA.slackCounts||{})+'##'+(DATA.slackStarts||[]).map(x=>x.key+'@'+x.at).join(',')+'##'+(DATA.drafts||[]).map(x=>x.id+(x.stale?'~':'')).join(',')+'##'+(DATA.parked||[]).map(x=>x.session_id+x.state+x.label).join(',')+'##'+(DATA.launches||[]).map(x=>x.id+(x.status||'')).join(',')+'##'+pipeSig()+'##'+shipSig()+'##'+JSON.stringify(DATA.gitMarks||{})+'##'+JSON.stringify(DATA.orch||null)+'##'+JSON.stringify(DATA.tags||[])+JSON.stringify(DATA.groups||[])+'##'+JSON.stringify(DATA.testLinks||{})+'##'+JSON.stringify(DATA.actions||{})+'##'+(DATA.standing||[]).map(x=>x.watcher_id+'='+chatKey(x.chat)+':'+(x.chat.state||'')+':'+(x.chat.title||'')).join(',');}
 function syncDefaultAgent(){$('#default-agent').value=DATA.defaultAgent;agentMenuSync();}
 // The board poll sends back the last ETag; an unchanged board is a bodiless 304 and nothing is re-processed.
 // Any write the page makes (POST etc.) drops the ETag, so local optimistic edits are always reconciled by a full reply.
