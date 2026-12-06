@@ -442,7 +442,7 @@ function stopReading() {
   if (!R) return;
   var r = R; R = null;
   if (AUD) { AUD.onended = null; AUD.onerror = null; try { AUD.pause(); } catch (e) {} }
-  if (r.node) r.node.classList.remove('reading');
+  if (r.node) r.node.classList.remove('reading', 'wait');
   r.pill.remove();
 }
 function failReading(r, msg) {
@@ -452,6 +452,7 @@ function failReading(r, msg) {
 }
 function playReading(r) {
   r.blocked = false;
+  if (r.node) r.node.classList.remove('wait');
   r.label.textContent = 'Reading aloud';
   AUD.muted = false;
   var p = AUD.play();
@@ -468,7 +469,7 @@ function readAloud(text, node) {
   r.pill.appendChild(btn('readstop', 'Stop', function (e) { e.stopPropagation(); stopReading(); }, 'Stop reading'));
   r.pill.addEventListener('click', function () { if (R === r && r.ready && r.blocked) playReading(r); });
   document.body.appendChild(r.pill);
-  if (r.node) r.node.classList.add('reading');
+  if (r.node) r.node.classList.add('reading', 'wait');
   playPart(r, 0);
 }
 // The Mac speaks a message a few sentences at a time: each part is asked for once, and the one
@@ -530,8 +531,14 @@ export const VOICE_CSS = String.raw`
   padding:8px 8px 8px 16px; border-radius:999px; font:500 14px/1.2 inherit; background:var(--toast, #2b3040); color:#fff; box-shadow:0 6px 24px rgba(0,0,0,.3); }
 .readpill span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 /* The hold before a read: the held message fills with colour from the left over the hold's 1.2 s. */
-.m-asst.holding { background-image:linear-gradient(to right, color-mix(in srgb, var(--accent, #7aa8ff) 22%, transparent), color-mix(in srgb, var(--accent, #7aa8ff) 22%, transparent)); background-repeat:no-repeat; background-size:0% 100%; }
-.m-asst.holding.fill { background-size:100% 100%; transition:background-size 1200ms linear; }
+.m-asst { position:relative; overflow:hidden; }
+.m-asst::after { content:''; position:absolute; inset:0; pointer-events:none; background:var(--accent, #7aa8ff); opacity:.2; transform:scaleX(0); transform-origin:left center; will-change:transform; }
+.m-asst.holding.fill::after { transform:scaleX(1); transition:transform 1200ms linear; }
+/* The tint stays once the hold completes: breathing while the voice is fetched, steady and lighter while it reads. */
+.m-asst.reading::after { transform:scaleX(1); opacity:.12; transition:opacity .3s; }
+.m-asst.reading.wait::after { opacity:.2; animation:readwait 1s ease-in-out infinite alternate; }
+@keyframes readwait { from { opacity:.2; } to { opacity:.1; } }
+@media (prefers-reduced-motion: reduce) { .m-asst.reading.wait::after { animation:none; } }
 .readstop { border:0; border-radius:999px; padding:8px 14px; font:600 13px/1 inherit; background:rgba(255,255,255,.16); color:#fff; }
 .talk { position:fixed; inset:0; z-index:60; display:flex; flex-direction:column; background:var(--bg, #0d0f15); color:var(--text, #e8eaf0);
   padding:calc(env(safe-area-inset-top) + 10px) 16px calc(env(safe-area-inset-bottom) + 12px); }

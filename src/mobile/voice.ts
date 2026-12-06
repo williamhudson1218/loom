@@ -34,7 +34,7 @@ export const VOICE = {
   readChars: 12_000,
   /** A read-aloud part: short enough to synthesize in a second or two. The first is shorter still, so the voice starts sooner. */
   partChars: 320,
-  firstPartChars: 160,
+  firstPartChars: 90,
   kokoroIdleMs: 15 * 60_000,
   kokoroVoice: 'af_heart',
 };

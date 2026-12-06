@@ -1222,25 +1222,40 @@ function detailScreen(r) {
   scroller.addEventListener('touchmove', function (e) { if (kbY !== null && e.touches[0] && Math.abs(e.touches[0].clientY - kbY) > 12) { kbY = null; ta.blur(); } }, { passive: true });
   scroller.addEventListener('touchend', function () { if (kbY !== null) { kbY = null; ta.blur(); } }, { passive: true });
   // Hold an agent message for a second and a half to hear it (voiceapp.ts readAloud). Nothing plays
-  // on a shorter hold: after a moment the message starts filling with colour from the left (CSS
-  // .holding.fill, 1.2 s, which must equal RD_HOLD - RD_SHOW) and the Mac starts making the first part of the voice, so it is ready
-  // when the fill completes and the read begins. Lifting or moving the finger first cancels.
-  var rd = null, RD_SHOW = 300, RD_HOLD = 1500;
-  function rdCancel() { if (rd) { clearTimeout(rd.timer); rd.el.classList.remove('holding', 'fill'); rd = null; } }
+  // on a shorter hold. The Mac starts making the first part of the voice almost at once (RD_PREP),
+  // so it is ready when the hold completes; after a moment the message starts filling with colour
+  // from the left (CSS .holding.fill, 1.2 s, which must equal RD_HOLD - RD_SHOW). A tick is felt as
+  // the fill starts and again as it completes, and the tint stays on while the message is read.
+  // Lifting or moving the finger first cancels.
+  var rd = null, RD_PREP = 120, RD_SHOW = 300, RD_HOLD = 1500;
+  // A short tick: vibration where the browser has it; on iOS, which has none, flipping a hidden
+  // switch control gives the system's own tick.
+  function tick() {
+    try {
+      if (navigator.vibrate) { navigator.vibrate(10); return; }
+      var l = document.createElement('label'), i = document.createElement('input');
+      i.type = 'checkbox'; i.setAttribute('switch', ''); l.style.cssText = 'position:fixed;left:-99px;top:0;opacity:0;pointer-events:none';
+      l.appendChild(i); document.body.appendChild(l); l.click(); l.remove();
+    } catch (e) {}
+  }
+  function rdCancel() { if (rd) { clearTimeout(rd.timer); clearTimeout(rd.prep); rd.el.classList.remove('holding', 'fill'); rd = null; } }
   scroller.addEventListener('touchstart', function (e) {
     rdCancel();
     var el = e.touches.length === 1 && e.target && e.target.closest ? e.target.closest('.m-asst') : null;
     if (!el || !el._text || !window.LoomTalk || !window.LoomTalk.read) return;
-    var d = rd = { el: el, x: e.touches[0].clientX, y: e.touches[0].clientY, armed: false, timer: 0 };
+    var d = rd = { el: el, x: e.touches[0].clientX, y: e.touches[0].clientY, armed: false, timer: 0, prep: 0 };
+    d.prep = setTimeout(function () { if (rd === d) window.LoomTalk.prepare(el._text); }, RD_PREP);
     d.timer = setTimeout(function () {
       if (rd !== d) return;
       el.classList.add('holding');
       requestAnimationFrame(function () { requestAnimationFrame(function () { if (rd === d) el.classList.add('fill'); }); });
-      window.LoomTalk.prepare(el._text);
+      tick();
       d.timer = setTimeout(function () {
         if (rd !== d) return;
-        el.classList.remove('holding', 'fill'); d.armed = true;
+        d.armed = true;
         window.LoomTalk.read(el._text, el);
+        el.classList.remove('holding', 'fill');
+        tick();
       }, RD_HOLD - RD_SHOW);
     }, RD_SHOW);
   }, { passive: true });
