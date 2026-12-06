@@ -23,6 +23,7 @@ import { voicePaths, voiceStatus, whisperBin, WHISPER_MODEL, KOKORO_FILES, type 
 //   POST /m/api/voice/transcribe        WAV bytes (10 MB max) -> { text }
 //   GET  /m/api/voice/turn?key=         { working, at_prompt, since_user, last_user, can_reply, live_status }
 //   POST /m/api/voice/summary {key}     { text, audio: id | null }
+//   POST /m/api/voice/say {text}        { audio: id }   (hold a message on the phone to hear it)
 //   GET  /m/api/voice/audio?id=         the audio (device auth, pruned after 15 min)
 
 export const VOICE = {
@@ -30,6 +31,7 @@ export const VOICE = {
   audioTtlMs: 15 * 60_000,
   summaryTimeoutMs: 45_000,
   turnChars: 9_000,
+  readChars: 5_000,
   kokoroIdleMs: 15 * 60_000,
   kokoroVoice: 'af_heart',
 };
@@ -303,6 +305,28 @@ export function speakable(s: string): string {
   ).slice(0, 600);
 }
 
+/**
+ * A whole message for the ear (the phone's hold-to-read). Unlike speakable, nothing is
+ * cut to a summary's length: code blocks are named rather than read, links keep their
+ * words, and a line break becomes a pause.
+ */
+export function readable(s: string): string {
+  const t = s
+    .replace(/```[\s\S]*?```/g, '\nA code block.\n')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/https?:\/\/\S+/g, 'a link')
+    .replace(/(^|\s)(~|\.{1,2})?\/[\w.@-]+(\/[\w.@-]+)+/g, '$1a file')
+    .replace(/^\s*[-=|: ]{3,}\s*$/gm, '')
+    .replace(/[*_#>|]+/g, ' ')
+    .split('\n')
+    .map((l) => l.replace(/^\s*[-•]\s+/, '').trim())
+    .filter(Boolean)
+    .map((l) => (/[.!?:;,]$/.test(l) ? l : l + '.'))
+    .join(' ');
+  return flat(t).slice(0, VOICE.readChars);
+}
+
 /** A short reply the agent already wrote for a person (no code, links, paths or markdown) can be spoken as it is. */
 export function alreadySpeakable(turn: MobileMsg[]): string {
   const text = turn.filter((m) => m.role === 'assistant').map((m) => m.text.trim()).join(' ').trim();
@@ -507,6 +531,21 @@ async function summary(ctx: RouteCtx): Promise<void> {
   ctx.json(200, { ok: true, ...(await summarize(c)) });
 }
 
+/** Read one message aloud: the text the phone already shows, cleaned for the ear. */
+async function sayText(ctx: RouteCtx): Promise<void> {
+  me(ctx);
+  const b = await ctx.body();
+  const text = readable(typeof b?.text === 'string' ? b.text : '');
+  if (!text) return ctx.json(400, { ok: false, detail: 'Nothing to read' });
+  pruneAudio(deps.audioDir());
+  try {
+    ctx.json(200, { ok: true, audio: (await deps.speak(text)).id });
+  } catch (e) {
+    console.error('[loom] voice: could not read a message aloud:', (e as Error).message);
+    ctx.json(500, { ok: false, detail: 'The voice failed on your Mac' });
+  }
+}
+
 const AUDIO_ID = /^[0-9a-f]{32}$/;
 
 export function pruneAudio(dir: string, now = Date.now()): void {
@@ -568,5 +607,6 @@ export const VOICE_ROUTES: RouteDef[] = [
   dv('POST', '/m/api/voice/transcribe', transcribe),
   dv('GET', '/m/api/voice/turn', getTurn),
   dv('POST', '/m/api/voice/summary', summary),
+  dv('POST', '/m/api/voice/say', sayText),
   dv('GET', '/m/api/voice/audio', getAudio),
 ];

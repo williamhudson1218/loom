@@ -9,7 +9,7 @@ import type { MobileChat, MobileMsg } from '../src/mobile/api.ts';
 import type { LiveLoc } from '../src/dashboard.ts';
 import type { RouteCtx } from '../src/routes/index.ts';
 import {
-  VOICE_ROUTES, VOICE, alreadySpeakable, buildSummaryAsk, checkWav, cleanTranscript, fallbackSummary, pruneAudio, resetVoiceForTests, setVoiceDeps, speakable, turnSince, turnText,
+  VOICE_ROUTES, VOICE, alreadySpeakable, buildSummaryAsk, checkWav, cleanTranscript, fallbackSummary, pruneAudio, readable, resetVoiceForTests, setVoiceDeps, speakable, turnSince, turnText,
   type VoiceDeps,
 } from '../src/mobile/voice.ts';
 import { KOKORO_FILES, WHISPER_MODEL, installJob, silentWav, resetInstallJob, setVoiceDir, startVoiceInstall, voicePaths, voiceStatus, type InstallDeps } from '../src/mobile/voice-setup.ts';
@@ -321,6 +321,17 @@ describe('voice routes', () => {
     const r = await post('/m/api/voice/summary', { key: 'claude:s1' });
     expect(asks[0]).toContain('Do you want to proceed?');
     expect(r.body.text).toBe('Fixed. It is waiting for your permission to continue.');
+  });
+
+  it('reads a whole message aloud: cleaned for the ear, not summarized', async () => {
+    spoken.length = 0;
+    const r = await post('/m/api/voice/say', { text: '## Done\n\n- Fixed `parse()` in ~/dev/app/api.ts\n- See [the PR](https://example.com/pr/1)\n\n```ts\nconst a = 1;\n```\nShip it?' });
+    expect(r.body).toEqual({ ok: true, audio: 'ab'.repeat(16) });
+    expect(spoken).toEqual(['Done. Fixed parse() in a file. See the PR. A code block. Ship it?']);
+    expect(asks).toHaveLength(0);
+    expect((await post('/m/api/voice/say', { text: '  ' })).status).toBe(400);
+    expect((await post('/m/api/voice/say', {})).status).toBe(400);
+    expect(readable('x'.repeat(9000))).toHaveLength(VOICE.readChars);
   });
 
   it('serves the audio whole and by range, and nothing else', async () => {

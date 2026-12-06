@@ -1143,6 +1143,20 @@ function detailScreen(r) {
   scroller.addEventListener('touchstart', function (e) { kbY = document.activeElement === ta && e.touches[0] ? e.touches[0].clientY : null; }, { passive: true });
   scroller.addEventListener('touchmove', function (e) { if (kbY !== null && e.touches[0] && Math.abs(e.touches[0].clientY - kbY) > 12) { kbY = null; ta.blur(); } }, { passive: true });
   scroller.addEventListener('touchend', function () { if (kbY !== null) { kbY = null; ta.blur(); } }, { passive: true });
+  // Hold an agent message to hear it (voiceapp.ts readAloud). The hold starts the request; letting
+  // go is the gesture iOS wants before audio may play, so the audio element is unlocked there.
+  var rd = null;
+  function rdCancel() { if (rd) { clearTimeout(rd.timer); rd = null; } }
+  scroller.addEventListener('touchstart', function (e) {
+    rdCancel();
+    var el = e.touches.length === 1 && e.target && e.target.closest ? e.target.closest('.m-asst') : null;
+    if (!el || !el._text || !window.LoomTalk || !window.LoomTalk.read) return;
+    rd = { x: e.touches[0].clientX, y: e.touches[0].clientY, armed: false, timer: setTimeout(function () { if (!rd) return; rd.armed = true; window.LoomTalk.read(el._text, el); }, 500) };
+  }, { passive: true });
+  scroller.addEventListener('touchmove', function (e) { if (rd && !rd.armed && e.touches[0] && Math.abs(e.touches[0].clientX - rd.x) + Math.abs(e.touches[0].clientY - rd.y) > 10) rdCancel(); }, { passive: true });
+  scroller.addEventListener('touchend', function () { if (rd && rd.armed) window.LoomTalk.unlock(); rdCancel(); }, { passive: true });
+  scroller.addEventListener('touchcancel', rdCancel, { passive: true });
+  scroller.addEventListener('contextmenu', function (e) { if (e.target && e.target.closest && e.target.closest('.m-asst')) e.preventDefault(); });
   function touchEnd() { touching = false; lastScrollAt = Date.now(); scheduleIdle(); }
   scroller.addEventListener('touchend', touchEnd, { passive: true });
   scroller.addEventListener('touchcancel', touchEnd, { passive: true });
@@ -1226,7 +1240,9 @@ function detailScreen(r) {
     if (m.role === 'thinking') return thinkingRow(m.text);
     if (m.role === 'event') return h('div', { class: 'm-event', role: 'separator' }, h('span', { text: m.text }));
     if (m.role === 'tool') return h('div', { class: 'm-tool' }, h('span', { 'aria-hidden': 'true', text: '▸' }), h('span', { text: m.text }));
-    return h('div', { class: 'm-asst md' }, mdView(m.text));
+    var a = h('div', { class: 'm-asst md' }, mdView(m.text));
+    a._text = m.text; // what a hold reads aloud
+    return a;
   }
   function paintMsgs(msgs) {
     var keys = msgs.map(msgKey);
@@ -1487,7 +1503,7 @@ function detailScreen(r) {
   });
   paintHead(); paintEnabled(); grow(); paintCompose();
   var p = poll(function () { if (liveOn || Date.now() - lastLoad >= 2900) load(); }, 1500);
-  return { stop: function () { alive = false; if (dict) { dict.cancel(); dict = null; } p.stop(); sentQ.forEach(dropSent); sentQ = []; kit.stop(); if (window.LoomTalk) window.LoomTalk.close(); } };
+  return { stop: function () { alive = false; if (dict) { dict.cancel(); dict = null; } p.stop(); sentQ.forEach(dropSent); sentQ = []; kit.stop(); rdCancel(); if (window.LoomTalk) { window.LoomTalk.stopReading(); window.LoomTalk.close(); } } };
 }
 
 // ---- drafts: the card and its sheets, shared by the Outbox tab and a chat's dock -------

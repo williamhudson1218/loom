@@ -103,6 +103,7 @@ function savePtt(on) { try { localStorage.setItem('loom.talk.ptt', on ? '1' : '0
 
 function open(opts) {
   if (T) close();
+  stopReading();
   unlockAudio();
   var t = T = { key: opts.key, name: opts.name || 'session', state: '', alive: true, log: [], poll: 0, timers: [], mic: null, ctx: null, node: null, lock: null, sent: '', seenWorking: false, idleStreak: 0, sentAt: 0, onClose: opts.onClose, muted: false, ptt: pttPref(), held: false };
   try { var AC = window.AudioContext || window.webkitAudioContext; t.ctx = new AC(); if (t.ctx.resume) t.ctx.resume(); } catch (e) { t.ctx = null; }
@@ -430,11 +431,64 @@ function dictate(opts) {
   return api;
 }
 
-window.LoomTalk = { open: open, close: close, dictate: dictate, _wav: wavBlob, _resample: resample, _earcon: earcon };
+// ---- read one message aloud ------------------------------------------------------------
+// The chat screen calls read() when an agent message has been held, and unlock() from the
+// touchend that follows: iOS only lets an audio element play once a gesture has touched it,
+// and the audio itself arrives seconds later. If playback is refused anyway, the pill turns
+// into the tap that starts it.
+var R = null;
+function stopReading() {
+  if (!R) return;
+  var r = R; R = null;
+  if (AUD) { AUD.onended = null; AUD.onerror = null; try { AUD.pause(); } catch (e) {} }
+  if (r.node) r.node.classList.remove('reading');
+  r.pill.remove();
+}
+function failReading(r, msg) {
+  if (R !== r) return;
+  r.label.textContent = msg;
+  setTimeout(function () { if (R === r) stopReading(); }, 2500);
+}
+function playReading(r) {
+  r.blocked = false;
+  r.label.textContent = 'Reading aloud';
+  var p = AUD.play();
+  if (p && p.catch) p.catch(function () { if (R === r) { r.blocked = true; r.label.textContent = 'Tap here to play'; } });
+}
+function readAloud(text, node) {
+  stopReading();
+  if (T) return;
+  var r = R = { node: node || null, blocked: false, ready: false };
+  r.pill = el('div', 'readpill'); r.pill.setAttribute('role', 'status');
+  r.label = el('span', '', 'Preparing the voice…');
+  r.pill.appendChild(r.label);
+  r.pill.appendChild(btn('readstop', 'Stop', function (e) { e.stopPropagation(); stopReading(); }, 'Stop reading'));
+  r.pill.addEventListener('click', function () { if (R === r && r.ready && r.blocked) playReading(r); });
+  document.body.appendChild(r.pill);
+  if (r.node) r.node.classList.add('reading');
+  req('/m/api/voice/say', { json: { text: String(text || '') } }).then(function (x) {
+    if (R !== r) return;
+    if (!x.ok || !x.json.audio) return failReading(r, why(x, 'Couldn’t read it'));
+    if (!AUD) unlockAudio();
+    AUD.onended = function () { if (R === r) stopReading(); };
+    AUD.onerror = function () { failReading(r, 'Couldn’t play the voice'); };
+    AUD.src = '/m/api/voice/audio?id=' + encodeURIComponent(x.json.audio);
+    r.ready = true;
+    playReading(r);
+  });
+}
+
+window.LoomTalk = { open: open, close: close, dictate: dictate, read: readAloud, stopReading: stopReading, unlock: unlockAudio, _wav: wavBlob, _resample: resample, _earcon: earcon };
 })();
 `;
 
 export const VOICE_CSS = String.raw`
+.m-asst { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+.m-asst.reading { border-color:var(--accent, #7aa8ff); }
+.readpill { position:fixed; z-index:55; left:50%; transform:translateX(-50%); top:calc(env(safe-area-inset-top) + 60px); max-width:calc(100vw - 32px); display:flex; align-items:center; gap:12px;
+  padding:8px 8px 8px 16px; border-radius:999px; font:500 14px/1.2 inherit; background:var(--toast, #2b3040); color:#fff; box-shadow:0 6px 24px rgba(0,0,0,.3); }
+.readpill span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.readstop { border:0; border-radius:999px; padding:8px 14px; font:600 13px/1 inherit; background:rgba(255,255,255,.16); color:#fff; }
 .talk { position:fixed; inset:0; z-index:60; display:flex; flex-direction:column; background:var(--bg, #0d0f15); color:var(--text, #e8eaf0);
   padding:calc(env(safe-area-inset-top) + 10px) 16px calc(env(safe-area-inset-bottom) + 12px); }
 .talktop { display:flex; align-items:center; gap:8px; }
