@@ -519,7 +519,11 @@ function newChatScreen() {
     list.forEach(function (p) { proj.appendChild(h('option', { value: p.path, text: p.name || p.path })); });
     proj.value = r.json.default || list[0].path;
   });
-  function grow() { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; }
+  // Empty and not being typed in, the box is one line (attach, text, buttons); otherwise the text
+  // takes the top and the buttons the row under it. The class goes on first: it changes the width.
+  function grow() { crow.classList.toggle('one', !ta.value && document.activeElement !== ta); ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; }
+  ta.addEventListener('focus', grow);
+  ta.addEventListener('blur', grow);
   ta.value = drafts[KEY] || '';
   ta.addEventListener('input', function () { drafts[KEY] = ta.value; grow(); });
   grow();
@@ -1249,7 +1253,11 @@ function detailScreen(r) {
   scroller.addEventListener('touchcancel', touchEnd, { passive: true });
 
   ta.value = drafts[key] || '';
-  function grow() { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; }
+  // Empty and not being typed in, the box is one line (attach, text, buttons); otherwise the text
+  // takes the top and the buttons the row under it. The class goes on first: it changes the width.
+  function grow() { crow.classList.toggle('one', !ta.value && document.activeElement !== ta); ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; }
+  ta.addEventListener('focus', grow);
+  ta.addEventListener('blur', grow);
   ta.addEventListener('input', function () { drafts[key] = ta.value; grow(); });
 
   // Photos: downscaled in the browser (2048 px long edge, JPEG), uploaded as soon as they are picked,

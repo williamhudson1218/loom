@@ -150,6 +150,9 @@ describe('phone shell', () => {
     expect(APP_CSS).toContain('.cacts { display: flex; align-items: center; gap: 6px; }');
     expect([...APP_JS.matchAll(/h\('div', \{ class: 'crow' \}, h\('div', \{ class: 'tbox' \}, ta\), h\('div', \{ class: 'cacts' \}, attachBtn, h\('span', \{ class: 'cgap' \}\), micBtn,/g)].length).toBe(2);
     expect(APP_CSS).not.toContain('.crow.sm');
+    // Empty and unfocused it is one line.
+    expect(APP_CSS).toContain('.crow.one .cacts { display: contents; }');
+    expect([...APP_JS.matchAll(/crow\.classList\.toggle\('one', !ta\.value && document\.activeElement !== ta\)/g)].length).toBe(2);
     expect(APP_JS).not.toContain('paintCompose');
   });
 

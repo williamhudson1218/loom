@@ -215,6 +215,12 @@ html.dragging, html.dragging body { overscroll-behavior: none; }
 .tbox { min-width: 0; position: relative; display: flex; }
 .cacts { display: flex; align-items: center; gap: 6px; }
 .cgap { flex: 1; }
+/* One line while empty and unfocused: the buttons join the text's row, attach first. */
+.crow.one { flex-direction: row; align-items: center; gap: 6px; padding: 6px; border-radius: 27px; }
+.crow.one .tbox { flex: 1; }
+.crow.one .cacts { display: contents; }
+.crow.one .cgap { display: none; }
+.crow.one .attachbtn { order: -1; }
 .stopbtn { flex: none; width: 40px; height: 40px; border-radius: 20px; display: flex; align-items: center; justify-content: center; background: var(--surface2); border: 0; color: var(--danger); }
 .sendbtn { flex: none; width: 40px; height: 40px; border-radius: 20px; border: 0; display: flex; align-items: center; justify-content: center; background: var(--text); color: var(--bg); }
 .sendbtn[disabled], .btn[disabled], .qbtn[disabled], .stopbtn[disabled] { opacity: .45; }
