@@ -8,6 +8,16 @@
 import { GROUPING_JS } from '../grouping.ts';
 import { SCROLLFOLLOW_JS } from './scrollfollow.ts';
 import { MDPARSE_JS } from './mdparse.ts';
+import { SLACKMD_JS } from '../slackmd.ts';
+import { BRAND_SVG } from '../brandicons.ts';
+
+// The desktop's Slack renderer and brand logos, spliced into the phone's script. Two changes keep
+// the phone's own rules (tests/mobileweb.test.ts): custom emoji images are off, since the page
+// loads nothing from another origin, and the logos lose their xmlns attribute, which inline SVG
+// does not need.
+const SLACKMD_PHONE = SLACKMD_JS.replace("cu.indexOf('https://')===0", 'false');
+if (SLACKMD_PHONE === SLACKMD_JS) throw new Error('slackmd.ts changed: the custom emoji image branch was not found');
+const BRAND_PHONE = 'var BRAND_ICON=' + JSON.stringify(Object.fromEntries(Object.entries(BRAND_SVG).map(([k, v]) => [k, v.replace(/ xmlns="[^"]*"/, '')]))) + ';\n';
 
 export const APP_JS =
   String.raw`
@@ -17,6 +27,8 @@ export const APP_JS =
   GROUPING_JS +
   SCROLLFOLLOW_JS +
   MDPARSE_JS +
+  SLACKMD_PHONE +
+  BRAND_PHONE +
   String.raw`
 
 var app = document.getElementById('app');
@@ -124,9 +136,6 @@ function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
 var ICONS = {
   chat: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-10.9 6.7L4 19.5l1.3-4.6A7.5 7.5 0 1 1 20 11.5z"></path></svg>',
   menu: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h10"></path></svg>',
-  mail: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="M3.5 7l8.5 6 8.5-6"></path></svg>',
-  slack: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 3L7 21M17 3l-2 18M4 9h17M3 15h17"></path></svg>',
-  pr: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"></circle><circle cx="6" cy="18" r="2.5"></circle><circle cx="18" cy="18" r="2.5"></circle><path d="M6 8.5v7M18 15.5V10a3 3 0 0 0-3-3h-3m2-2.5L11.5 7 14 9.5"></path></svg>',
   outbox: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13l3-8h12l3 8M3 13v6h18v-6M3 13h5l1.5 2.5h5L16 13h5"></path></svg>',
   settings: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg>',
   newchat: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"></rect><path d="M12 8v8M8 12h8"></path></svg>',
@@ -141,7 +150,33 @@ var ICONS = {
   image: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><circle cx="9" cy="10" r="1.6"></circle><path d="M21 16l-5-5-8 8"></path></svg>',
   share: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Share icon" style="vertical-align:-2px"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 002 2h10a2 2 0 002-2v-6"></path></svg>'
 };
-function icon(name) { var t = document.createElement('span'); t.className = 'ico'; t.innerHTML = ICONS[name]; return t; }
+// name: one of ICONS, or a brand logo (slack, gmail, github). Both are static strings of this script.
+function icon(name) { var t = document.createElement('span'); t.className = 'ico'; t.innerHTML = ICONS[name] || BRAND_ICON[name] || ''; return t; }
+// Markup from slkRender (escaped text inside a fixed set of tags) as elements. It is parsed inertly
+// and rebuilt from an allow-list, so nothing reaches the page that this function did not create:
+// only these tags, class names, a margin for list nesting, and links to http(s) or mailto.
+var SAFE_TAGS = { A: 1, B: 1, I: 1, S: 1, EM: 1, STRONG: 1, DEL: 1, CODE: 1, PRE: 1, BLOCKQUOTE: 1, BR: 1, DIV: 1, SPAN: 1 };
+function safeNodes(html) {
+  var doc = new DOMParser().parseFromString('<body>' + html, 'text/html'), f = document.createDocumentFragment();
+  (function walk(src, dst) {
+    Array.prototype.forEach.call(src.childNodes, function (n) {
+      if (n.nodeType === 3) { dst.appendChild(document.createTextNode(n.nodeValue)); return; }
+      if (n.nodeType !== 1) return;
+      if (!SAFE_TAGS[n.tagName]) { walk(n, dst); return; }
+      var e = document.createElement(n.tagName);
+      if (n.className) e.className = n.className;
+      if (n.tagName === 'A') {
+        var u = n.getAttribute('href') || '';
+        if (/^(https?:|mailto:)/i.test(u)) { e.setAttribute('href', u); e.setAttribute('target', '_blank'); e.setAttribute('rel', 'noopener noreferrer'); }
+      }
+      var ml = n.style ? n.style.marginLeft : '';
+      if (/^[0-9]+px$/.test(ml)) e.style.marginLeft = ml;
+      walk(n, e);
+      dst.appendChild(e);
+    });
+  })(doc.body, f);
+  return f;
+}
 function ls(k, v) {
   try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {}
   return null;
@@ -1183,22 +1218,24 @@ function detailScreen(r) {
   scroller.addEventListener('touchmove', function (e) { if (kbY !== null && e.touches[0] && Math.abs(e.touches[0].clientY - kbY) > 12) { kbY = null; ta.blur(); } }, { passive: true });
   scroller.addEventListener('touchend', function () { if (kbY !== null) { kbY = null; ta.blur(); } }, { passive: true });
   // Hold an agent message for three seconds to hear it (voiceapp.ts readAloud). Nothing plays on a
-  // shorter hold: after a moment a pill shows a bar filling, and lifting or moving the finger before
-  // it is full cancels. A full bar starts the request; letting go is the gesture iOS wants before
-  // audio may play, so the audio element is unlocked there.
+  // shorter hold: after a moment the message starts filling with colour from the left (CSS
+  // .holding.fill, 2.6 s) and the Mac starts making the first part of the voice, so it is ready
+  // when the fill completes and the read begins. Lifting or moving the finger first cancels.
   var rd = null, RD_SHOW = 400, RD_HOLD = 3000;
-  function rdCancel() { if (rd) { clearTimeout(rd.timer); if (rd.pill) rd.pill.remove(); rd = null; } }
+  function rdCancel() { if (rd) { clearTimeout(rd.timer); rd.el.classList.remove('holding', 'fill'); rd = null; } }
   scroller.addEventListener('touchstart', function (e) {
     rdCancel();
     var el = e.touches.length === 1 && e.target && e.target.closest ? e.target.closest('.m-asst') : null;
     if (!el || !el._text || !window.LoomTalk || !window.LoomTalk.read) return;
-    var d = rd = { x: e.touches[0].clientX, y: e.touches[0].clientY, armed: false, pill: null, timer: 0 };
+    var d = rd = { el: el, x: e.touches[0].clientX, y: e.touches[0].clientY, armed: false, timer: 0 };
     d.timer = setTimeout(function () {
       if (rd !== d) return;
-      d.pill = window.LoomTalk.holdPill(RD_HOLD - RD_SHOW);
+      el.classList.add('holding');
+      requestAnimationFrame(function () { requestAnimationFrame(function () { if (rd === d) el.classList.add('fill'); }); });
+      window.LoomTalk.prepare(el._text);
       d.timer = setTimeout(function () {
         if (rd !== d) return;
-        d.pill.remove(); d.pill = null; d.armed = true;
+        el.classList.remove('holding', 'fill'); d.armed = true;
         window.LoomTalk.read(el._text, el);
       }, RD_HOLD - RD_SHOW);
     }, RD_SHOW);
@@ -1399,6 +1436,7 @@ function detailScreen(r) {
       // A reply still in flight means the agent is (about to be) busy, whatever the board says yet.
       if (sentQ.some(function (q) { return q.sent; }) && sess.group !== 'working') sess = Object.assign({}, sess, { group: 'working', tail: '' });
       paintHead(); paintEnabled(); paintMsgs(lastMsgs); paintOpt(); paintLive(x.json.live_status);
+      takeSlackCtx(x.json);
       if (Array.isArray(x.json.drafts)) takeDrafts(x.json.drafts);
     });
   }
@@ -1552,7 +1590,27 @@ function detailScreen(r) {
 // ---- drafts: the card and its sheets, shared by the Outbox tab and a chat's dock -------
 var KIND = { thread: 'Thread', dm: 'DM', channel: 'Channel', email: 'Email', review: 'PR review' };
 // Slack, email or PR review: the small mark ahead of a draft's kind.
-function kindIcon(kind) { return icon(kind === 'email' ? 'mail' : kind === 'review' ? 'pr' : 'slack'); }
+// The app a draft goes out through, as its own logo (src/brandicons.ts).
+function appIcon(d) {
+  return h('span', { class: 'appico', role: 'img', 'aria-label': d.app === 'gmail' ? 'Gmail' : d.app === 'github' ? 'GitHub' : 'Slack' }, icon(d.app || 'slack'));
+}
+// Names and emoji for the Slack text in the drafts last loaded (the server sends only those mentioned).
+var OBSLK = { users: {}, channels: {}, emoji: {}, custom: {} };
+function takeSlackCtx(j) { var s = (j && j.slack) || {}; ['users', 'channels', 'emoji'].forEach(function (k) { Object.assign(OBSLK[k], s[k] || {}); }); }
+// A draft's text the way it will look where it lands: Slack's formatting for Slack (slkRender,
+// rebuilt as elements by safeNodes), GitHub markdown for a review, plain text for an email.
+function draftBody(d, m, cls) {
+  var el = h('div', { class: 'dtext ' + (cls || '') });
+  if (d.app === 'github') { el.classList.add('md'); el.appendChild(mdView(m)); }
+  else if (d.app === 'gmail') el.appendChild(linked(m));
+  else { el.classList.add('slk'); el.appendChild(safeNodes(slkRender(m, OBSLK))); }
+  return el;
+}
+function emailHead(d) {
+  var e = d.email; if (!e) return null;
+  var rows = [['From', e.from], ['To', (e.to || []).join(', ')], ['Cc', (e.cc || []).join(', ')]].filter(function (r) { return r[1]; });
+  return h('div', { class: 'emhead' }, rows.map(function (r) { return h('div', { class: 'emrow' }, h('b', { text: r[0] }), h('span', { text: r[1] })); }), h('div', { class: 'emsubj', text: e.subject || '(no subject)' }));
+}
 // Edits and undo-able discards are per draft, not per screen: an edit started in the chat shows in the Outbox too.
 var DEDITS = {}, DHIDDEN = {};
 // o.render(): repaint the host. o.reload(): fetch the drafts again. o.mini: the chat's dock (no "from", clamped text).
@@ -1587,15 +1645,20 @@ function draftKit(o) {
     } else if (o.mini) {
       var full = !!k.open[d.id];
       body = msgs.map(function (m) {
-        return h('p', { class: 'dtext' + (full ? '' : ' clamp'), on: { click: function (e) { if (e.target.closest('a')) return; k.open[d.id] = !full; o.render(); } } }, linked(m));
+        var b = draftBody(d, m, full ? '' : 'clamp');
+        b.addEventListener('click', function (e) { if (e.target.closest('a')) return; k.open[d.id] = !full; o.render(); });
+        return b;
       });
-    } else body = msgs.map(function (m) { return h('p', { class: 'dtext' }, linked(m)); });
+    } else body = msgs.map(function (m) { return draftBody(d, m); });
     var stale = d.stale ? h('div', { class: 'warnband' }, icon('warn'), h('span', { text: d.stale_note || 'There is new activity since this was drafted.' })) : null;
-    var top = h('div', { class: 'top' }, h('div', { class: 'l' }, h('span', { class: 'kindico', 'aria-hidden': 'true' }, kindIcon(d.kind)), h('span', { class: 'kind', text: KIND[d.kind] || d.kind || 'Draft' }), h('span', { class: 'where', text: d.where || '' })), h('span', { class: 'sage', text: ago(d.created_at) }));
-    var ctx = o.mini ? null : h('div', { class: 'ctx' }, d.ctx || '', openLink(d));
+    var top = h('div', { class: 'top' }, h('div', { class: 'l' }, appIcon(d), h('span', { class: 'kind', text: KIND[d.kind] || d.kind || 'Draft' }),
+      // Where it lands, as a link to the thread, channel, email or PR when there is one.
+      d.url ? h('a', { class: 'where lnk', href: d.url, target: '_blank', rel: 'noopener noreferrer', text: d.where || '' }) : h('span', { class: 'where', text: d.where || '' })), h('span', { class: 'sage', text: ago(d.created_at) }));
+    // An email shows its headers; a review its PR title. A Slack draft's place is the linked name above.
+    var ctx = o.mini ? null : d.email ? emailHead(d) : d.app === 'github' && d.ctx ? h('div', { class: 'ctx' }, d.ctx) : null;
     return h('article', { class: 'draft' + (o.mini ? ' mini' : '') }, top, ctx, stale, body,
       h('div', { class: 'actions' },
-        o.mini ? openLink(d) : null,
+        openLink(d),
         h('button', { class: 'btn ghost', text: 'Discard', on: { click: function () { k.discard(d); } } }),
         h('button', { class: 'btn', text: editing ? 'Done' : 'Edit', on: { click: function () { k.editing = editing ? null : d.id; o.render(); } } }),
         h('button', { class: 'btn pri', text: d.stale ? 'Review' : verbOf(d), on: { click: function () { k.review(d); } } })));
@@ -1688,7 +1751,7 @@ function closedRow(d) {
     h('span', { class: 'hfrom', text: d.from ? d.from : '' }),
     d.permalink ? h('a', { class: 'openlnk', href: d.permalink, target: '_blank', rel: 'noopener noreferrer', text: 'Open' }) : null);
   return h('article', { class: 'hrow' },
-    h('span', { class: 'kindico big', 'aria-hidden': 'true' }, kindIcon(d.kind)),
+    appIcon(d),
     h('div', { class: 'hbody' },
       h('div', { class: 'top' }, h('span', { class: 'where', text: d.where || KIND[d.kind] || 'Draft' }), h('span', { class: 'sage', text: (label ? label + ' · ' : '') + when })),
       d.text ? h('div', { class: 'htext', text: d.text }) : null,
@@ -1743,6 +1806,7 @@ function outboxScreen() {
     var seg0 = OB.seg;
     return api('/m/api/outbox' + (seg0 === 'pending' ? '' : '?status=' + seg0)).then(function (x) {
       if (!x.ok || !alive) return;
+      takeSlackCtx(x.json);
       var next = x.json.drafts || [];
       loaded[seg0] = true;
       if (seg0 === 'pending') {

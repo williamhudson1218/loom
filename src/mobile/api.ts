@@ -26,6 +26,8 @@ import { currentUpdateHost, updateApplyReply, updateCheckReply, updateStateReply
 import { searchArchive, type ArchiveResult } from '../findchat.ts';
 import { defaultRunner as defaultClaudeRunner, type ClaudeRunner } from '../analyzer.ts';
 import { getSetting } from '../settingsSchema.ts';
+import { getDirectory } from '../slackdir.ts';
+import { EMOJI_MAP } from '../emojimap.ts';
 import { STAY_AWAKE_CHOICES, restoreLidSleep, startStayAwake, stayAwakeStatus, stopStayAwake } from '../stayawake.ts';
 import { ARCHIVE_KEY, boardRowsFrom, modelOpts, resolveArchived, runSearch } from './search.ts';
 import { famFlatten, nestFamilies, type Families } from '../chattree.ts';
@@ -611,7 +613,7 @@ export function transcriptPage(agent: Agent, jsonlPath: string, o: { limit?: num
  *  the channel (slack.com/app_redirect opens it in the Slack app). Email drafts have none. */
 export function draftUrl(d: Draft): string | undefined {
   if (d.review && !d.messages?.length) return /^[\w.-]+\/[\w.-]+$/.test(d.review.repo) && Number.isInteger(Number(d.review.pr)) ? `https://github.com/${d.review.repo}/pull/${d.review.pr}` : undefined;
-  if (d.kind === 'email' || d.email) return undefined;
+  if (d.kind === 'email' || d.email) return d.email?.threadId && /^[0-9a-f]+$/i.test(d.email.threadId) ? `https://mail.google.com/mail/#all/${d.email.threadId}` : undefined;
   if (d.thread_url && /^https:\/\/[\w-]+\.slack\.com\//.test(d.thread_url)) return d.thread_url;
   if (d.channel && /^[CDG][A-Z0-9]+$/.test(d.channel)) return `https://slack.com/app_redirect?channel=${d.channel}`;
   return undefined;
@@ -631,11 +633,35 @@ function draftWhere(d: Draft): { where: string; ctx: string } {
   return { where: d.label || d.channel, ctx: d.thread_url ?? '' };
 }
 
+/** Which app a draft goes out through: the phone shows its icon. */
+export const draftApp = (d: Draft): 'slack' | 'gmail' | 'github' => (d.review && !d.messages?.length ? 'github' : d.kind === 'email' || d.email ? 'gmail' : 'slack');
+
+/**
+ * What the phone needs to draw Slack text the way Slack will (src/slackmd.ts): the names
+ * behind the user and channel ids, and the characters behind the emoji shortcodes, that
+ * these messages mention. Only those, so the whole workspace directory never leaves the Mac.
+ */
+export function slackCtxFor(texts: string[], dir: { users: Record<string, string>; channels: Record<string, string> } = getDirectory(), emoji: Record<string, string> = EMOJI_MAP) {
+  const out = { users: {} as Record<string, string>, channels: {} as Record<string, string>, emoji: {} as Record<string, string> };
+  for (const t of texts) {
+    for (const m of t.matchAll(/<@([UW][A-Z0-9]+)/g)) if (dir.users[m[1]]) out.users[m[1]] = dir.users[m[1]];
+    for (const m of t.matchAll(/<#([CG][A-Z0-9]+)/g)) if (dir.channels[m[1]]) out.channels[m[1]] = dir.channels[m[1]];
+    for (const m of t.matchAll(/:([a-z0-9_+-]+):/g)) if (emoji[m[1]]) out.emoji[m[1]] = emoji[m[1]];
+  }
+  return out;
+}
+
 function draftMessages(d: Draft): string[] {
   if (d.messages?.length) return d.messages;
   if (d.email) return [d.email.html ? d.email.body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : d.email.body];
   if (d.review) return [d.review.body, ...d.review.comments.map((c) => `${c.path}: ${c.body}`)].filter(Boolean);
   return [];
+}
+
+/** Tests: the Slack directory the outbox reads names from. */
+let slackDir: () => { users: Record<string, string>; channels: Record<string, string> } = () => getDirectory();
+export function setSlackDirForTests(f: typeof slackDir | null): void {
+  slackDir = f ?? (() => getDirectory());
 }
 
 export async function outboxPayload(drafts: Draft[], chats: MobileChat[], freshFor?: (d: Draft) => Promise<FreshItem[]>) {
@@ -656,6 +682,8 @@ export async function outboxPayload(drafts: Draft[], chats: MobileChat[], freshF
       return {
         id: d.id,
         kind: draftKind(d),
+        app: draftApp(d),
+        ...(d.email ? { email: { from: d.email.from || (d.email.account ? `${d.email.account} account` : ''), to: d.email.to, cc: d.email.cc ?? [], subject: d.email.subject } } : {}),
         where,
         ctx,
         from: names.get(d.session_id) ?? '',
@@ -671,7 +699,7 @@ export async function outboxPayload(drafts: Draft[], chats: MobileChat[], freshF
   );
   // Newest first. created_at is local 'YYYY-MM-DDTHH:MM:SS', so string order is time order.
   rows.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
-  return { drafts: rows };
+  return { drafts: rows, slack: slackCtxFor(rows.filter((r) => r.app === 'slack').flatMap((r) => r.messages), slackDir()) };
 }
 
 /** Outbox list sizes: a closed list returns the newest this many by closed_at. */
@@ -698,6 +726,7 @@ export function closedPayload(all: Draft[], status: 'sent' | 'discarded', chats:
       return {
         id: d.id,
         kind: draftKind(d),
+        app: draftApp(d),
         where,
         text,
         from: names.get(d.session_id) ?? '',
@@ -899,13 +928,13 @@ async function getSession(ctx: RouteCtx): Promise<void> {
   if (!c) return ctx.json(404, { ok: false, detail: 'no such live chat' });
   const can = c.agent === 'claude' && isClaudeCommand(paneCommand(c.live.pane_id));
   const mine = deps.drafts().filter((d) => d.session_id === c.session_id);
-  const { drafts } = await outboxPayload(mine, deps.chats(), deps.fresh);
+  const { drafts, slack } = await outboxPayload(mine, deps.chats(), deps.fresh);
   const live_status = can ? paneLiveStatus(deps.tmux, c.live.pane_id) : null;
   const row = sessionRow(c, deps.tail(c), paneTopics(deps.tmux), mine.length);
   const session = live_status && row.group !== 'working' && !c.parked && !c.saved ? { ...row, group: 'working' as const, tail: '' } : row;
   const fromQ = ctx.url.searchParams.get('from');
   const page = transcriptPage(c.agent, c.jsonl_path, fromQ !== null && /^\d+$/.test(fromQ) ? { from: Number(fromQ) } : {});
-  ctx.json(200, { session, messages: page.messages, start: page.start, total: page.total, can_reply: can, drafts, live_status });
+  ctx.json(200, { session, messages: page.messages, start: page.start, total: page.total, can_reply: can, drafts, slack, live_status });
 }
 
 /** A chat that is not on the board, opened read-only from its transcript (found by session id, never by a path from the phone). */

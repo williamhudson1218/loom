@@ -7,7 +7,7 @@ import { CODE_ALPHABET, CODE_TTL_MS, DeviceStore, PENDING_TTL_MS, cleanName, dev
 import { encryptPayload, generateVapidKeys, loadVapidKeys, sendPush, validSubscription, vapidAuthorization } from '../src/mobile/webpush.ts';
 import { applyServe, clearLeftoverServe, serveIsLoomOnly, tailscaleStatus, type TailscaleDeps } from '../src/mobile/tailscale.ts';
 import { DraftWatch, PushDispatcher, chatEventPush, inPushQuiet, parseHidIdle, type PushDeps } from '../src/mobile/push-triggers.ts';
-import { draftKind, draftUrl, statusOf, isStaleAge, paneTopics, isClaudeCommand, mobileTranscript, transcriptPage, outboxPayload, sessionsPayload, toolLine, type MobileChat } from '../src/mobile/api.ts';
+import { draftKind, draftUrl, statusOf, isStaleAge, paneTopics, isClaudeCommand, mobileTranscript, transcriptPage, outboxPayload, sessionsPayload, setSlackDirForTests, toolLine, type MobileChat } from '../src/mobile/api.ts';
 import type { Device } from '../src/mobile/devices.ts';
 import type { Draft } from '../src/outbox.ts';
 
@@ -507,6 +507,32 @@ describe('outboxPayload order', () => {
   });
 });
 
+describe('outbox as the phone draws it', () => {
+  const base = { id: 'd', session_id: 's', channel: 'C1ABC', messages: ['x'], status: 'pending', created_at: '2026-11-26T09:00:00' } as Draft;
+  it('names the app, sends an email\'s headers and thread link, and only the Slack names the drafts mention', async () => {
+    setSlackDirForTests(() => ({ users: { U1: 'sam', U2: 'unmentioned' }, channels: { C9: 'filings', C8: 'other' } }));
+    try {
+      const out = await outboxPayload(
+        [
+          { ...base, id: 'a', messages: ['hey <@U1> see <#C9|filings> :tada: :not_an_emoji:'] },
+          { ...base, id: 'b', channel: '', messages: [], kind: 'email', email: { to: ['a@example.com'], cc: ['c@example.com'], subject: 'Hello', body: 'Body <@U2>', threadId: '18c2ab' } } as unknown as Draft,
+          { ...base, id: 'c', channel: '', messages: [], review: { repo: 'acme/app', pr: 12, commit_id: 'c', event: 'COMMENT', body: 'LGTM', comments: [] } } as unknown as Draft,
+        ],
+        [],
+      );
+      const by = Object.fromEntries(out.drafts.map((d) => [d.id, d]));
+      expect([by.a.app, by.b.app, by.c.app]).toEqual(['slack', 'gmail', 'github']);
+      expect(by.b.email).toEqual({ from: '', to: ['a@example.com'], cc: ['c@example.com'], subject: 'Hello' });
+      expect(by.b.url).toBe('https://mail.google.com/mail/#all/18c2ab');
+      expect(out.slack.users).toEqual({ U1: 'sam' });
+      expect(out.slack.channels).toEqual({ C9: 'filings' });
+      expect(Object.keys(out.slack.emoji)).toEqual(['tada']);
+    } finally {
+      setSlackDirForTests(null);
+    }
+  });
+});
+
 describe('draftUrl', () => {
   const base = { id: 'd', session_id: 's', channel: 'C1ABC', messages: ['x'], status: 'pending', created_at: '' } as Draft;
   it('links the thread, else the channel, else the PR', () => {
@@ -516,6 +542,7 @@ describe('draftUrl', () => {
   });
   it('gives nothing for email or an odd url', () => {
     expect(draftUrl({ ...base, kind: 'email', channel: '' })).toBeUndefined();
+    expect(draftUrl({ ...base, kind: 'email', channel: '', email: { to: [], subject: '', body: '', threadId: 'x y' } } as unknown as Draft)).toBeUndefined();
     expect(draftUrl({ ...base, channel: '', thread_url: 'javascript:alert(1)' })).toBeUndefined();
   });
 });

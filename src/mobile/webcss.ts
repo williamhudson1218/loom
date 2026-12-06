@@ -259,6 +259,29 @@ button.micbtn { flex: none; width: 40px; height: 40px; padding: 0; border-radius
 .kind { flex: none; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; padding: 3px 7px; border-radius: 6px; background: var(--surface2); color: var(--text2); }
 .where { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ctx { font-size: 13px; color: var(--muted); }
+/* The app a draft posts to, as its logo. */
+.appico { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; color: var(--text); }
+.appico .bi { width: 20px; height: 20px; margin: 0; }
+a.where.lnk { color: var(--text); text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; }
+/* An email's headers, as a mail app shows them. */
+.emhead { display: flex; flex-direction: column; gap: 3px; padding-bottom: 8px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.emrow { display: flex; gap: 8px; min-width: 0; color: var(--text2); }
+.emrow b { flex: none; width: 38px; font-weight: 500; color: var(--muted); }
+.emrow span { min-width: 0; overflow-wrap: anywhere; }
+.emsubj { margin-top: 4px; font-size: 15px; font-weight: 600; color: var(--text); }
+/* Slack text drawn the way Slack will draw it (src/slackmd.ts emits these classes). */
+.dtext.slk { white-space: normal; }
+.slk-gap { height: 8px; }
+.slk-link { color: var(--accent); text-decoration: none; }
+.slk-mention { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 4px; padding: 0 3px; }
+.slk-code { font: 13px/1.4 ui-monospace, Menlo, monospace; background: var(--surface2); border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; }
+.slk-pre { margin: 6px 0; font: 13px/1.5 ui-monospace, Menlo, monospace; background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.slk-quote { margin: 6px 0; padding-left: 10px; border-left: 4px solid var(--border); color: var(--text2); }
+.slk-list { margin: 4px 0; }
+.slk-li { display: flex; gap: 8px; }
+.slk-bul { flex: none; color: var(--muted); }
+.slk-emoji-u { font-size: 1.15em; line-height: 1; }
+.slk-epill { color: var(--muted); }
 .ctx .openlnk { margin-left: 0; font-weight: 600; color: var(--accent); text-decoration: none; white-space: nowrap; }
 .lnk { color: inherit; text-decoration: underline; text-underline-offset: 2px; word-break: break-all; }
 .m-asst .lnk, .dtext .lnk { color: var(--accent); }
@@ -267,7 +290,7 @@ button.micbtn { flex: none; width: 40px; height: 40px; padding: 0; border-radius
 .dtext + .dtext { padding-top: 8px; border-top: 1px dashed var(--border); }
 .edit { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 .edit textarea { font-size: 15px; line-height: 1.5; padding: 10px; border-radius: 10px; resize: vertical; outline: none; background: var(--surface); border: 1px solid var(--border); min-height: 110px; }
-.actions { display: flex; gap: 8px; justify-content: flex-end; }
+.actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
 .btn { height: 40px; padding: 0 14px; border-radius: 10px; font-size: 15px; background: var(--surface2); border: 1px solid var(--border); color: var(--text); }
 .btn.pri { border: 0; background: var(--primary); color: #fff; font-weight: 600; padding: 0 16px; }
 .btn.ghost { background: transparent; border: 0; color: var(--danger); }

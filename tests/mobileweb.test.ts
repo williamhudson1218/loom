@@ -78,7 +78,9 @@ describe('index html under the CSP', () => {
     // It talks only to its own origin.
     expect(APP_JS).not.toMatch(/https?:\/\//);
     expect(APP_JS).not.toMatch(/\beval\s*\(|new Function|document\.write/);
-    // innerHTML is used once, for its own static icon strings.
+    // innerHTML is used once, for its own static icon strings. Slack-formatted drafts are rebuilt from an allow-list instead.
+    expect(APP_JS).toContain("el.appendChild(safeNodes(slkRender(m, OBSLK)))");
+    expect(APP_JS).toContain("if(typeof cu==='string'&&false)return");
     expect([...APP_JS.matchAll(/innerHTML/g)].length).toBe(1);
     // Every request goes to /m/ paths.
     // /m/wake/ is the keeper's (Start Loom when Loom is down): its own two routes, nothing else.

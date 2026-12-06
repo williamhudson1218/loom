@@ -100,16 +100,17 @@ describe('stay awake', () => {
     const done = path.join(dir, 'ended');
     fs.writeFileSync(flag, JSON.stringify({ id: 'aa11', until: 0 }));
     // The caffeinate stand-in notes when it is killed, which is how the test sees the old run end.
-    fs.writeFileSync(s.caffeinate, `#!/bin/sh\ntrap 'touch "${done}"; exit 0' TERM\nsleep 30 &\nwait\n`, { mode: 0o755 });
+    // It also notes when its trap is in place, so the test never kills it before it can say so.
+    const ready = path.join(dir, 'ready');
+    fs.writeFileSync(s.caffeinate, `#!/bin/sh\ntrap 'touch "${done}"; exit 0' TERM\ntouch "${ready}"\nsleep 30 &\nwait\n`, { mode: 0o755 });
     execFileSync('/bin/sh', ['-c', runCommand({ flag, id: 'aa11', seconds: 600, poll: 0.2, pmset: s.pmset, caffeinate: s.caffeinate })]);
-    await waitFor(() => s.log().length >= 1);
-    await sleep(600); // the stand-in needs its trap in place before it is killed
+    await waitFor(() => s.log().length >= 1 && fs.existsSync(ready));
     fs.writeFileSync(flag, JSON.stringify({ id: 'bb22', until: 0 }));
     await waitFor(() => fs.existsSync(done));
     await sleep(300);
     expect(s.log()).toEqual(['pmset -b disablesleep 1']);
     expect(fs.existsSync(flag)).toBe(true);
-  });
+  }, 20_000);
 
   const fake = (file: string, o: { ready: boolean; installs?: boolean; holding?: boolean; disabled?: boolean }) => {
     const calls: string[] = [];

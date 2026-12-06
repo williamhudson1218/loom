@@ -65,6 +65,7 @@ function wavBlob(samples, rate) {
 // ---- audio out -----------------------------------------------------------------------
 function unlockAudio() {
   if (!AUD) { AUD = new Audio(); AUD.setAttribute('playsinline', ''); AUD.preload = 'auto'; }
+  AUD.muted = false;
   try {
     var u = URL.createObjectURL(wavBlob(new Float32Array(800), 16000));
     AUD.src = u;
@@ -452,13 +453,15 @@ function failReading(r, msg) {
 function playReading(r) {
   r.blocked = false;
   r.label.textContent = 'Reading aloud';
+  AUD.muted = false;
   var p = AUD.play();
   if (p && p.catch) p.catch(function () { if (R === r) { r.blocked = true; r.label.textContent = 'Tap here to play'; } });
 }
 function readAloud(text, node) {
   stopReading();
   if (T) return;
-  var r = R = { node: node || null, text: String(text || ''), blocked: false, ready: false, got: {}, total: 0 };
+  var r = R = { node: node || null, text: String(text || ''), blocked: false, ready: false, got: PRE && PRE.text === String(text || '') ? PRE.got : {}, total: 0 };
+  PRE = null;
   r.pill = el('div', 'readpill'); r.pill.setAttribute('role', 'status');
   r.label = el('span', '', 'Preparing the voice…');
   r.pill.appendChild(r.label);
@@ -470,6 +473,32 @@ function readAloud(text, node) {
 }
 // The Mac speaks a message a few sentences at a time: each part is asked for once, and the one
 // after it is made while this one plays, so the voice starts quickly and keeps going.
+// The hold calls this as it begins, so the first part is already made (or nearly) when the hold completes.
+var PRE = null;
+function prepareRead(text) {
+  text = String(text || '');
+  if (T || (PRE && PRE.text === text)) return;
+  PRE = { text: text, got: {} };
+  getPart(PRE, 0);
+}
+// iOS lets an audio element play without a tap only after it has once been started inside one,
+// and the end of a three-second hold does not count as a tap. So the first ordinary tap anywhere
+// in the app starts the element on a moment of silence, muted so it never interrupts music that
+// is playing; after that a read can begin on its own.
+var primed = false;
+function primeAudio() {
+  if (primed || T) return;
+  primed = true;
+  if (!AUD) { AUD = new Audio(); AUD.setAttribute('playsinline', ''); AUD.preload = 'auto'; }
+  try {
+    var u = URL.createObjectURL(wavBlob(new Float32Array(800), 16000));
+    AUD.muted = true;
+    AUD.src = u;
+    var p = AUD.play(), done = function () { URL.revokeObjectURL(u); };
+    if (p && p.then) p.then(done, function () { primed = false; done(); });
+  } catch (e) { primed = false; }
+}
+if (document.addEventListener) document.addEventListener('click', primeAudio, true);
 function getPart(r, i) {
   if (!r.got[i]) r.got[i] = req('/m/api/voice/say', { json: { text: r.text, part: i } });
   return r.got[i];
@@ -488,20 +517,7 @@ function playPart(r, i) {
     if (i + 1 < r.total) getPart(r, i + 1);
   });
 }
-// The hold before a read: a pill whose bar fills over ms. The chat screen removes it if the
-// finger lifts or moves first. Loading the voice starts now, so it is warm when the bar is full.
-function holdPill(ms) {
-  var p = el('div', 'readpill readhold'); p.setAttribute('role', 'status');
-  p.appendChild(el('span', '', 'Keep holding to read aloud'));
-  var bar = el('i', 'readbar'); p.appendChild(bar);
-  document.body.appendChild(p);
-  bar.style.transitionDuration = ms + 'ms';
-  requestAnimationFrame(function () { requestAnimationFrame(function () { bar.style.transform = 'scaleX(1)'; }); });
-  req('/m/api/voice/status');
-  return p;
-}
-
-window.LoomTalk = { open: open, close: close, dictate: dictate, read: readAloud, stopReading: stopReading, unlock: unlockAudio, holdPill: holdPill, _wav: wavBlob, _resample: resample, _earcon: earcon };
+window.LoomTalk = { open: open, close: close, dictate: dictate, read: readAloud, stopReading: stopReading, unlock: unlockAudio, prepare: prepareRead, _wav: wavBlob, _resample: resample, _earcon: earcon };
 })();
 `;
 
@@ -511,8 +527,9 @@ export const VOICE_CSS = String.raw`
 .readpill { position:fixed; z-index:55; left:50%; transform:translateX(-50%); top:calc(env(safe-area-inset-top) + 60px); max-width:calc(100vw - 32px); display:flex; align-items:center; gap:12px;
   padding:8px 8px 8px 16px; border-radius:999px; font:500 14px/1.2 inherit; background:var(--toast, #2b3040); color:#fff; box-shadow:0 6px 24px rgba(0,0,0,.3); }
 .readpill span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.readhold { padding:10px 16px; overflow:hidden; }
-.readbar { position:absolute; left:0; right:0; bottom:0; height:3px; background:var(--accent, #7aa8ff); transform:scaleX(0); transform-origin:left center; transition:transform linear; }
+/* The hold before a read: the held message fills with colour from the left over the hold's 2.6 s. */
+.m-asst.holding { background-image:linear-gradient(to right, color-mix(in srgb, var(--accent, #7aa8ff) 22%, transparent), color-mix(in srgb, var(--accent, #7aa8ff) 22%, transparent)); background-repeat:no-repeat; background-size:0% 100%; }
+.m-asst.holding.fill { background-size:100% 100%; transition:background-size 2600ms linear; }
 .readstop { border:0; border-radius:999px; padding:8px 14px; font:600 13px/1 inherit; background:rgba(255,255,255,.16); color:#fff; }
 .talk { position:fixed; inset:0; z-index:60; display:flex; flex-direction:column; background:var(--bg, #0d0f15); color:var(--text, #e8eaf0);
   padding:calc(env(safe-area-inset-top) + 10px) 16px calc(env(safe-area-inset-bottom) + 12px); }
