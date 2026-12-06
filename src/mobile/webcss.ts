@@ -215,7 +215,7 @@ html.dragging, html.dragging body { overscroll-behavior: none; }
 .tbox { min-width: 0; position: relative; display: flex; }
 .cacts { display: flex; align-items: center; gap: 6px; }
 .cgap { flex: 1; }
-/* One line while empty and unfocused: the buttons join the text's row, attach first. */
+/* One line while empty: the buttons join the row of the text, attach first. */
 .crow.one { flex-direction: row; align-items: center; gap: 6px; padding: 6px; border-radius: 27px; }
 .crow.one .tbox { flex: 1; }
 .crow.one .cacts { display: contents; }

@@ -519,11 +519,10 @@ function newChatScreen() {
     list.forEach(function (p) { proj.appendChild(h('option', { value: p.path, text: p.name || p.path })); });
     proj.value = r.json.default || list[0].path;
   });
-  // Empty and not being typed in, the box is one line (attach, text, buttons); otherwise the text
-  // takes the top and the buttons the row under it. The class goes on first: it changes the width.
-  function grow() { crow.classList.toggle('one', !ta.value && document.activeElement !== ta); ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; }
-  ta.addEventListener('focus', grow);
-  ta.addEventListener('blur', grow);
+  // Empty, the box is one line (attach, text, buttons); with text in it the text takes the top and
+  // the buttons the row under it. The class goes on first: it changes the width. Focus alone never
+  // changes the layout: moving the box as the keyboard opens left it hidden behind the keyboard on iOS.
+  function grow() { crow.classList.toggle('one', !ta.value); ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; }
   ta.value = drafts[KEY] || '';
   ta.addEventListener('input', function () { drafts[KEY] = ta.value; grow(); });
   grow();
@@ -1221,11 +1220,11 @@ function detailScreen(r) {
   scroller.addEventListener('touchstart', function (e) { kbY = document.activeElement === ta && e.touches[0] ? e.touches[0].clientY : null; }, { passive: true });
   scroller.addEventListener('touchmove', function (e) { if (kbY !== null && e.touches[0] && Math.abs(e.touches[0].clientY - kbY) > 12) { kbY = null; ta.blur(); } }, { passive: true });
   scroller.addEventListener('touchend', function () { if (kbY !== null) { kbY = null; ta.blur(); } }, { passive: true });
-  // Hold an agent message for three seconds to hear it (voiceapp.ts readAloud). Nothing plays on a
-  // shorter hold: after a moment the message starts filling with colour from the left (CSS
-  // .holding.fill, 2.6 s) and the Mac starts making the first part of the voice, so it is ready
+  // Hold an agent message for a second and a half to hear it (voiceapp.ts readAloud). Nothing plays
+  // on a shorter hold: after a moment the message starts filling with colour from the left (CSS
+  // .holding.fill, 1.2 s, which must equal RD_HOLD - RD_SHOW) and the Mac starts making the first part of the voice, so it is ready
   // when the fill completes and the read begins. Lifting or moving the finger first cancels.
-  var rd = null, RD_SHOW = 400, RD_HOLD = 3000;
+  var rd = null, RD_SHOW = 300, RD_HOLD = 1500;
   function rdCancel() { if (rd) { clearTimeout(rd.timer); rd.el.classList.remove('holding', 'fill'); rd = null; } }
   scroller.addEventListener('touchstart', function (e) {
     rdCancel();
@@ -1253,11 +1252,10 @@ function detailScreen(r) {
   scroller.addEventListener('touchcancel', touchEnd, { passive: true });
 
   ta.value = drafts[key] || '';
-  // Empty and not being typed in, the box is one line (attach, text, buttons); otherwise the text
-  // takes the top and the buttons the row under it. The class goes on first: it changes the width.
-  function grow() { crow.classList.toggle('one', !ta.value && document.activeElement !== ta); ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; }
-  ta.addEventListener('focus', grow);
-  ta.addEventListener('blur', grow);
+  // Empty, the box is one line (attach, text, buttons); with text in it the text takes the top and
+  // the buttons the row under it. The class goes on first: it changes the width. Focus alone never
+  // changes the layout: moving the box as the keyboard opens left it hidden behind the keyboard on iOS.
+  function grow() { crow.classList.toggle('one', !ta.value); ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; }
   ta.addEventListener('input', function () { drafts[key] = ta.value; grow(); });
 
   // Photos: downscaled in the browser (2048 px long edge, JPEG), uploaded as soon as they are picked,

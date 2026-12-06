@@ -482,12 +482,14 @@ function prepareRead(text) {
   getPart(PRE, 0);
 }
 // iOS lets an audio element play without a tap only after it has once been started inside one,
-// and the end of a three-second hold does not count as a tap. So the first ordinary tap anywhere
+// and the end of a long hold does not count as a tap. So the first ordinary tap anywhere
 // in the app starts the element on a moment of silence, muted so it never interrupts music that
 // is playing; after that a read can begin on its own.
 var primed = false;
-function primeAudio() {
+function primeAudio(e) {
   if (primed || T) return;
+  // Not on the tap that opens the keyboard: nothing else should start while iOS is moving the page for it.
+  var tg = e && e.target && e.target.tagName; if (tg === 'TEXTAREA' || tg === 'INPUT' || tg === 'SELECT') return;
   primed = true;
   if (!AUD) { AUD = new Audio(); AUD.setAttribute('playsinline', ''); AUD.preload = 'auto'; }
   try {
@@ -527,9 +529,9 @@ export const VOICE_CSS = String.raw`
 .readpill { position:fixed; z-index:55; left:50%; transform:translateX(-50%); top:calc(env(safe-area-inset-top) + 60px); max-width:calc(100vw - 32px); display:flex; align-items:center; gap:12px;
   padding:8px 8px 8px 16px; border-radius:999px; font:500 14px/1.2 inherit; background:var(--toast, #2b3040); color:#fff; box-shadow:0 6px 24px rgba(0,0,0,.3); }
 .readpill span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-/* The hold before a read: the held message fills with colour from the left over the hold's 2.6 s. */
+/* The hold before a read: the held message fills with colour from the left over the hold's 1.2 s. */
 .m-asst.holding { background-image:linear-gradient(to right, color-mix(in srgb, var(--accent, #7aa8ff) 22%, transparent), color-mix(in srgb, var(--accent, #7aa8ff) 22%, transparent)); background-repeat:no-repeat; background-size:0% 100%; }
-.m-asst.holding.fill { background-size:100% 100%; transition:background-size 2600ms linear; }
+.m-asst.holding.fill { background-size:100% 100%; transition:background-size 1200ms linear; }
 .readstop { border:0; border-radius:999px; padding:8px 14px; font:600 13px/1 inherit; background:rgba(255,255,255,.16); color:#fff; }
 .talk { position:fixed; inset:0; z-index:60; display:flex; flex-direction:column; background:var(--bg, #0d0f15); color:var(--text, #e8eaf0);
   padding:calc(env(safe-area-inset-top) + 10px) 16px calc(env(safe-area-inset-bottom) + 12px); }
