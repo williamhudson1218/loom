@@ -7,7 +7,7 @@ export const APP_CSS = String.raw`
   color-scheme: dark;
   --bg:#0d0f15; --surface:#161a24; --surface2:#1b1f2a; --border:#262a37; --text:#e6e6e6; --text2:#c4ccdc; --muted:#8b93a7;
   --accent:#79b1ff; --primary:#2563eb; --warn:#e8b84b; --warn-bg:#2a2312; --danger:#ff8086; --green:#7fd18b; --green-dot:#56d364;
-  --tabbar:rgba(17,20,28,.96); --glass:rgba(40,44,58,.6); --glass-bd:rgba(255,255,255,.12); --glass-sh:0 2px 14px rgba(0,0,0,.35); --bubble:#2563eb; --toast:#2b3040; --sheet:#161a24; --mac-card:#1f2433; --track-off:#3a3f4f;
+  --glass:rgba(40,44,58,.6); --glass-bd:rgba(255,255,255,.12); --glass-sh:0 2px 14px rgba(0,0,0,.35); --bubble:#2563eb; --toast:#2b3040; --sheet:#161a24; --mac-card:#1f2433; --track-off:#3a3f4f;
   --st-discovery-fg:#5fafff; --st-discovery-bg:#15243a; --st-implementation-fg:#87d787; --st-implementation-bg:#16281b;
   --st-shipping-fg:#d787d7; --st-shipping-bg:#2a1a2c; --st-thread-fg:#ffaf5f; --st-thread-bg:#2d2113; --st-blocked-fg:#ff875f; --st-blocked-bg:#2e1a14;
   --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
@@ -17,7 +17,7 @@ export const APP_CSS = String.raw`
   color-scheme: light;
   --bg:#f4f5f8; --surface:#ffffff; --surface2:#eceef3; --border:#dde1e8; --text:#11141c; --text2:#2c3445; --muted:#596273;
   --accent:#1d5fd6; --primary:#2563eb; --warn:#8a5a00; --warn-bg:#fdf1d6; --danger:#c0303b; --green:#1e7a33; --green-dot:#22a447;
-  --tabbar:rgba(255,255,255,.94); --glass:rgba(255,255,255,.62); --glass-bd:rgba(0,0,0,.08); --glass-sh:0 2px 14px rgba(0,0,0,.12); --bubble:#2563eb; --toast:#1b1f2a; --sheet:#ffffff; --mac-card:#e9ecf2; --track-off:#d5d8df;
+  --glass:rgba(255,255,255,.62); --glass-bd:rgba(0,0,0,.08); --glass-sh:0 2px 14px rgba(0,0,0,.12); --bubble:#2563eb; --toast:#1b1f2a; --sheet:#ffffff; --mac-card:#e9ecf2; --track-off:#d5d8df;
   --st-discovery-fg:#1f5fbf; --st-discovery-bg:#e3edfc; --st-implementation-fg:#22743a; --st-implementation-bg:#e0f2e4;
   --st-shipping-fg:#86308f; --st-shipping-bg:#f4e5f6; --st-thread-fg:#9a4f00; --st-thread-bg:#fbecd9; --st-blocked-fg:#b4380c; --st-blocked-bg:#fde4da;
   --agent-bg:#ece9fb; --agent-fg:#2d2754; --agent-label:#5b4bc4; --agent-bd:#d3cdf3;
@@ -27,7 +27,7 @@ export const APP_CSS = String.raw`
     color-scheme: light;
     --bg:#f4f5f8; --surface:#ffffff; --surface2:#eceef3; --border:#dde1e8; --text:#11141c; --text2:#2c3445; --muted:#596273;
     --accent:#1d5fd6; --primary:#2563eb; --warn:#8a5a00; --warn-bg:#fdf1d6; --danger:#c0303b; --green:#1e7a33; --green-dot:#22a447;
-    --tabbar:rgba(255,255,255,.94); --glass:rgba(255,255,255,.62); --glass-bd:rgba(0,0,0,.08); --glass-sh:0 2px 14px rgba(0,0,0,.12); --bubble:#2563eb; --toast:#1b1f2a; --sheet:#ffffff; --mac-card:#e9ecf2; --track-off:#d5d8df;
+    --glass:rgba(255,255,255,.62); --glass-bd:rgba(0,0,0,.08); --glass-sh:0 2px 14px rgba(0,0,0,.12); --bubble:#2563eb; --toast:#1b1f2a; --sheet:#ffffff; --mac-card:#e9ecf2; --track-off:#d5d8df;
     --st-discovery-fg:#1f5fbf; --st-discovery-bg:#e3edfc; --st-implementation-fg:#22743a; --st-implementation-bg:#e0f2e4;
     --st-shipping-fg:#86308f; --st-shipping-bg:#f4e5f6; --st-thread-fg:#9a4f00; --st-thread-bg:#fbecd9; --st-blocked-fg:#b4380c; --st-blocked-bg:#fde4da;
     --agent-bg:#ece9fb; --agent-fg:#2d2754; --agent-label:#5b4bc4; --agent-bd:#d3cdf3;
@@ -138,7 +138,7 @@ html.dragging, html.dragging body { overscroll-behavior: none; }
 .dscr { position: relative; }
 /* The floating row: glass buttons over the content, a fade so text passing under stays readable. */
 .ftop { position: absolute; top: 0; left: 0; right: 0; z-index: 5; pointer-events: none; isolation: isolate; }
-.ftop::before { content: ""; position: absolute; left: 0; right: 0; top: 0; bottom: -22px; z-index: -1; background: linear-gradient(to bottom, var(--bg) 0%, var(--bg) 70%, transparent 100%); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent 100%); mask-image: linear-gradient(to bottom, #000 78%, transparent 100%); }
+.ftop::before { content: ""; position: absolute; left: 0; right: 0; top: 0; bottom: -22px; z-index: -1; background: linear-gradient(to bottom, var(--bg) 0%, color-mix(in srgb, var(--bg) 62%, transparent) 55%, transparent 100%); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent 100%); mask-image: linear-gradient(to bottom, #000 78%, transparent 100%); }
 .fbar { display: flex; align-items: center; gap: 8px; padding: 6px 12px 8px; }
 .fbar > * { pointer-events: auto; }
 .glass { background: var(--glass); border: 1px solid var(--glass-bd); box-shadow: var(--glass-sh); -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4); }
@@ -207,7 +207,7 @@ html.dragging, html.dragging body { overscroll-behavior: none; }
 .md thead th { border-top: 0; background: var(--surface2); font-weight: 600; white-space: nowrap; }
 .md .al-r { text-align: right; }
 .md .al-c { text-align: center; }
-.composer { padding: 6px 12px 8px; display: flex; flex-direction: column; gap: 10px; background: var(--bg); }
+.composer { padding: 2px 12px 8px; display: flex; flex-direction: column; gap: 10px; background: var(--bg); }
 .quick { display: flex; gap: 8px; overflow-x: auto; }
 .qbtn { flex: none; height: 36px; padding: 0 14px; border-radius: 18px; font-size: 14px; background: var(--surface); border: 1px solid var(--border); }
 .crow { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-radius: 24px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 2px 12px rgba(0,0,0,.1); }
@@ -237,12 +237,20 @@ button.micbtn { flex: none; width: 40px; height: 40px; padding: 0; border-radius
 .thumbx { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 11px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font-size: 15px; line-height: 1; padding: 0; display: flex; align-items: center; justify-content: center; }
 .field:focus { border-color: var(--accent); }
 
-.tabbar { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 6px 0 env(safe-area-inset-bottom); min-height: calc(56px + env(safe-area-inset-bottom)); background: var(--tabbar); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+/* The tab bar floats: a glass pill over the bottom of the page. Lists scroll under it (their last
+   rows are padded clear of it by --tabh); a chat keeps its reply box above it. */
+#app { --tabb: max(10px, calc(env(safe-area-inset-bottom) - 12px)); --tabh: calc(56px + var(--tabb) + 8px); }
+.tabbar { position: absolute; z-index: 6; left: 50%; transform: translateX(-50%); bottom: var(--tabb); width: min(280px, calc(100% - 64px)); height: 56px; padding: 2px 6px; border-radius: 28px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center; background: var(--glass); border: 1px solid var(--glass-bd); box-shadow: var(--glass-sh); -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4); }
+#screen > .scr:not(.dscr) .scroll { padding-bottom: calc(var(--tabh) + 12px); }
+.dscr { padding-bottom: var(--tabh); }
+#app.kb .dscr { padding-bottom: 0; }
+/* Messages fade out just above the reply box instead of meeting a hard edge. */
+.dscr > .scroll { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent 100%); mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent 100%); }
 .tab { position: relative; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; height: 50px; color: var(--muted); }
 .tab::before { content: ""; position: absolute; left: 50%; top: 50%; width: 68px; height: 42px; margin: -21px 0 0 -34px; border-radius: 21px; background: transparent; }
 .tab .ico { position: relative; }
 .tab.on { color: var(--text); }
-.tab.on::before { background: var(--surface2); }
+.tab.on::before { background: color-mix(in srgb, var(--text) 12%, transparent); }
 .badge { position: absolute; top: 3px; left: calc(50% + 10px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--primary); color: #fff; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
 
 .draft { padding: 14px; border-radius: 16px; display: flex; flex-direction: column; gap: 10px; background: var(--surface); border: 1px solid var(--border); }

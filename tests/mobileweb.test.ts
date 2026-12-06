@@ -120,6 +120,11 @@ describe('phone shell', () => {
     expect(APP_JS).toContain('new: newChatScreen');
     expect(APP_CSS).toContain('.nchip {');
     expect(APP_CSS).toContain('grid-template-columns: repeat(3, minmax(0, 1fr))');
+    // The tab bar floats as a glass pill; lists pad their end clear of it and a chat sits above it.
+    expect(APP_CSS).toMatch(/\.tabbar \{ position: absolute; [^}]*border-radius: 28px;[^}]*backdrop-filter/);
+    expect(APP_CSS).toContain('#screen > .scr:not(.dscr) .scroll { padding-bottom: calc(var(--tabh) + 12px); }');
+    expect(APP_CSS).toContain('.dscr { padding-bottom: var(--tabh); }');
+    expect(APP_CSS).toContain('#app.kb .dscr { padding-bottom: 0; }');
     expect(APP_CSS).toMatch(/#app\.kb \.tabbar \{ display: none; \}/);
   });
 
