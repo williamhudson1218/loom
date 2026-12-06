@@ -116,6 +116,9 @@ describe('phone shell', () => {
     // A message sent from the phone shows its [mobile] prefix as a tag, not as text.
     expect(APP_JS).toContain("tagged ? h('span', { class: 'mtag', text: 'mobile' }) : null");
     expect(APP_CSS).toContain('.mtag {');
+    // No page scrolls sideways: a long link or path wraps inside its card.
+    expect(APP_CSS).toMatch(/\.scroll \{[^}]*overflow-x: hidden;/);
+    expect(APP_CSS).toMatch(/\.ctx \{[^}]*overflow-wrap: anywhere;/);
     // New chat is a page of its own (#new) with the chat's composer, not a sheet.
     expect(APP_JS).not.toContain('newChatSheet');
     expect(APP_JS).toContain("if (x === 'new') return { screen: 'new' };");

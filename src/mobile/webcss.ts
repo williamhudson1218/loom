@@ -55,7 +55,7 @@ h1, h2, p { margin: 0; }
 #screen { position: relative; }
 /* A page pads its top by the floating row's height (set as --dtop by the shell) so nothing starts under it. */
 .padtop { padding-top: calc(var(--dtop, 60px) + 8px); }
-.scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
 .chip { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 6px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); color: var(--text2); white-space: nowrap; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green-dot); flex: none; }
 .dot.off { background: var(--warn); }
@@ -259,12 +259,12 @@ button.micbtn { flex: none; width: 40px; height: 40px; padding: 0; border-radius
 .tab.on::before { background: color-mix(in srgb, var(--text) 12%, transparent); }
 .badge { position: absolute; top: 3px; left: calc(50% + 10px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--primary); color: #fff; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
 
-.draft { padding: 14px; border-radius: 16px; display: flex; flex-direction: column; gap: 10px; background: var(--surface); border: 1px solid var(--border); }
+.draft { min-width: 0; padding: 14px; border-radius: 16px; display: flex; flex-direction: column; gap: 10px; background: var(--surface); border: 1px solid var(--border); }
 .draft .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .draft .l { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .kind { flex: none; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; padding: 3px 7px; border-radius: 6px; background: var(--surface2); color: var(--text2); }
-.where { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ctx { font-size: 13px; color: var(--muted); }
+.where { min-width: 0; font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ctx { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 /* The app a draft posts to, as its logo. */
 .appico { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; color: var(--text); }
 .appico .bi { width: 20px; height: 20px; margin: 0; }
