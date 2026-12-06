@@ -458,7 +458,7 @@ function playReading(r) {
 function readAloud(text, node) {
   stopReading();
   if (T) return;
-  var r = R = { node: node || null, blocked: false, ready: false };
+  var r = R = { node: node || null, text: String(text || ''), blocked: false, ready: false, got: {}, total: 0 };
   r.pill = el('div', 'readpill'); r.pill.setAttribute('role', 'status');
   r.label = el('span', '', 'Preparing the voice…');
   r.pill.appendChild(r.label);
@@ -466,19 +466,42 @@ function readAloud(text, node) {
   r.pill.addEventListener('click', function () { if (R === r && r.ready && r.blocked) playReading(r); });
   document.body.appendChild(r.pill);
   if (r.node) r.node.classList.add('reading');
-  req('/m/api/voice/say', { json: { text: String(text || '') } }).then(function (x) {
+  playPart(r, 0);
+}
+// The Mac speaks a message a few sentences at a time: each part is asked for once, and the one
+// after it is made while this one plays, so the voice starts quickly and keeps going.
+function getPart(r, i) {
+  if (!r.got[i]) r.got[i] = req('/m/api/voice/say', { json: { text: r.text, part: i } });
+  return r.got[i];
+}
+function playPart(r, i) {
+  getPart(r, i).then(function (x) {
     if (R !== r) return;
     if (!x.ok || !x.json.audio) return failReading(r, why(x, 'Couldn’t read it'));
+    r.total = x.json.parts || 1;
     if (!AUD) unlockAudio();
-    AUD.onended = function () { if (R === r) stopReading(); };
+    AUD.onended = function () { if (R !== r) return; if (i + 1 < r.total) playPart(r, i + 1); else stopReading(); };
     AUD.onerror = function () { failReading(r, 'Couldn’t play the voice'); };
     AUD.src = '/m/api/voice/audio?id=' + encodeURIComponent(x.json.audio);
     r.ready = true;
     playReading(r);
+    if (i + 1 < r.total) getPart(r, i + 1);
   });
 }
+// The hold before a read: a pill whose bar fills over ms. The chat screen removes it if the
+// finger lifts or moves first. Loading the voice starts now, so it is warm when the bar is full.
+function holdPill(ms) {
+  var p = el('div', 'readpill readhold'); p.setAttribute('role', 'status');
+  p.appendChild(el('span', '', 'Keep holding to read aloud'));
+  var bar = el('i', 'readbar'); p.appendChild(bar);
+  document.body.appendChild(p);
+  bar.style.transitionDuration = ms + 'ms';
+  requestAnimationFrame(function () { requestAnimationFrame(function () { bar.style.transform = 'scaleX(1)'; }); });
+  req('/m/api/voice/status');
+  return p;
+}
 
-window.LoomTalk = { open: open, close: close, dictate: dictate, read: readAloud, stopReading: stopReading, unlock: unlockAudio, _wav: wavBlob, _resample: resample, _earcon: earcon };
+window.LoomTalk = { open: open, close: close, dictate: dictate, read: readAloud, stopReading: stopReading, unlock: unlockAudio, holdPill: holdPill, _wav: wavBlob, _resample: resample, _earcon: earcon };
 })();
 `;
 
@@ -488,6 +511,8 @@ export const VOICE_CSS = String.raw`
 .readpill { position:fixed; z-index:55; left:50%; transform:translateX(-50%); top:calc(env(safe-area-inset-top) + 60px); max-width:calc(100vw - 32px); display:flex; align-items:center; gap:12px;
   padding:8px 8px 8px 16px; border-radius:999px; font:500 14px/1.2 inherit; background:var(--toast, #2b3040); color:#fff; box-shadow:0 6px 24px rgba(0,0,0,.3); }
 .readpill span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.readhold { padding:10px 16px; overflow:hidden; }
+.readbar { position:absolute; left:0; right:0; bottom:0; height:3px; background:var(--accent, #7aa8ff); transform:scaleX(0); transform-origin:left center; transition:transform linear; }
 .readstop { border:0; border-radius:999px; padding:8px 14px; font:600 13px/1 inherit; background:rgba(255,255,255,.16); color:#fff; }
 .talk { position:fixed; inset:0; z-index:60; display:flex; flex-direction:column; background:var(--bg, #0d0f15); color:var(--text, #e8eaf0);
   padding:calc(env(safe-area-inset-top) + 10px) 16px calc(env(safe-area-inset-bottom) + 12px); }

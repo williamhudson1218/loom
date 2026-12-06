@@ -9,7 +9,7 @@ import type { MobileChat, MobileMsg } from '../src/mobile/api.ts';
 import type { LiveLoc } from '../src/dashboard.ts';
 import type { RouteCtx } from '../src/routes/index.ts';
 import {
-  VOICE_ROUTES, VOICE, alreadySpeakable, buildSummaryAsk, checkWav, cleanTranscript, fallbackSummary, pruneAudio, readable, resetVoiceForTests, setVoiceDeps, speakable, turnSince, turnText,
+  VOICE_ROUTES, VOICE, alreadySpeakable, buildSummaryAsk, checkWav, cleanTranscript, fallbackSummary, pruneAudio, readParts, readable, resetVoiceForTests, setVoiceDeps, speakable, turnSince, turnText,
   type VoiceDeps,
 } from '../src/mobile/voice.ts';
 import { KOKORO_FILES, WHISPER_MODEL, installJob, silentWav, resetInstallJob, setVoiceDir, startVoiceInstall, voicePaths, voiceStatus, type InstallDeps } from '../src/mobile/voice-setup.ts';
@@ -326,12 +326,34 @@ describe('voice routes', () => {
   it('reads a whole message aloud: cleaned for the ear, not summarized', async () => {
     spoken.length = 0;
     const r = await post('/m/api/voice/say', { text: '## Done\n\n- Fixed `parse()` in ~/dev/app/api.ts\n- See [the PR](https://example.com/pr/1)\n\n```ts\nconst a = 1;\n```\nShip it?' });
-    expect(r.body).toEqual({ ok: true, audio: 'ab'.repeat(16) });
+    expect(r.body).toEqual({ ok: true, audio: 'ab'.repeat(16), part: 0, parts: 1 });
     expect(spoken).toEqual(['Done. Fixed parse() in a file. See the PR. A code block. Ship it?']);
     expect(asks).toHaveLength(0);
     expect((await post('/m/api/voice/say', { text: '  ' })).status).toBe(400);
     expect((await post('/m/api/voice/say', {})).status).toBe(400);
-    expect(readable('x'.repeat(9000))).toHaveLength(VOICE.readChars);
+    expect(readable('x'.repeat(20000))).toHaveLength(VOICE.readChars);
+  });
+
+  it('speaks a long message a few sentences at a time, the first part shortest', async () => {
+    const long = Array.from({ length: 30 }, (_, i) => `Sentence number ${i} says a little about the work that was done.`).join(' ');
+    const parts = readParts(long);
+    expect(parts.length).toBeGreaterThan(4);
+    expect(parts.join(' ')).toBe(readable(long));
+    expect(parts[0].length).toBeLessThanOrEqual(VOICE.firstPartChars);
+    expect(Math.max(...parts.map((p) => p.length))).toBeLessThanOrEqual(VOICE.partChars);
+    expect(parts.every((p) => /[.!?]$/.test(p))).toBe(true);
+    // No full stops at all: cut at spaces, nothing lost.
+    const run = Array.from({ length: 200 }, (_, i) => `word${i}`).join(' ');
+    expect(readParts(run).join(' ')).toBe(run + '.');
+    expect(Math.max(...readParts(run).map((p) => p.length))).toBeLessThanOrEqual(VOICE.partChars);
+
+    spoken.length = 0;
+    const r = await post('/m/api/voice/say', { text: long, part: 2 });
+    expect(r.body).toMatchObject({ ok: true, part: 2, parts: parts.length });
+    expect(spoken).toEqual([parts[2]]);
+    expect((await post('/m/api/voice/say', { text: long, part: parts.length })).status).toBe(400);
+    expect((await post('/m/api/voice/say', { text: long, part: -1 })).status).toBe(400);
+    expect((await post('/m/api/voice/say', { text: long, part: 'x' })).status).toBe(400);
   });
 
   it('serves the audio whole and by range, and nothing else', async () => {

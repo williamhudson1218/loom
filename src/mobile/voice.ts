@@ -23,7 +23,7 @@ import { voicePaths, voiceStatus, whisperBin, WHISPER_MODEL, KOKORO_FILES, type 
 //   POST /m/api/voice/transcribe        WAV bytes (10 MB max) -> { text }
 //   GET  /m/api/voice/turn?key=         { working, at_prompt, since_user, last_user, can_reply, live_status }
 //   POST /m/api/voice/summary {key}     { text, audio: id | null }
-//   POST /m/api/voice/say {text}        { audio: id }   (hold a message on the phone to hear it)
+//   POST /m/api/voice/say {text, part}  { audio: id, part, parts }   (hold a message on the phone to hear it, a few sentences at a time)
 //   GET  /m/api/voice/audio?id=         the audio (device auth, pruned after 15 min)
 
 export const VOICE = {
@@ -31,7 +31,10 @@ export const VOICE = {
   audioTtlMs: 15 * 60_000,
   summaryTimeoutMs: 45_000,
   turnChars: 9_000,
-  readChars: 5_000,
+  readChars: 12_000,
+  /** A read-aloud part: short enough to synthesize in a second or two. The first is shorter still, so the voice starts sooner. */
+  partChars: 320,
+  firstPartChars: 160,
   kokoroIdleMs: 15 * 60_000,
   kokoroVoice: 'af_heart',
 };
@@ -327,6 +330,39 @@ export function readable(s: string): string {
   return flat(t).slice(0, VOICE.readChars);
 }
 
+/**
+ * A message as the parts it is spoken in: whole sentences packed up to partChars. One long
+ * synthesis call made the phone wait a minute and then time out; a part is ready in a moment
+ * and the next is made while it plays.
+ */
+export function readParts(s: string): string[] {
+  const text = readable(s);
+  if (!text) return [];
+  const pieces: string[] = [];
+  for (const sentence of text.match(/[^.!?]+[.!?]*\s*/g) ?? [text]) {
+    let rest = sentence.trim();
+    // A sentence longer than a part (a list with no full stops) is cut at a space.
+    while (rest.length > VOICE.partChars) {
+      const cut = rest.lastIndexOf(' ', VOICE.partChars);
+      const at = cut > VOICE.partChars / 2 ? cut : VOICE.partChars;
+      pieces.push(rest.slice(0, at).trim());
+      rest = rest.slice(at).trim();
+    }
+    if (rest) pieces.push(rest);
+  }
+  const parts: string[] = [];
+  let cur = '';
+  for (const p of pieces) {
+    const max = parts.length ? VOICE.partChars : VOICE.firstPartChars;
+    if (cur && cur.length + 1 + p.length > max) {
+      parts.push(cur);
+      cur = p;
+    } else cur = cur ? cur + ' ' + p : p;
+  }
+  if (cur) parts.push(cur);
+  return parts;
+}
+
 /** A short reply the agent already wrote for a person (no code, links, paths or markdown) can be spoken as it is. */
 export function alreadySpeakable(turn: MobileMsg[]): string {
   const text = turn.filter((m) => m.role === 'assistant').map((m) => m.text.trim()).join(' ').trim();
@@ -531,15 +567,17 @@ async function summary(ctx: RouteCtx): Promise<void> {
   ctx.json(200, { ok: true, ...(await summarize(c)) });
 }
 
-/** Read one message aloud: the text the phone already shows, cleaned for the ear. */
+/** Read one part of a message aloud: the text the phone already shows, cleaned for the ear and split by readParts. */
 async function sayText(ctx: RouteCtx): Promise<void> {
   me(ctx);
   const b = await ctx.body();
-  const text = readable(typeof b?.text === 'string' ? b.text : '');
-  if (!text) return ctx.json(400, { ok: false, detail: 'Nothing to read' });
+  const parts = readParts(typeof b?.text === 'string' ? b.text : '');
+  if (!parts.length) return ctx.json(400, { ok: false, detail: 'Nothing to read' });
+  const part = b?.part === undefined ? 0 : Number(b.part);
+  if (!Number.isInteger(part) || part < 0 || part >= parts.length) return ctx.json(400, { ok: false, detail: 'No such part' });
   pruneAudio(deps.audioDir());
   try {
-    ctx.json(200, { ok: true, audio: (await deps.speak(text)).id });
+    ctx.json(200, { ok: true, audio: (await deps.speak(parts[part])).id, part, parts: parts.length });
   } catch (e) {
     console.error('[loom] voice: could not read a message aloud:', (e as Error).message);
     ctx.json(500, { ok: false, detail: 'The voice failed on your Mac' });

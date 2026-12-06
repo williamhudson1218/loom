@@ -1182,15 +1182,26 @@ function detailScreen(r) {
   scroller.addEventListener('touchstart', function (e) { kbY = document.activeElement === ta && e.touches[0] ? e.touches[0].clientY : null; }, { passive: true });
   scroller.addEventListener('touchmove', function (e) { if (kbY !== null && e.touches[0] && Math.abs(e.touches[0].clientY - kbY) > 12) { kbY = null; ta.blur(); } }, { passive: true });
   scroller.addEventListener('touchend', function () { if (kbY !== null) { kbY = null; ta.blur(); } }, { passive: true });
-  // Hold an agent message to hear it (voiceapp.ts readAloud). The hold starts the request; letting
-  // go is the gesture iOS wants before audio may play, so the audio element is unlocked there.
-  var rd = null;
-  function rdCancel() { if (rd) { clearTimeout(rd.timer); rd = null; } }
+  // Hold an agent message for three seconds to hear it (voiceapp.ts readAloud). Nothing plays on a
+  // shorter hold: after a moment a pill shows a bar filling, and lifting or moving the finger before
+  // it is full cancels. A full bar starts the request; letting go is the gesture iOS wants before
+  // audio may play, so the audio element is unlocked there.
+  var rd = null, RD_SHOW = 400, RD_HOLD = 3000;
+  function rdCancel() { if (rd) { clearTimeout(rd.timer); if (rd.pill) rd.pill.remove(); rd = null; } }
   scroller.addEventListener('touchstart', function (e) {
     rdCancel();
     var el = e.touches.length === 1 && e.target && e.target.closest ? e.target.closest('.m-asst') : null;
     if (!el || !el._text || !window.LoomTalk || !window.LoomTalk.read) return;
-    rd = { x: e.touches[0].clientX, y: e.touches[0].clientY, armed: false, timer: setTimeout(function () { if (!rd) return; rd.armed = true; window.LoomTalk.read(el._text, el); }, 500) };
+    var d = rd = { x: e.touches[0].clientX, y: e.touches[0].clientY, armed: false, pill: null, timer: 0 };
+    d.timer = setTimeout(function () {
+      if (rd !== d) return;
+      d.pill = window.LoomTalk.holdPill(RD_HOLD - RD_SHOW);
+      d.timer = setTimeout(function () {
+        if (rd !== d) return;
+        d.pill.remove(); d.pill = null; d.armed = true;
+        window.LoomTalk.read(el._text, el);
+      }, RD_HOLD - RD_SHOW);
+    }, RD_SHOW);
   }, { passive: true });
   scroller.addEventListener('touchmove', function (e) { if (rd && !rd.armed && e.touches[0] && Math.abs(e.touches[0].clientX - rd.x) + Math.abs(e.touches[0].clientY - rd.y) > 10) rdCancel(); }, { passive: true });
   scroller.addEventListener('touchend', function () { if (rd && rd.armed) window.LoomTalk.unlock(); rdCancel(); }, { passive: true });
