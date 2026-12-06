@@ -111,6 +111,11 @@ describe('phone shell', () => {
     expect([...APP_JS.matchAll(/gbtn\('New chat'/g)].length).toBe(1);
     expect(APP_JS).not.toContain("'aria-label': 'New chat'");
     expect(APP_JS).toContain("gbtn('Search chats'");
+    // New chat is a page of its own (#new) with the chat's composer, not a sheet.
+    expect(APP_JS).not.toContain('newChatSheet');
+    expect(APP_JS).toContain("if (x === 'new') return { screen: 'new' };");
+    expect(APP_JS).toContain('new: newChatScreen');
+    expect(APP_CSS).toContain('.nchip {');
     expect(APP_CSS).toContain('grid-template-columns: repeat(3, minmax(0, 1fr))');
     expect(APP_CSS).toMatch(/#app\.kb \.tabbar \{ display: none; \}/);
   });

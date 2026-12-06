@@ -61,10 +61,12 @@ describe('stay awake', () => {
     const flag = path.join(dir, 'a "quoted" $dir', 'stay-awake.json');
     fs.mkdirSync(path.dirname(flag));
     fs.writeFileSync(flag, JSON.stringify({ id: 'aa11', until: 0 }));
-    execFileSync('/bin/sh', ['-c', rootCommand({ flag, id: 'aa11', seconds: 1, poll: 0.2, pmset: s.pmset, caffeinate: s.caffeinate })]);
+    execFileSync('/bin/sh', ['-c', rootCommand({ flag, id: 'aa11', seconds: 3, poll: 0.2, pmset: s.pmset, caffeinate: s.caffeinate })]);
     expect(s.log()[0]).toBe('pmset -b disablesleep 1');
+    // Seen while the run is still going: on a loaded machine a one-second run can end before the stand-in logs.
+    await waitFor(() => s.log().includes('caffeinate -i -s -t 3'), 2500);
+    expect(s.log()).not.toContain('pmset -b disablesleep 0');
     await waitFor(() => s.log().includes('pmset -b disablesleep 0'));
-    expect(s.log()).toContain('caffeinate -i -s -t 1');
     await waitFor(() => !fs.existsSync(flag));
   });
 

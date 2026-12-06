@@ -80,9 +80,10 @@ html.dragging, html.dragging body { overscroll-behavior: none; }
 .mvopt + .mvopt { border-top: 1px solid var(--border); }
 .mvopt.on { color: var(--accent); font-weight: 600; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
-.nsel, .ninput { width: 100%; min-height: 44px; margin-bottom: 10px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font-size: 16px; }
-.ninput { resize: vertical; min-height: 120px; line-height: 1.4; }
-.nlab { display: block; margin: 8px 0 4px; font-size: 12px; color: var(--muted); }
+.nhome .cht { font-size: 24px; font-weight: 600; }
+.nchips { display: flex; gap: 8px; min-width: 0; }
+.nchip { flex: 0 1 auto; min-width: 0; max-width: 50%; height: 34px; padding: 0 12px; border-radius: 17px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 14px; text-overflow: ellipsis; }
+.nchip[disabled] { opacity: .45; }
 .prow { cursor: default; }
 .prow.bad .stopic { color: var(--danger); }
 .prow .stail { white-space: pre-wrap; }

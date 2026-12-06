@@ -382,7 +382,7 @@ function setFloat(o) {
   var dot = o.dot ? h('span', { class: 'ldot' }) : null;
   var text = h('span', { class: 'ltext', text: o.label || '' });
   var label = h('div', { class: 'flabel' }, dot, text);
-  var pill = h('div', { class: 'glass gpill' }, gbtn('Search chats', icon('search'), function () { location.hash = '#search'; }, 'searchbtn'), gbtn('New chat', icon('newchat'), newChatSheet, 'newbtn'));
+  var pill = h('div', { class: 'glass gpill' }, gbtn('Search chats', icon('search'), function () { location.hash = '#search'; }, 'searchbtn'), gbtn('New chat', icon('newchat'), function () { location.hash = '#new'; }, 'newbtn'));
   (o.extra || []).forEach(function (b) { pill.appendChild(b); });
   topEl.appendChild(h('div', { class: 'fbar' }, left, label, pill));
   return { dot: dot, text: text, pill: pill };
@@ -403,6 +403,7 @@ function parseHash() {
   if (x.indexOf('outbox?s=') === 0) { try { return { screen: 'detail', key: decodeURIComponent(x.slice(9)) }; } catch (e) {} }
   if (x === 'settings') return { screen: 'settings' };
   if (x === 'search') return { screen: 'search' };
+  if (x === 'new') return { screen: 'new' };
   // #sessions and an empty hash: the Chat tab, which opens the last chat viewed.
   return { screen: 'chat' };
 }
@@ -417,7 +418,7 @@ function route() {
   screenEl.style.removeProperty('--dtop');
   topEl = h('div', { class: 'ftop' });
   screenEl.appendChild(topEl);
-  setActiveTab(r.screen === 'detail' || r.screen === 'chat' ? 'chat' : r.screen);
+  setActiveTab(r.screen === 'detail' || r.screen === 'chat' || r.screen === 'new' ? 'chat' : r.screen);
   if (r.screen === 'detail' && r.key.indexOf('archive:') !== 0) ls(LAST_CHAT, r.key);
   curScreen = SCREENS[r.screen](r) || {};
   fitTop();
@@ -436,7 +437,7 @@ var STATUS = {
 };
 function statusInfo(k) { return STATUS[k] || STATUS.recent; }
 function sessionByKey(key) { return S.sessions.filter(function (s) { return s.key === key; })[0] || null; }
-// A chat just started from the + sheet: open it once its launch has a live chat (key), or give up after a minute.
+// A chat just started from the New chat page: open it once its launch has a live chat (key), or give up after a minute.
 var OPENING = null;
 function openStarted() {
   if (!OPENING) return;
@@ -451,84 +452,128 @@ function launchAct(l, what) {
     return loadSessions();
   });
 }
-// The + sheet: project, group, first prompt, photos. Start hands it to the desktop's New thread.
-function newChatSheet() {
-  openSheet(function (sheet, close) {
-    var proj = h('select', { class: 'nsel', 'aria-label': 'Project' });
-    var grp = h('select', { class: 'nsel', 'aria-label': 'Group' });
-    var ta = h('textarea', { class: 'ninput', rows: '5', placeholder: 'What should Claude work on?', 'aria-label': 'First prompt' });
-    var fileIn = h('input', { type: 'file', accept: 'image/*', multiple: 'multiple', class: 'filein', 'aria-hidden': 'true', tabindex: '-1' });
-    var attachBtn = h('button', { class: 'btn', text: 'Add photo', on: { click: function () { fileIn.click(); } } });
-    var thumbs = h('div', { class: 'thumbs' });
-    var go = h('button', { class: 'btn big pri', text: 'Start' });
-    var pending = [], busy = false;
-    sheet.appendChild(h('div', { class: 'ttl', text: 'New chat' }));
-    sheet.appendChild(h('label', { class: 'nlab', text: 'Project' }));
-    sheet.appendChild(proj);
-    sheet.appendChild(h('label', { class: 'nlab', text: 'Group' }));
-    sheet.appendChild(grp);
-    sheet.appendChild(ta);
-    sheet.appendChild(thumbs);
-    sheet.appendChild(h('div', { class: 'ro' }, attachBtn, fileIn));
-    sheet.appendChild(h('div', { class: 'ro' }, h('button', { class: 'btn big', text: 'Cancel', on: { click: close } }), go));
-    proj.appendChild(h('option', { value: '', text: 'Loading…' }));
-    grp.appendChild(h('option', { value: '0', text: 'No group' }));
-    S.groups.forEach(function (g) { grp.appendChild(h('option', { value: String(g.id), text: g.name })); });
-    api('/m/api/new').then(function (r) {
-      clear(proj);
-      var list = r.ok ? (r.json.projects || []) : [];
-      if (!list.length) { proj.appendChild(h('option', { value: '', text: 'No projects' })); return; }
-      list.forEach(function (p) { proj.appendChild(h('option', { value: p.path, text: p.name || p.path })); });
-      proj.value = r.json.default || list[0].path;
+// The New chat page (#new), laid out like a chat with nothing in it yet: a prompt in the middle,
+// and at the bottom the chat's own composer with the project and group above it. Send hands the
+// first prompt to the desktop's New thread and the page opens the chat once it is live.
+function newChatScreen() {
+  setFloat({ label: 'New chat' });
+  var KEY = '#new';
+  var proj = h('select', { class: 'nchip', 'aria-label': 'Project' });
+  var grp = h('select', { class: 'nchip', 'aria-label': 'Group' });
+  var ta = h('textarea', { class: 'tinput', rows: '1', placeholder: 'What should Claude work on?', enterkeyhint: 'enter', 'aria-label': 'First prompt' });
+  var fileIn = h('input', { type: 'file', accept: 'image/*', multiple: 'multiple', class: 'filein', 'aria-hidden': 'true', tabindex: '-1' });
+  var attachBtn = h('button', { class: 'attachbtn', 'aria-label': 'Attach photos', title: 'Attach photos', on: { click: function () { fileIn.click(); } } }, icon('plus'));
+  var micBtn = h('button', { class: 'micbtn', 'aria-label': 'Dictate', title: 'Dictate', style: 'display:none' }, icon('mic'));
+  var go = h('button', { class: 'sendbtn', 'aria-label': 'Start chat' }, icon('send'));
+  var thumbs = h('div', { class: 'thumbs' });
+  var crow = h('div', { class: 'crow' }, attachBtn, h('div', { class: 'tbox' }, ta), micBtn, go, fileIn);
+  var headline = h('div', { class: 'cht', text: 'What are we working on?' });
+  var sub = h('div', { class: 'muted', text: S.live ? 'It starts on your Mac, in the project below.' : 'Can’t reach Loom on your Mac. Check that it is running and that Phone access is on.' });
+  var mid = h('div', { class: 'chome nhome' }, headline, sub);
+  var pending = [], busy = false, alive = true, dict = null, giveUp = 0;
+  screenEl.appendChild(h('div', { class: 'scr dscr' }, mid, h('div', { class: 'composer' }, h('div', { class: 'nchips' }, proj, grp), thumbs, crow)));
+  mid.addEventListener('click', function () { ta.blur(); });
+  proj.appendChild(h('option', { value: '', text: 'Loading…' }));
+  grp.appendChild(h('option', { value: '0', text: 'No group' }));
+  S.groups.forEach(function (g) { grp.appendChild(h('option', { value: String(g.id), text: g.name })); });
+  api('/m/api/new').then(function (r) {
+    if (!alive) return;
+    clear(proj);
+    var list = r.ok ? (r.json.projects || []) : [];
+    if (!list.length) { proj.appendChild(h('option', { value: '', text: 'No projects' })); return; }
+    list.forEach(function (p) { proj.appendChild(h('option', { value: p.path, text: p.name || p.path })); });
+    proj.value = r.json.default || list[0].path;
+  });
+  function grow() { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; }
+  function paintCompose() {
+    var has = ta.value.length > 0;
+    crow.classList.toggle('sm', has || document.activeElement === ta);
+    crow.classList.toggle('txt', has);
+  }
+  ta.value = drafts[KEY] || '';
+  ta.addEventListener('input', function () { drafts[KEY] = ta.value; paintCompose(); grow(); });
+  ta.addEventListener('focus', paintCompose);
+  ta.addEventListener('blur', paintCompose);
+  paintCompose(); grow();
+  function paintThumbs() {
+    clear(thumbs);
+    pending.forEach(function (p) {
+      var rm = h('button', { class: 'thumbx', 'aria-label': 'Remove photo', on: { click: function () {
+        pending = pending.filter(function (q) { return q !== p; }); URL.revokeObjectURL(p.url); paintThumbs();
+      } } }, '×');
+      thumbs.appendChild(h('div', { class: 'thumb' + (p.err ? ' bad' : p.id ? '' : ' up') }, h('img', { src: p.url, alt: '' }), rm));
     });
-    function paintThumbs() {
-      clear(thumbs);
-      pending.forEach(function (p) {
-        var rm = h('button', { class: 'thumbx', 'aria-label': 'Remove photo', on: { click: function () {
-          pending = pending.filter(function (q) { return q !== p; }); URL.revokeObjectURL(p.url); paintThumbs();
-        } } }, '×');
-        thumbs.appendChild(h('div', { class: 'thumb' + (p.err ? ' bad' : p.id ? '' : ' up') }, h('img', { src: p.url, alt: '' }), rm));
-      });
-    }
-    function addFiles(files) {
-      Array.prototype.forEach.call(files || [], function (f) {
-        if (!/^image\//.test(f.type) || pending.length >= 10) return;
-        var p = { url: URL.createObjectURL(f), id: '', err: false };
-        pending.push(p); paintThumbs();
-        shrink(f).then(function (blob) {
-          return fetch('/m/api/image', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': blob.type || 'application/octet-stream' }, body: blob });
-        }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, json: j }; }); })
-          .catch(function () { return { ok: false, json: {} }; })
-          .then(function (x) {
-            if (x.ok && x.json.id) p.id = x.json.id; else { p.err = true; toast(errText({ json: x.json }, 'Could not upload photo')); }
-            paintThumbs();
-          });
-      });
-    }
-    fileIn.addEventListener('change', function () { addFiles(fileIn.files); fileIn.value = ''; });
-    ta.addEventListener('paste', function (e) {
-      var fs = pastedImages(e);
-      if (fs.length) { e.preventDefault(); addFiles(fs); }
+  }
+  function addFiles(files) {
+    Array.prototype.forEach.call(files || [], function (f) {
+      if (!/^image\//.test(f.type) || pending.length >= 10) return;
+      var p = { url: URL.createObjectURL(f), id: '', err: false };
+      pending.push(p); paintThumbs();
+      shrink(f).then(function (blob) {
+        return fetch('/m/api/image', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': blob.type || 'application/octet-stream' }, body: blob });
+      }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, json: j }; }); })
+        .catch(function () { return { ok: false, json: {} }; })
+        .then(function (x) {
+          if (x.ok && x.json.id) p.id = x.json.id; else { p.err = true; toast(errText({ json: x.json }, 'Could not upload photo')); }
+          paintThumbs();
+        });
     });
-    go.addEventListener('click', function () {
-      if (busy) return;
-      var prompt = ta.value.trim(), ids = pending.filter(function (p) { return p.id; }).map(function (p) { return p.id; });
-      if (pending.some(function (p) { return !p.id && !p.err; })) { toast('Photos are still uploading'); return; }
-      if (!proj.value) { toast('Pick a project'); return; }
-      if (!prompt && !ids.length) { toast('Write a prompt first'); return; }
-      busy = true; go.disabled = true; go.textContent = 'Starting…';
-      var body = { project: proj.value, prompt: prompt, images: ids };
-      if (Number(grp.value)) body.group_id = Number(grp.value);
-      api('/m/api/new', { body: body }).then(function (x) {
-        busy = false; go.disabled = false; go.textContent = 'Start';
-        if (!x.ok) { toast(errText(x, 'Could not start the chat')); return; }
-        OPENING = { pane: x.json.pane_id || '', until: Date.now() + 60000 };
-        close();
-        toast('Starting…');
-        loadSessions(); setTimeout(loadSessions, 1500);
-      });
+  }
+  fileIn.addEventListener('change', function () { addFiles(fileIn.files); fileIn.value = ''; });
+  ta.addEventListener('paste', function (e) {
+    var fs = pastedImages(e);
+    if (fs.length) { e.preventDefault(); addFiles(fs); }
+  });
+  // Dictation, as in a chat: tap to record, tap again to stop; the words land in the box.
+  voiceReady().then(function (ok) { if (alive && ok && window.LoomTalk && window.LoomTalk.dictate) micBtn.style.display = ''; });
+  function micState(st) { micBtn.setAttribute('data-state', st); micBtn.setAttribute('aria-label', st === 'rec' ? 'Stop dictating' : st === 'busy' ? 'Transcribing' : 'Dictate'); micBtn.style.removeProperty('--lvl'); }
+  micBtn.addEventListener('click', function () {
+    if (micBtn.getAttribute('data-state') === 'busy') return;
+    if (dict) { micState('busy'); dict.stop(); return; }
+    ta.blur();
+    var d = dict = window.LoomTalk.dictate({ onLevel: function (rms) { micBtn.style.setProperty('--lvl', Math.min(1, rms * 8).toFixed(2)); } });
+    micState('rec');
+    d.done.then(function (text) {
+      if (dict === d) dict = null;
+      if (!alive) return;
+      micState('');
+      if (!text) { toast('Didn’t catch that'); return; }
+      var cur = ta.value.replace(/\s+$/, '');
+      ta.value = cur ? cur + ' ' + text : text;
+      drafts[KEY] = ta.value; paintCompose(); grow();
+    }, function (e) {
+      if (dict === d) dict = null;
+      if (!alive) return;
+      micState(''); toast(e && e.message ? e.message : 'Could not record');
     });
   });
+  function setBusy(on) {
+    busy = on; go.disabled = on; ta.disabled = on; proj.disabled = on; grp.disabled = on; attachBtn.disabled = on;
+    headline.textContent = on ? 'Starting your chat…' : 'What are we working on?';
+    sub.textContent = on ? 'It opens here as soon as it is live on your Mac.' : 'It starts on your Mac, in the project below.';
+  }
+  go.addEventListener('click', function () {
+    if (busy) return;
+    var prompt = ta.value.trim(), ids = pending.filter(function (p) { return p.id; }).map(function (p) { return p.id; });
+    if (pending.some(function (p) { return !p.id && !p.err; })) { toast('Photos are still uploading'); return; }
+    if (!proj.value) { toast('Pick a project'); return; }
+    if (!prompt && !ids.length) { toast('Write a prompt first'); return; }
+    ta.blur();
+    setBusy(true);
+    var body = { project: proj.value, prompt: prompt, images: ids };
+    if (Number(grp.value)) body.group_id = Number(grp.value);
+    api('/m/api/new', { body: body }).then(function (x) {
+      if (!alive) return;
+      if (!x.ok) { setBusy(false); toast(errText(x, 'Could not start the chat')); return; }
+      // openStarted (after each sessions load) moves to the chat; the page stays put until then.
+      OPENING = { pane: x.json.pane_id || '', until: Date.now() + 60000 };
+      ta.value = ''; drafts[KEY] = ''; paintCompose(); grow();
+      pending.forEach(function (p) { URL.revokeObjectURL(p.url); }); pending = []; paintThumbs();
+      loadSessions(); setTimeout(loadSessions, 1500);
+      giveUp = setTimeout(function () { if (alive) { setBusy(false); toast('Still starting. It will show in your chat list.'); } }, 60000);
+    });
+  });
+  return { stop: function () { alive = false; clearTimeout(giveUp); if (dict) { dict.cancel(); dict = null; } pending.forEach(function (p) { URL.revokeObjectURL(p.url); }); } };
 }
 function loadSessions() {
   return api('/m/api/sessions').then(function (r) {
@@ -2167,7 +2212,7 @@ function searchScreen() {
 }
 
 // ---- boot ------------------------------------------------------------------------
-var SCREENS = { chat: chatHomeScreen, search: searchScreen, detail: detailScreen, outbox: outboxScreen, settings: settingsScreen };
+var SCREENS = { chat: chatHomeScreen, new: newChatScreen, search: searchScreen, detail: detailScreen, outbox: outboxScreen, settings: settingsScreen };
 function startApp() {
   buildShell();
   stopPollsOnly();
