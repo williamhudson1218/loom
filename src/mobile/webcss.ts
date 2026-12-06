@@ -210,21 +210,19 @@ html.dragging, html.dragging body { overscroll-behavior: none; }
 .composer { padding: 6px 12px 8px; display: flex; flex-direction: column; gap: 10px; background: var(--bg); }
 .quick { display: flex; gap: 8px; overflow-x: auto; }
 .qbtn { flex: none; height: 36px; padding: 0 14px; border-radius: 18px; font-size: 14px; background: var(--surface); border: 1px solid var(--border); }
-.crow { display: flex; gap: 6px; align-items: flex-end; padding: 6px; border-radius: 27px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 2px 12px rgba(0,0,0,.1); }
-/* The photo button sits inside the text box's left edge, so the box gets most of the row. */
-.tbox { flex: 1; min-width: 0; position: relative; display: flex; }
+.crow { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-radius: 24px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 2px 12px rgba(0,0,0,.1); }
+/* The text has the box's full width; the buttons sit in a row under it, attach at the left and the rest at the right. */
+.tbox { min-width: 0; position: relative; display: flex; }
+.cacts { display: flex; align-items: center; gap: 6px; }
+.cgap { flex: 1; }
 .stopbtn { flex: none; width: 40px; height: 40px; border-radius: 20px; display: flex; align-items: center; justify-content: center; background: var(--surface2); border: 0; color: var(--danger); }
 .sendbtn { flex: none; width: 40px; height: 40px; border-radius: 20px; border: 0; display: flex; align-items: center; justify-content: center; background: var(--text); color: var(--bg); }
 .sendbtn[disabled], .btn[disabled], .qbtn[disabled], .stopbtn[disabled] { opacity: .45; }
-.tinput { flex: 1; min-width: 0; resize: none; min-height: 40px; max-height: 140px; padding: 10px 4px; border-radius: 0; font-size: 16px; outline: none; background: transparent; border: 0; line-height: 20px; }
-button.attachbtn { flex: none; width: 40px; height: 40px; padding: 0; border-radius: 20px; display: flex; align-items: center; justify-content: center; background: var(--surface2); border: 0; color: var(--text2); transition: width .16s ease, height .16s ease, border-radius .16s ease, margin .16s ease; }
+.tinput { flex: 1; min-width: 0; resize: none; min-height: 40px; max-height: 140px; padding: 8px 8px; border-radius: 0; font-size: 16px; outline: none; background: transparent; border: 0; line-height: 20px; }
+button.attachbtn { flex: none; width: 40px; height: 40px; padding: 0; border-radius: 20px; display: flex; align-items: center; justify-content: center; background: var(--surface2); border: 0; color: var(--text2); }
 .attachbtn[disabled] { opacity: .45; }
-button.micbtn { flex: none; width: 40px; height: 40px; padding: 0; border-radius: 20px; display: flex; align-items: center; justify-content: center; background: transparent; border: 0; color: var(--text2); position: relative; transition: width .16s ease, height .16s ease, border-radius .16s ease, margin .16s ease; }
-/* Focused or holding text: attach and mic shrink (they sit at the bottom edge beside the first line), and mic goes once there is text. */
-.crow.sm button.attachbtn, .crow.sm button.micbtn { width: 30px; height: 30px; border-radius: 15px; margin-bottom: 5px; }
-.crow.sm .attachbtn svg, .crow.sm .micbtn svg { width: 17px; height: 17px; }
-.crow.txt button.micbtn { display: none; }
-@media (prefers-reduced-motion: reduce) { button.attachbtn, button.micbtn, .dpanel, .dbackdrop { transition: none; } }
+button.micbtn { flex: none; width: 40px; height: 40px; padding: 0; border-radius: 20px; display: flex; align-items: center; justify-content: center; background: transparent; border: 0; color: var(--text2); position: relative; }
+@media (prefers-reduced-motion: reduce) { .dpanel, .dbackdrop { transition: none; } }
 .micbtn[disabled] { opacity: .45; }
 .micbtn[data-state="rec"] { background: var(--danger); color: #fff; box-shadow: 0 0 0 calc(var(--lvl, 0) * 8px) rgba(217, 68, 58, .28); transition: box-shadow .08s linear; }
 .micbtn[data-state="busy"] { opacity: .6; animation: micbusy 1s ease-in-out infinite; }

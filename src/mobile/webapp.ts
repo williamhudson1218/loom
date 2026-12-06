@@ -466,7 +466,7 @@ function newChatScreen() {
   var micBtn = h('button', { class: 'micbtn', 'aria-label': 'Dictate', title: 'Dictate', style: 'display:none' }, icon('mic'));
   var go = h('button', { class: 'sendbtn', 'aria-label': 'Start chat' }, icon('send'));
   var thumbs = h('div', { class: 'thumbs' });
-  var crow = h('div', { class: 'crow' }, attachBtn, h('div', { class: 'tbox' }, ta), micBtn, go, fileIn);
+  var crow = h('div', { class: 'crow' }, h('div', { class: 'tbox' }, ta), h('div', { class: 'cacts' }, attachBtn, h('span', { class: 'cgap' }), micBtn, go), fileIn);
   var headline = h('div', { class: 'cht', text: 'What are we working on?' });
   var sub = h('div', { class: 'muted', text: S.live ? 'It starts on your Mac, in the project below.' : 'Can’t reach Loom on your Mac. Check that it is running and that Phone access is on.' });
   var mid = h('div', { class: 'chome nhome' }, headline, sub);
@@ -485,16 +485,9 @@ function newChatScreen() {
     proj.value = r.json.default || list[0].path;
   });
   function grow() { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; }
-  function paintCompose() {
-    var has = ta.value.length > 0;
-    crow.classList.toggle('sm', has || document.activeElement === ta);
-    crow.classList.toggle('txt', has);
-  }
   ta.value = drafts[KEY] || '';
-  ta.addEventListener('input', function () { drafts[KEY] = ta.value; paintCompose(); grow(); });
-  ta.addEventListener('focus', paintCompose);
-  ta.addEventListener('blur', paintCompose);
-  paintCompose(); grow();
+  ta.addEventListener('input', function () { drafts[KEY] = ta.value; grow(); });
+  grow();
   function paintThumbs() {
     clear(thumbs);
     pending.forEach(function (p) {
@@ -540,7 +533,7 @@ function newChatScreen() {
       if (!text) { toast('Didn’t catch that'); return; }
       var cur = ta.value.replace(/\s+$/, '');
       ta.value = cur ? cur + ' ' + text : text;
-      drafts[KEY] = ta.value; paintCompose(); grow();
+      drafts[KEY] = ta.value; grow();
     }, function (e) {
       if (dict === d) dict = null;
       if (!alive) return;
@@ -567,7 +560,7 @@ function newChatScreen() {
       if (!x.ok) { setBusy(false); toast(errText(x, 'Could not start the chat')); return; }
       // openStarted (after each sessions load) moves to the chat; the page stays put until then.
       OPENING = { pane: x.json.pane_id || '', until: Date.now() + 60000 };
-      ta.value = ''; drafts[KEY] = ''; paintCompose(); grow();
+      ta.value = ''; drafts[KEY] = ''; grow();
       pending.forEach(function (p) { URL.revokeObjectURL(p.url); }); pending = []; paintThumbs();
       loadSessions(); setTimeout(loadSessions, 1500);
       giveUp = setTimeout(function () { if (alive) { setBusy(false); toast('Still starting. It will show in your chat list.'); } }, 60000);
@@ -1125,7 +1118,8 @@ function detailScreen(r) {
   var micBtn = h('button', { class: 'micbtn', 'aria-label': 'Dictate', title: 'Dictate', style: 'display:none' }, icon('mic'));
   var fileIn = h('input', { type: 'file', accept: 'image/*', multiple: 'multiple', class: 'filein', 'aria-hidden': 'true', tabindex: '-1' });
   var thumbs = h('div', { class: 'thumbs' });
-  var crow = h('div', { class: 'crow' }, attachBtn, h('div', { class: 'tbox' }, ta), micBtn, stopBtn, sendBtn, fileIn);
+  // The reply box: the text on top with the full width, the buttons in a row under it (attach at the left).
+  var crow = h('div', { class: 'crow' }, h('div', { class: 'tbox' }, ta), h('div', { class: 'cacts' }, attachBtn, h('span', { class: 'cgap' }), micBtn, stopBtn, sendBtn), fileIn);
   var composer = h('div', { class: 'composer' }, quick, thumbs, crow);
   var pending = [];
   var canReply = true, lastSig = '', busy = false, alive = true, archived = key.indexOf('archive:') === 0;
@@ -1208,18 +1202,7 @@ function detailScreen(r) {
 
   ta.value = drafts[key] || '';
   function grow() { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; }
-  // The reply box gives the text the room: with the box focused or holding text, attach and mic
-  // shrink (CSS .sm), and mic goes away once there is text (.txt). Send and Stop keep their size.
-  function paintCompose() {
-    var has = ta.value.length > 0;
-    crow.classList.toggle('sm', has || document.activeElement === ta);
-    crow.classList.toggle('txt', has);
-  }
-  // paintCompose first: hiding mic widens the box, and the height must be measured at the new width.
-  ta.addEventListener('input', function () { drafts[key] = ta.value; paintCompose(); grow(); });
-  crow.addEventListener('transitionend', function (e) { if (e.target !== ta && ta.value) grow(); });
-  ta.addEventListener('focus', paintCompose);
-  ta.addEventListener('blur', paintCompose);
+  ta.addEventListener('input', function () { drafts[key] = ta.value; grow(); });
 
   // Photos: downscaled in the browser (2048 px long edge, JPEG), uploaded as soon as they are picked,
   // and sent with the reply as ids. A gif goes up as it is.
@@ -1422,7 +1405,7 @@ function detailScreen(r) {
     api('/m/api/reply', { body: payload }).then(function (x) {
       busy = false; sendBtn.disabled = !canReply;
       if (x.ok) {
-        ta.value = ''; drafts[key] = ''; grow(); paintCompose();
+        ta.value = ''; drafts[key] = ''; grow();
         if (own) { pending.forEach(function (p) { if (q.urls.indexOf(p.url) < 0) URL.revokeObjectURL(p.url); }); pending = []; paintThumbs(); }
         q.sent = true; q.at = Date.now();
         follow = true; showPill(false); sentAt = Date.now(); liveOn = true;
@@ -1454,7 +1437,7 @@ function detailScreen(r) {
       if (!text) { toast('Didn’t catch that'); return; }
       var cur = ta.value.replace(/\s+$/, '');
       ta.value = cur ? cur + ' ' + text : text;
-      drafts[key] = ta.value; grow(); paintCompose();
+      drafts[key] = ta.value; grow();
     }, function (e) {
       if (dict === d) dict = null;
       if (!alive) return;
@@ -1550,7 +1533,7 @@ function detailScreen(r) {
     if (!window.LoomTalk) { toast('Conversation mode didn’t load'); return; }
     window.LoomTalk.open({ key: key, name: sess.name || sess.topic || 'session', onClose: function () { if (alive) load(); } });
   });
-  paintHead(); paintEnabled(); grow(); paintCompose();
+  paintHead(); paintEnabled(); grow();
   var p = poll(function () { if (liveOn || Date.now() - lastLoad >= 2900) load(); }, 1500);
   return { stop: function () { alive = false; if (dict) { dict.cancel(); dict = null; } p.stop(); sentQ.forEach(dropSent); sentQ = []; kit.stop(); rdCancel(); if (window.LoomTalk) { window.LoomTalk.stopReading(); window.LoomTalk.close(); } } };
 }

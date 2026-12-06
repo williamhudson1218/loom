@@ -138,11 +138,12 @@ describe('phone shell', () => {
     expect(APP_JS).toContain("backdrop.addEventListener('click'");
   });
 
-  it('shrinks attach and mic in the reply box, and drops mic once there is text', () => {
-    expect(APP_CSS).toContain('.crow.sm button.attachbtn, .crow.sm button.micbtn { width: 30px; height: 30px;');
-    expect(APP_CSS).toContain('.crow.txt button.micbtn { display: none; }');
-    expect(APP_JS).toContain("crow.classList.toggle('sm'");
-    expect(APP_JS).toContain("crow.classList.toggle('txt'");
+  it('puts the reply box buttons in a row under the text, in a chat and on New chat', () => {
+    expect(APP_CSS).toContain('.crow { display: flex; flex-direction: column;');
+    expect(APP_CSS).toContain('.cacts { display: flex; align-items: center; gap: 6px; }');
+    expect([...APP_JS.matchAll(/h\('div', \{ class: 'crow' \}, h\('div', \{ class: 'tbox' \}, ta\), h\('div', \{ class: 'cacts' \}, attachBtn, h\('span', \{ class: 'cgap' \}\), micBtn,/g)].length).toBe(2);
+    expect(APP_CSS).not.toContain('.crow.sm');
+    expect(APP_JS).not.toContain('paintCompose');
   });
 
   it('groups waiting drafts under their chat, newest group first', () => {
