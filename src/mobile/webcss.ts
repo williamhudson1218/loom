@@ -428,6 +428,20 @@ a.where.lnk { color: var(--text); text-decoration: underline; text-decoration-co
 .lfiles { display: flex; flex-direction: column; border-top: 1px solid var(--border); padding-top: 6px; gap: 6px; }
 .lfile { display: flex; align-items: baseline; gap: 10px; }
 .lpath { flex: 1; min-width: 0; font-size: 12.5px; overflow-wrap: anywhere; color: var(--text2); }
+.lsess { gap: 8px; border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.lsess.ls-merged { border-color: color-mix(in srgb, #2ea043 55%, var(--border)); }
+.lshead { display: flex; align-items: center; gap: 8px; }
+.lsstage { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; }
+.lsdot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+.ls-merged .lsdot { background: #2ea043; }
+.lsdot.live { background: var(--accent); animation: lspulse 1.2s ease-in-out infinite alternate; }
+@keyframes lspulse { from { opacity: 1; transform: scale(1); } to { opacity: .35; transform: scale(.8); } }
+@media (prefers-reduced-motion: reduce) { .lsdot.live { animation: none; } }
+.lsfeats { display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+.lsfeat { display: flex; align-items: baseline; gap: 10px; padding: 8px 0; color: var(--text); text-decoration: none; font-size: 15px; }
+.lsfeat + .lsfeat { border-top: 1px solid var(--border); }
+.lsname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.lslinks { display: flex; gap: 18px; flex-wrap: wrap; }
 .oline { margin: 0 4px; font-size: 13px; color: var(--muted); }
 .ogrp { display: flex; flex-direction: column; gap: 8px; }
 .ogh { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 4px 0; padding: 0; border: 0; background: transparent; text-align: left; font-size: 13px; font-weight: 700; color: var(--text2); min-width: 0; }

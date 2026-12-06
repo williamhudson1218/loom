@@ -23,7 +23,7 @@ import type Database from 'better-sqlite3';
 import { openDb as realOpenDb } from '../db.ts';
 import { listTestLinks } from '../testlinks.ts';
 import { suggestReplies } from './suggest.ts';
-import { launchCount, launchRepo } from './launchview.ts';
+import { launchCount, launchRepo, launchSessions, type LaunchRepo, type LaunchStart } from './launchview.ts';
 import { newChallenge, passkeyOf, registerPasskey, rpIdOf, verifyAssertion } from './passkey.ts';
 import type { ShipBoard } from '../ships.ts';
 import type { ShipDetail } from '../shipview.ts';
@@ -1015,14 +1015,26 @@ async function getSession(ctx: RouteCtx): Promise<void> {
   ctx.json(200, { session, messages: page.messages, start: page.start, total: page.total, can_reply: can, drafts, slack, links, live_status });
 }
 
+// What this Loom's phones asked to launch, by repo, until the launch is done (launchview.ts launchSessions). In memory: a Loom restart forgets the bundle, and the page falls back to the ship PR's own members.
+const launchStarts = new Map<string, LaunchStart>();
+
 /** GET /m/api/launch: what the next launch of each ship repo carries (launchview.ts). A repo whose detail fails is left out. */
 async function getLaunch(ctx: RouteCtx): Promise<void> {
   me(ctx);
+  const titles: Record<string, string> = {};
+  for (const c of deps.chats()) titles[`${c.agent}:${c.session_id}`] = c.title;
+  const now = Date.now();
   const repos = await Promise.all(
     deps.launch.boards().map((b) =>
       deps.launch
         .detail(b.repo)
-        .then(launchRepo)
+        .then((d): LaunchRepo => {
+          const start = launchStarts.get(b.repo) ?? null;
+          // The lock comes from the detail (read just now); the ship PRs from the board (refreshed every 15 s).
+          const s = launchSessions({ lock: d.lock ? { ...d.lock, batch: new Array(d.lock.batch).fill('') } : null, shipped: b.shipped }, start, titles, now);
+          if (start && !s.keep) launchStarts.delete(b.repo);
+          return launchRepo(d, s.sessions, s.keep ? start : null);
+        })
         .catch(() => null),
     ),
   );
@@ -1059,8 +1071,14 @@ async function postLaunch(ctx: RouteCtx): Promise<void> {
   const face = verifyAssertion(dev.id, rpIdOf(ctx.req.headers.host), b.assertion && typeof b.assertion === 'object' ? (b.assertion as Record<string, unknown>) : {});
   if (!face.ok) return ctx.json(403, { ok: false, detail: face.detail });
   try {
-    const r = deps.launch.start(await deps.launch.detail(repo));
+    const detail = await deps.launch.detail(repo);
+    if (launchStarts.has(repo) && launchRepo(detail, launchSessions({ lock: null, shipped: deps.launch.boards().find((x) => x.repo === repo)?.shipped ?? [] }, launchStarts.get(repo)!, {}, Date.now()).sessions).can === false) {
+      return ctx.json(409, { ok: false, detail: 'A launch is already in progress.' });
+    }
+    const r = deps.launch.start(detail);
     if (!r.ok) return ctx.json(r.status, { ok: false, detail: r.detail });
+    const view = launchRepo(detail);
+    launchStarts.set(repo, { startedAt: Date.now(), where: r.where, features: view.features.map((f) => ({ key: f.key, name: f.name, files: f.files.length })), files: view.features.flatMap((f) => f.files.map((x) => x.path)) });
     ctx.json(200, { ok: true, where: r.where });
   } catch (e) {
     ctx.json(500, { ok: false, detail: (e as Error).message });

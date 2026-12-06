@@ -1865,7 +1865,24 @@ function launchScreen() {
   var list = h('div', { class: 'list', style: 'gap:12px' });
   var scroller = h('div', { class: 'scroll padtop' }, list);
   screenEl.appendChild(h('div', { class: 'scr' }, scroller));
-  var alive = true, repos = null, open = {}, busy = false, sig = '';
+  var alive = true, repos = null, open = {}, busy = false, sig = '', lastLoad = 0;
+  var STAGE_TEXT = { starting: 'Starting the launch…', committing: 'Committing the batch…', checks: 'Waiting on checks and review', merged: 'Launched', closed: 'Closed without merging' };
+  function inFlight() { return busy || (repos || []).some(function (r) { return r.sessions.some(function (s) { return s.stage !== 'merged' && s.stage !== 'closed'; }); }); }
+  // A launch under way: its stage, the features bundled into it, its PR and the chat running it.
+  // It stays on the page until the PR merges (and ten minutes after, as Launched).
+  function sessionEl(s) {
+    var done = s.stage === 'merged' || s.stage === 'closed', n = s.features.length;
+    return h('article', { class: 'draft lsess ls-' + s.stage },
+      h('div', { class: 'lshead' }, h('span', { class: 'lsdot' + (done ? '' : ' live') }), h('span', { class: 'lsstage', text: (s.pr && !done ? 'PR #' + s.pr.number + ' · ' : '') + STAGE_TEXT[s.stage] }), h('span', { class: 'sage', text: ago(s.startedAt) })),
+      s.pr ? h('div', { class: 'ctx', text: s.pr.title }) : null,
+      h('div', { class: 'lfmeta' }, h('span', { text: (n ? n + (n === 1 ? ' feature' : ' features') + ' · ' : '') + s.files + (s.files === 1 ? ' file' : ' files') })),
+      n ? h('div', { class: 'lsfeats' }, s.features.map(function (f) {
+        return h(f.key ? 'a' : 'div', f.key ? { class: 'lsfeat', href: '#s=' + encodeURIComponent(f.key) } : { class: 'lsfeat' }, h('span', { class: 'lsname', text: f.name }), f.files ? h('span', { class: 'sage', text: f.files + (f.files === 1 ? ' file' : ' files') }) : null);
+      })) : null,
+      h('div', { class: 'lslinks' },
+        s.pr ? h('a', { class: 'openlnk', href: s.pr.url, target: '_blank', rel: 'noopener noreferrer', text: 'Open PR #' + s.pr.number }) : null,
+        s.chat ? h('a', { class: 'openlnk', href: '#s=' + encodeURIComponent(s.chat), text: 'Open launch chat' }) : null));
+  }
   function stat(a, d) { return h('span', { class: 'lstat' }, h('span', { class: 'ladd', text: '+' + a }), ' ', h('span', { class: 'ldel', text: '−' + d })); }
   function featureEl(r, f) {
     var id = r.repo + '\u0001' + f.key, on = !!open[id];
@@ -1882,22 +1899,23 @@ function launchScreen() {
       sheet.appendChild(h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.45', text: r.confirm + ' Face ID confirms it is you.' }));
       sheet.appendChild(h('button', { class: 'btn big pri', style: 'flex:none', text: 'Launch', on: { click: function () {
         if (busy) return;
-        busy = true; close();
+        // The button is off from this tap until the page has the launch's own card to show.
+        function free() { busy = false; sig = ''; if (alive) render(); }
+        busy = true; close(); sig = ''; render();
         faceCheck().then(function (assertion) {
-          if (!assertion) { busy = false; return null; }
+          if (!assertion) { free(); return null; }
           return api('/m/api/launch/start', { body: { repo: r.repo, assertion: assertion } }).then(function (x) {
-            busy = false;
-            if (!alive) return;
+            if (!alive) { busy = false; return; }
             toast(x.ok ? 'Launch started' + (x.json && x.json.where ? ' in ' + x.json.where : '') : (x.json && x.json.detail) || 'Couldn’t start the launch');
-            load();
+            return load().then(free);
           });
-        }).catch(function (e) { busy = false; if (alive) toast(e && e.face ? e.face : 'Couldn’t reach your Mac'); });
+        }).catch(function (e) { free(); if (alive) toast(e && e.face ? e.face : 'Couldn’t reach your Mac'); });
       } } }));
       sheet.appendChild(h('button', { class: 'btn big', style: 'flex:none', text: 'Cancel', on: { click: close } }));
     });
   }
   function render() {
-    var next = JSON.stringify(repos) + JSON.stringify(open);
+    var next = JSON.stringify(repos) + JSON.stringify(open) + busy + Math.floor(Date.now() / 60000);
     if (next === sig) return;
     sig = next;
     clear(list);
@@ -1907,14 +1925,16 @@ function launchScreen() {
       var n = r.features.length;
       list.appendChild(h('div', { class: 'lrepo' },
         h('div', { class: 'lrhead' }, h('span', { class: 'lrname', text: r.slug || r.name }), h('span', { class: 'kind', text: r.base })),
-        h('div', { class: 'oline', style: 'margin:0' }, n ? [n + (n === 1 ? ' feature' : ' features') + ' · ' + r.files + (r.files === 1 ? ' file' : ' files') + ' ', stat(r.added, r.deleted)] : 'Nothing is staged.')));
+        h('div', { class: 'oline', style: 'margin:0' }, n ? [n + (n === 1 ? ' feature' : ' features') + ' staged ', stat(r.added, r.deleted)] : r.sessions.length ? 'Nothing else is staged.' : 'Nothing is staged.')));
+      r.sessions.forEach(function (s) { list.appendChild(sessionEl(s)); });
       r.features.forEach(function (f) { list.appendChild(featureEl(r, f)); });
       if (r.waiting.files) list.appendChild(h('div', { class: 'oline', text: 'Not staged, so not in this launch: ' + r.waiting.files + (r.waiting.files === 1 ? ' file' : ' files') + (r.waiting.chats ? ' across ' + r.waiting.chats + (r.waiting.chats === 1 ? ' chat' : ' chats') : '') + '.' }));
-      if (!r.can && r.reason && n) list.appendChild(h('div', { class: 'warnband' }, icon('warn'), h('span', { text: r.reason })));
-      if (n) list.appendChild(h('button', { class: 'btn big pri', style: 'flex:none', disabled: !r.can, text: 'Launch ' + n + (n === 1 ? ' feature' : ' features'), on: { click: function () { start(r); } } }));
+      if (!r.can && r.reason && n && !busy) list.appendChild(h('div', { class: 'warnband' }, icon('warn'), h('span', { text: r.reason })));
+      if (n) list.appendChild(h('button', { class: 'btn big pri', style: 'flex:none', disabled: !r.can || busy, text: busy ? 'Starting…' : 'Launch ' + n + (n === 1 ? ' feature' : ' features'), on: { click: function () { start(r); } } }));
     });
   }
   function load() {
+    lastLoad = Date.now();
     return api('/m/api/launch').then(function (x) {
       if (!alive) return;
       if (!x.ok || !x.json) { if (repos === null) { clear(list); sig = ''; list.appendChild(h('div', { class: 'empty', text: 'Can’t reach Loom on your Mac.' })); } return; }
@@ -1924,7 +1944,8 @@ function launchScreen() {
     }).catch(function () {});
   }
   render();
-  var p = poll(load, 10000);
+  // Every 3 s while a launch is under way, otherwise every 10.
+  var p = poll(function () { if (inFlight() || Date.now() - lastLoad >= 9500) load(); }, 3000);
   return { stop: function () { alive = false; p.stop(); } };
 }
 function outboxScreen() {
