@@ -122,6 +122,10 @@ describe('phone shell', () => {
     // The More sheet lists where the chat leads.
     expect(APP_JS).toContain("class: 'clink', href: l.url, target: '_blank', rel: 'noopener noreferrer'");
     expect(APP_JS).toContain('chatLinks = x.json.links');
+    // A draft being sent shows it, has no buttons, and cannot be sent twice.
+    expect(APP_JS).toContain("if (k.state[d.id]) { close(); return; }");
+    expect(APP_JS).toContain("k.state[d.id] = 'sending';");
+    expect(APP_CSS).toContain('.draft.is-leaving { animation: dleave');
     // A cut-off draft says it can be opened.
     expect([...APP_JS.matchAll(/class: 'morecue'/g)].length).toBe(2);
     expect(APP_CSS).toContain('.htext.open { display: block;');

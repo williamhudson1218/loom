@@ -320,6 +320,16 @@ a.where.lnk { color: var(--text); text-decoration: underline; text-decoration-co
 .draft.mini { flex: none; padding: 12px; gap: 8px; border-radius: 14px; }
 .draft.mini .where { font-size: 15px; }
 .draft.mini .dtext { font-size: 14px; }
+.draft.is-sending { opacity: .75; }
+.draft.is-sent, .draft.is-leaving { border-color: color-mix(in srgb, #2ea043 55%, var(--border)); }
+.draft.is-leaving { animation: dleave .35s ease-in forwards; }
+@keyframes dleave { to { opacity: 0; transform: translateX(28px) scale(.98); } }
+.dstatus { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 40px; font-size: 15px; font-weight: 600; color: var(--text2); }
+.dspin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); animation: dspin .7s linear infinite; }
+@keyframes dspin { to { transform: rotate(360deg); } }
+.dcheck { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: #2ea043; color: #fff; font-size: 14px; animation: dpop .25s ease-out; }
+@keyframes dpop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .draft.is-leaving, .dcheck { animation: none; } .dspin { animation-duration: 1.6s; } }
 .morecue { align-self: flex-start; margin-top: -4px; padding: 4px 0; border: 0; background: transparent; font-size: 13px; font-weight: 600; color: var(--accent); }
 .htext.open { display: block; -webkit-line-clamp: unset; }
 .dtext.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }

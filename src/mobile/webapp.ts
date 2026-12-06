@@ -1606,7 +1606,7 @@ function detailScreen(r) {
   function paintDock() {
     if (!alive) return;
     var vis = kit.visible(), n = vis.length;
-    var sig = JSON.stringify([vis, mem.open, kit.open, kit.editing]);
+    var sig = JSON.stringify([vis, mem.open, kit.open, kit.editing, kit.state]);
     if (sig === dockSig) return;
     dockSig = sig;
     dock.style.display = n ? '' : 'none';
@@ -1664,13 +1664,17 @@ function emailHead(d) {
 var DEDITS = {}, DHIDDEN = {};
 // o.render(): repaint the host. o.reload(): fetch the drafts again. o.mini: the chat's dock (no "from", clamped text).
 function draftKit(o) {
-  var k = { drafts: [], done: [], editing: null, sheet: false, open: {}, cut: {} };
+  // state: a draft on its way out, by id: 'sending' (spinner, no buttons, so it cannot be sent twice),
+  // then 'sent' (a check), then 'leaving' (it fades) before the card goes.
+  var k = { drafts: [], done: [], editing: null, sheet: false, open: {}, cut: {}, state: {} };
   k.msgsOf = function (d) { return DEDITS[d.id] || d.messages || []; };
   k.visible = function () { return k.drafts.filter(function (d) { return !DHIDDEN[d.id]; }); };
   k.busy = function () { return !!(k.editing || k.sheet); };
   // A poll's list. While a card is being edited or its sheet is up, the cards stay put: gone ones drop,
   // new ones queue at the end, and nothing repaints. Returns whether the host should repaint.
   k.take = function (next) {
+    // A card that is sending or showing its check stays until its exit finishes, even once the Mac no longer lists it.
+    next = next.concat(k.drafts.filter(function (x) { return k.state[x.id] && !next.some(function (n) { return n.id === x.id; }); }));
     if (k.busy()) {
       k.drafts = next.length ? k.drafts.filter(function (x) { return next.some(function (n) { return n.id === x.id; }); }).concat(next.filter(function (n) { return !k.drafts.some(function (x) { return x.id === n.id; }); })) : [];
       return false;
@@ -1710,6 +1714,12 @@ function draftKit(o) {
       d.url ? h('a', { class: 'where lnk', href: d.url, target: '_blank', rel: 'noopener noreferrer', text: d.where || '' }) : h('span', { class: 'where', text: d.where || '' })), h('span', { class: 'sage', text: ago(d.created_at) }));
     // An email shows its headers; a review its PR title. A Slack draft's place is the linked name above.
     var ctx = o.mini ? null : d.email ? emailHead(d) : d.app === 'github' && d.ctx ? h('div', { class: 'ctx' }, d.ctx) : null;
+    var st = k.state[d.id];
+    if (st) {
+      var going = verbOf(d) === 'Send' ? ['Sending…', 'Sent'] : ['Posting…', 'Posted'];
+      return h('article', { class: 'draft is-' + st + (o.mini ? ' mini' : ''), 'aria-busy': st === 'sending' ? 'true' : 'false' }, top, ctx, body,
+        h('div', { class: 'dstatus', role: 'status' }, st === 'sending' ? h('span', { class: 'dspin' }) : h('span', { class: 'dcheck', text: '✓' }), h('span', { text: st === 'sending' ? going[0] : going[1] })));
+    }
     return h('article', { class: 'draft' + (o.mini ? ' mini' : '') }, top, ctx, stale, body,
       h('div', { class: 'actions' },
         openLink(d),
@@ -1763,14 +1773,24 @@ function draftKit(o) {
       row.appendChild(h('button', { class: 'btn big pri', text: d.stale ? verb + ' anyway' : verb, on: { click: function () {
         var body = { id: d.id, messages: k.msgsOf(d), after: d.from ? after : 'none' };
         if (d.stale) body.ack_stale = true;
-        close();
+        if (k.state[d.id]) { close(); return; }
+        k.state[d.id] = 'sending';
+        close(); o.render();
+        function back() { delete k.state[d.id]; o.render(); }
         api('/m/api/outbox/send', { body: body }).then(function (x) {
           var said = (d.kind === 'email' ? 'Sent to ' : 'Posted to ') + (d.where || 'destination');
-          if (x.ok) { k.done.push({ text: said }); gone(); delete DEDITS[d.id]; o.render(); toast(said); }
-          else if (x.status === 409) toast(errText(x, 'This changed since it was drafted. Review it again.'));
+          if (x.ok) {
+            k.done.push({ text: said }); delete DEDITS[d.id]; toast(said);
+            k.state[d.id] = 'sent'; o.render();
+            setTimeout(function () { k.state[d.id] = 'leaving'; o.render(); }, 1100);
+            setTimeout(function () { delete k.state[d.id]; gone(); o.render(); o.reload(); }, 1450);
+            return;
+          }
+          back();
+          if (x.status === 409) toast(errText(x, 'This changed since it was drafted. Review it again.'));
           else toast(errText(x, 'Could not send'));
           o.reload();
-        });
+        }).catch(function () { back(); toast('Couldn’t reach your Mac'); });
       } } }));
       sheet.appendChild(row);
     }, function () { k.sheet = false; });
