@@ -1621,7 +1621,7 @@ function emailHead(d) {
 var DEDITS = {}, DHIDDEN = {};
 // o.render(): repaint the host. o.reload(): fetch the drafts again. o.mini: the chat's dock (no "from", clamped text).
 function draftKit(o) {
-  var k = { drafts: [], done: [], editing: null, sheet: false, open: {} };
+  var k = { drafts: [], done: [], editing: null, sheet: false, open: {}, cut: {} };
   k.msgsOf = function (d) { return DEDITS[d.id] || d.messages || []; };
   k.visible = function () { return k.drafts.filter(function (d) { return !DHIDDEN[d.id]; }); };
   k.busy = function () { return !!(k.editing || k.sheet); };
@@ -1650,10 +1650,15 @@ function draftKit(o) {
       });
     } else if (o.mini) {
       var full = !!k.open[d.id];
-      body = msgs.map(function (m) {
-        var b = draftBody(d, m, full ? '' : 'clamp');
-        b.addEventListener('click', function (e) { if (e.target.closest('a')) return; k.open[d.id] = !full; o.render(); });
-        return b;
+      // A draft cut to three lines says so: "Show more" under it, shown only when text really is
+      // hidden (measured once it is laid out), and "Show less" once it is open.
+      var flip = function (e) { if (e.target.closest('a')) return; k.open[d.id] = !full; o.render(); };
+      body = msgs.map(function (m, i) {
+        var b = draftBody(d, m, full ? '' : 'clamp'), ck = d.id + ':' + i;
+        var cue = h('button', { class: 'morecue', text: full ? 'Show less ▴' : 'Show more ▾', style: full && k.cut[ck] ? null : 'display:none', on: { click: flip } });
+        b.addEventListener('click', flip);
+        if (!full) requestAnimationFrame(function () { k.cut[ck] = b.scrollHeight - b.clientHeight > 2; cue.style.display = k.cut[ck] ? '' : 'none'; });
+        return [b, cue];
       });
     } else body = msgs.map(function (m) { return draftBody(d, m); });
     var stale = d.stale ? h('div', { class: 'warnband' }, icon('warn'), h('span', { text: d.stale_note || 'There is new activity since this was drafted.' })) : null;
@@ -1756,11 +1761,19 @@ function closedRow(d) {
   var foot = h('div', { class: 'hfoot' },
     h('span', { class: 'hfrom', text: d.from ? d.from : '' }),
     d.permalink ? h('a', { class: 'openlnk', href: d.permalink, target: '_blank', rel: 'noopener noreferrer', text: 'Open' }) : null);
+  // The two-line preview opens in place; "Show more" appears only when text is actually hidden.
+  var text = d.text ? h('div', { class: 'htext', text: d.text }) : null, cue = null;
+  if (text) {
+    var openIt = function () { var on = text.classList.toggle('open'); cue.textContent = on ? 'Show less ▴' : 'Show more ▾'; };
+    cue = h('button', { class: 'morecue', text: 'Show more ▾', style: 'display:none', on: { click: openIt } });
+    text.addEventListener('click', openIt);
+    requestAnimationFrame(function () { if (text.scrollHeight - text.clientHeight > 2) cue.style.display = ''; });
+  }
   return h('article', { class: 'hrow' },
     appIcon(d),
     h('div', { class: 'hbody' },
       h('div', { class: 'top' }, h('span', { class: 'where', text: d.where || KIND[d.kind] || 'Draft' }), h('span', { class: 'sage', text: (label ? label + ' · ' : '') + when })),
-      d.text ? h('div', { class: 'htext', text: d.text }) : null,
+      text, cue,
       foot));
 }
 function outboxScreen() {

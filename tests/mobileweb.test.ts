@@ -116,6 +116,9 @@ describe('phone shell', () => {
     // A message sent from the phone shows its [mobile] prefix as a tag, not as text.
     expect(APP_JS).toContain("tagged ? h('span', { class: 'mtag', text: 'mobile' }) : null");
     expect(APP_CSS).toContain('.mtag {');
+    // A cut-off draft says it can be opened.
+    expect([...APP_JS.matchAll(/class: 'morecue'/g)].length).toBe(2);
+    expect(APP_CSS).toContain('.htext.open { display: block;');
     // No page scrolls sideways: a long link or path wraps inside its card.
     expect(APP_CSS).toMatch(/\.scroll \{[^}]*overflow-x: hidden;/);
     expect(APP_CSS).toMatch(/\.ctx \{[^}]*overflow-wrap: anywhere;/);

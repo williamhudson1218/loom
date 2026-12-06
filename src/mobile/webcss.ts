@@ -293,7 +293,7 @@ a.where.lnk { color: var(--text); text-decoration: underline; text-decoration-co
 .m-asst .lnk, .dtext .lnk { color: var(--accent); }
 .warnband { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.4; padding: 8px 10px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); }
 .dtext { font-size: 15px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
-.dtext + .dtext { padding-top: 8px; border-top: 1px dashed var(--border); }
+.dtext + .dtext, .morecue + .dtext { padding-top: 8px; border-top: 1px dashed var(--border); }
 .edit { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 .edit textarea { font-size: 15px; line-height: 1.5; padding: 10px; border-radius: 10px; resize: vertical; outline: none; background: var(--surface); border: 1px solid var(--border); min-height: 110px; }
 .actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
@@ -313,6 +313,8 @@ a.where.lnk { color: var(--text); text-decoration: underline; text-decoration-co
 .draft.mini { flex: none; padding: 12px; gap: 8px; border-radius: 14px; }
 .draft.mini .where { font-size: 15px; }
 .draft.mini .dtext { font-size: 14px; }
+.morecue { align-self: flex-start; margin-top: -4px; padding: 4px 0; border: 0; background: transparent; font-size: 13px; font-weight: 600; color: var(--accent); }
+.htext.open { display: block; -webkit-line-clamp: unset; }
 .dtext.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
 .draft.mini .actions { align-items: center; }
 .draft.mini .actions .btn { height: 36px; }
