@@ -61,7 +61,7 @@ You can reopen the tour or the wizard from Settings › Help (**Take the tour**,
 - **Ship.** A per-project button that releases the staged work in a repo (see below).
 - **Orchestrator.** One chat that sees all the others and reports what needs you. Optional.
 - **Watchers.** Rules like "tell me when a chat is stuck" (see below). Optional.
-- **Menu-bar icon.** Live counts of chats that are working and waiting on you.
+- **Menu-bar icon.** Live counts of chats that are working and waiting on you. Its **Stay awake** item keeps the Mac running with the lid closed for 30 minutes to 4 hours: it asks for your password once, puts lid-close sleep back by itself when the time is up, and can be stopped early from the same menu.
 
 ## The plugin
 

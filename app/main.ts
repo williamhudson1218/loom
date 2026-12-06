@@ -51,6 +51,7 @@ import { PaneTints, desiredTints } from '../src/panetint.ts';
 import { nameNewPanesAsync } from '../src/panenames.ts';
 import { PaneTopics, paneLabelConfig } from '../src/panetopics.ts';
 import { makeCompactor, compactEnabled, readWorldAsync, setCompactEnabled } from '../src/compact.ts';
+import { STAY_AWAKE_CHOICES, formatLeft, probeStayAwake, readRun, restoreLidSleep, startStayAwake, stopStayAwake } from '../src/stayawake.ts';
 import { defaultRunner } from '../src/analyzer.ts';
 import { startWatcherTicks } from '../src/watchers/engine.ts';
 import { startManagedTicks } from '../src/managed.ts';
@@ -442,6 +443,52 @@ function syncSoundsItem(): void {
   if (item) item.label = soundsLabel();
 }
 
+// Stay awake (src/stayawake.ts). The countdown comes from the flag file on every
+// tray tick; whether a run died and left lid-close sleep off needs two short
+// commands, so that is probed every 30 s and after each click.
+let awakeLeftover = false;
+let awakeProbedAt = 0;
+
+function syncAwakeItems(): void {
+  const run = readRun(Date.now());
+  const start = trayMenu?.getMenuItemById('awake-start');
+  const stop = trayMenu?.getMenuItemById('awake-stop');
+  const restore = trayMenu?.getMenuItemById('awake-restore');
+  if (!start || !stop || !restore) return;
+  stop.visible = !!run;
+  if (run) stop.label = `Staying awake · ${formatLeft(run.until - Date.now())} left (click to stop)`;
+  restore.visible = !run && awakeLeftover;
+  start.visible = !run && !awakeLeftover;
+}
+
+async function probeAwake(): Promise<void> {
+  awakeProbedAt = Date.now();
+  try {
+    awakeLeftover = (await probeStayAwake()).leftover;
+  } catch (e) {
+    console.error('[loom] tray: stay-awake probe failed:', (e as Error).message);
+  }
+  syncAwakeItems();
+}
+
+async function awakeStart(minutes: number): Promise<void> {
+  const ok = await startStayAwake(minutes);
+  if (!ok) console.error('[loom] tray: stay awake was not started (cancelled or failed)');
+  await probeAwake();
+}
+
+function awakeStop(): void {
+  stopStayAwake();
+  syncAwakeItems();
+  // The root process notices within its 5 s poll; look again once it has.
+  setTimeout(() => void probeAwake(), 8000);
+}
+
+async function awakeRestore(): Promise<void> {
+  await restoreLidSleep();
+  await probeAwake();
+}
+
 function updateTray(): void {
   showTrayCounts(trayTick());
 }
@@ -461,6 +508,8 @@ function showTrayCounts(c: TrayCounts): void {
   const compactItem = trayMenu?.getMenuItemById('compact');
   if (compactItem) compactItem.checked = compactEnabled();
   syncSoundsItem(); // the hour runs out on its own
+  syncAwakeItems();
+  if (Date.now() - awakeProbedAt > 30_000) void probeAwake();
 }
 
 /** Pane ids whose @loom_role marks them the orchestrator's (what isOrchPane checks one pane at a time). */
@@ -1034,6 +1083,13 @@ function buildTrayMenu(): void {
       click: (item) => setCompactEnabled(item.checked),
     },
     { id: 'sounds', label: soundsLabel(), click: toggleSoundsMuted },
+    {
+      id: 'awake-start',
+      label: 'Stay awake (lid closed)',
+      submenu: STAY_AWAKE_CHOICES.map((c) => ({ label: c.label, click: () => void awakeStart(c.minutes) })),
+    },
+    { id: 'awake-stop', label: 'Staying awake', visible: false, click: awakeStop },
+    { id: 'awake-restore', label: 'Restore lid-close sleep', visible: false, click: () => void awakeRestore() },
     { label: 'Refresh now', click: () => void runOnce() },
     {
       label: 'Pick a Slack message to open its chat' + (slackAccel ? `  (${slackAccel.replace(/Command/g, 'Cmd').replace(/Control/g, 'Ctrl').replace(/Alt/g, 'Option')})` : ''),
