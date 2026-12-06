@@ -155,6 +155,13 @@ html.dragging, html.dragging body { overscroll-behavior: none; }
 .stagechip { flex: none; font-size: 11px; font-weight: 600; padding: 4px 8px; border-radius: 8px; }
 .cinfo { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 14px; }
 .cstat { font-weight: 600; }
+.clinks { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; max-height: 40vh; overflow-y: auto; }
+.clhead { padding: 10px 14px 4px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.clink { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 14px; color: var(--text); text-decoration: none; font-size: 15px; }
+.clink + .clink { border-top: 1px solid var(--border); }
+.clink:active { background: var(--surface2, rgba(127,127,127,.12)); }
+.clink .cll { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clink .clgo { color: var(--muted); }
 .cmeta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; }
 .chome { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; }
 .chome .cht { font-size: 20px; font-weight: 700; }

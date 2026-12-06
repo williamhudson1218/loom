@@ -7,7 +7,7 @@ import { CODE_ALPHABET, CODE_TTL_MS, DeviceStore, PENDING_TTL_MS, cleanName, dev
 import { encryptPayload, generateVapidKeys, loadVapidKeys, sendPush, validSubscription, vapidAuthorization } from '../src/mobile/webpush.ts';
 import { applyServe, clearLeftoverServe, serveIsLoomOnly, tailscaleStatus, type TailscaleDeps } from '../src/mobile/tailscale.ts';
 import { DraftWatch, PushDispatcher, chatEventPush, inPushQuiet, parseHidIdle, type PushDeps } from '../src/mobile/push-triggers.ts';
-import { draftKind, draftUrl, statusOf, isStaleAge, paneTopics, isClaudeCommand, mobileTranscript, transcriptPage, outboxPayload, sessionsPayload, setSlackDirForTests, toolLine, type MobileChat } from '../src/mobile/api.ts';
+import { chatLinks, draftKind, draftUrl, statusOf, isStaleAge, paneTopics, isClaudeCommand, mobileTranscript, transcriptPage, outboxPayload, sessionsPayload, setSlackDirForTests, toolLine, type MobileChat } from '../src/mobile/api.ts';
 import type { Device } from '../src/mobile/devices.ts';
 import type { Draft } from '../src/outbox.ts';
 
@@ -530,6 +530,35 @@ describe('outbox as the phone draws it', () => {
     } finally {
       setSlackDirForTests(null);
     }
+  });
+});
+
+describe('chatLinks', () => {
+  it('lists home, PR, owned threads, what drafts answer and test pages, each URL once', () => {
+    const t = 'https://acme.slack.com/archives/C1/p1700000000000100';
+    const links = chatLinks({
+      pr: 'https://github.com/acme/app/pull/12',
+      threads: [t],
+      drafts: [
+        { app: 'slack', where: '#filings', url: t },
+        { app: 'gmail', where: 'heather@example.com', url: 'https://mail.google.com/mail/#all/abc' },
+        { app: 'github', where: 'acme/app#12', url: 'https://github.com/acme/app/pull/12' },
+        { app: 'slack', where: '#x' },
+      ],
+      tests: [
+        { url: 'http://localhost:3000/forms', label: 'Forms page', kind: 'link' },
+        { url: 'https://example.com/ticket/1', label: '', kind: 'home' },
+        { url: 'javascript:alert(1)', label: 'bad', kind: 'link' },
+      ],
+    });
+    expect(links).toEqual([
+      { app: 'link', label: 'example.com/ticket/1', url: 'https://example.com/ticket/1', home: true },
+      { app: 'github', label: 'acme/app#12', url: 'https://github.com/acme/app/pull/12' },
+      { app: 'slack', label: 'Thread in #filings', url: t },
+      { app: 'gmail', label: 'heather@example.com', url: 'https://mail.google.com/mail/#all/abc' },
+      { app: 'link', label: 'Forms page', url: 'http://localhost:3000/forms' },
+    ]);
+    expect(chatLinks({})).toEqual([]);
   });
 });
 

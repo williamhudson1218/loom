@@ -21,6 +21,7 @@ import { VOICE_ROUTES, setVoiceDeps } from './voice.ts';
 import { paneLiveStatus } from './livestatus.ts';
 import type Database from 'better-sqlite3';
 import { openDb as realOpenDb } from '../db.ts';
+import { listTestLinks } from '../testlinks.ts';
 import { userTurn, type InjectedSrc } from '../injected.ts';
 import { currentUpdateHost, updateApplyReply, updateCheckReply, updateStateReply, type UpdateHost, type UpdateReply } from '../routes/update.ts';
 import { searchArchive, type ArchiveResult } from '../findchat.ts';
@@ -619,6 +620,55 @@ export function draftUrl(d: Draft): string | undefined {
   return undefined;
 }
 
+/** One place a chat points at, as the phone's More menu lists it. */
+export interface ChatLink {
+  app: 'slack' | 'gmail' | 'github' | 'link';
+  label: string;
+  url: string;
+  home?: boolean;
+}
+
+const shortUrl = (u: string): string => {
+  try {
+    const x = new URL(u);
+    const p = x.pathname + x.search;
+    return x.host + (p === '/' ? '' : p);
+  } catch {
+    return u;
+  }
+};
+
+/**
+ * Everywhere a chat leads: the page it came from, its pull request, the Slack threads it owns, what
+ * its drafts answer (thread, email, PR) and the pages it registered for testing. In that order,
+ * each URL once, http(s) only.
+ */
+export function chatLinks(o: { pr?: string; threads?: string[]; drafts?: { app?: string; where?: string; url?: string }[]; tests?: { url: string; label: string; kind: string }[] }): ChatLink[] {
+  const out: ChatLink[] = [];
+  const seen = new Set<string>();
+  const add = (l: ChatLink): void => {
+    if (!/^https?:\/\//i.test(l.url) || seen.has(l.url)) return;
+    seen.add(l.url);
+    out.push(l);
+  };
+  const tests = o.tests ?? [];
+  for (const t of tests) if (t.kind === 'home') add({ app: 'link', label: t.label || shortUrl(t.url), url: t.url, home: true });
+  if (o.pr) {
+    const m = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(o.pr);
+    add({ app: 'github', label: m ? `${m[1]}#${m[2]}` : 'Pull request', url: o.pr });
+  }
+  const where = new Map<string, string>();
+  for (const d of o.drafts ?? []) if (d.url && d.where && !where.has(d.url)) where.set(d.url, d.where);
+  for (const u of o.threads ?? []) add({ app: 'slack', label: where.get(u) ? `Thread in ${where.get(u)}` : 'Slack thread', url: u });
+  for (const d of o.drafts ?? []) {
+    if (!d.url) continue;
+    const app = d.app === 'gmail' || d.app === 'github' ? d.app : 'slack';
+    add({ app, label: d.where || (app === 'gmail' ? 'Email' : app === 'github' ? 'Pull request' : 'Slack'), url: d.url });
+  }
+  for (const t of tests) if (t.kind !== 'home') add({ app: 'link', label: t.label || shortUrl(t.url), url: t.url });
+  return out;
+}
+
 export function draftKind(d: Draft): 'thread' | 'dm' | 'channel' | 'email' | 'review' {
   if (d.review && !d.messages?.length) return 'review';
   if (d.kind === 'email' || d.email) return 'email';
@@ -929,12 +979,25 @@ async function getSession(ctx: RouteCtx): Promise<void> {
   const can = c.agent === 'claude' && isClaudeCommand(paneCommand(c.live.pane_id));
   const mine = deps.drafts().filter((d) => d.session_id === c.session_id);
   const { drafts, slack } = await outboxPayload(mine, deps.chats(), deps.fresh);
+  let links: ChatLink[] = [];
+  try {
+    links = deps.withDb((db) =>
+      chatLinks({
+        pr: (db.prepare(`SELECT pr_url FROM chats WHERE agent = ? AND session_id = ?`).get(c.agent, c.session_id) as { pr_url?: string } | undefined)?.pr_url ?? '',
+        threads: (db.prepare(`SELECT url FROM slack_threads WHERE session_id = ? ORDER BY created_at`).all(c.session_id) as { url: string }[]).map((r) => r.url),
+        drafts,
+        tests: listTestLinks(db, c.session_id),
+      }),
+    );
+  } catch {
+    links = chatLinks({ drafts }); // no database: what the drafts answer is still known
+  }
   const live_status = can ? paneLiveStatus(deps.tmux, c.live.pane_id) : null;
   const row = sessionRow(c, deps.tail(c), paneTopics(deps.tmux), mine.length);
   const session = live_status && row.group !== 'working' && !c.parked && !c.saved ? { ...row, group: 'working' as const, tail: '' } : row;
   const fromQ = ctx.url.searchParams.get('from');
   const page = transcriptPage(c.agent, c.jsonl_path, fromQ !== null && /^\d+$/.test(fromQ) ? { from: Number(fromQ) } : {});
-  ctx.json(200, { session, messages: page.messages, start: page.start, total: page.total, can_reply: can, drafts, slack, live_status });
+  ctx.json(200, { session, messages: page.messages, start: page.start, total: page.total, can_reply: can, drafts, slack, links, live_status });
 }
 
 /** A chat that is not on the board, opened read-only from its transcript (found by session id, never by a path from the phone). */

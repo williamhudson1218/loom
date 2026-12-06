@@ -136,6 +136,7 @@ function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
 var ICONS = {
   chat: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-10.9 6.7L4 19.5l1.3-4.6A7.5 7.5 0 1 1 20 11.5z"></path></svg>',
   menu: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h10"></path></svg>',
+  link: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.5 1.5"></path><path d="M14 11a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.5-1.5"></path></svg>',
   outbox: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13l3-8h12l3 8M3 13v6h18v-6M3 13h5l1.5 2.5h5L16 13h5"></path></svg>',
   settings: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg>',
   newchat: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"></rect><path d="M12 8v8M8 12h8"></path></svg>',
@@ -1443,6 +1444,7 @@ function detailScreen(r) {
       if (sentQ.some(function (q) { return q.sent; }) && sess.group !== 'working') sess = Object.assign({}, sess, { group: 'working', tail: '' });
       paintHead(); paintEnabled(); paintMsgs(lastMsgs); paintOpt(); paintLive(x.json.live_status);
       takeSlackCtx(x.json);
+      if (Array.isArray(x.json.links)) chatLinks = x.json.links;
       if (Array.isArray(x.json.drafts)) takeDrafts(x.json.drafts);
     });
   }
@@ -1521,6 +1523,7 @@ function detailScreen(r) {
       });
     });
   }
+  var chatLinks = [];
   moreBtn.addEventListener('click', function () {
     openSheet(function (sheet, close) {
       sheet.appendChild(h('div', { class: 'ttl', text: sess.topic || sess.name || 'Session' }));
@@ -1534,6 +1537,11 @@ function detailScreen(r) {
       if (sess.pane) meta.appendChild(h('span', { class: 'mono', text: sess.pane }));
       if (sess.project) meta.appendChild(h('span', { text: sess.project }));
       if (meta.childNodes.length) sheet.appendChild(meta);
+      // Where this chat leads: its PR, Slack threads, emails and test pages, each with its app's logo.
+      if (chatLinks.length) sheet.appendChild(h('div', { class: 'clinks' }, h('div', { class: 'clhead', text: 'Links' }), chatLinks.map(function (l) {
+        return h('a', { class: 'clink', href: l.url, target: '_blank', rel: 'noopener noreferrer', on: { click: close } },
+          appIcon(l), h('span', { class: 'cll', text: l.label }), l.home ? h('span', { class: 'kind', text: 'Home' }) : null, h('span', { class: 'clgo', text: '↗' }));
+      })));
       sheet.appendChild(h('button', { class: 'btn big dng', style: 'flex:none', text: 'Close chat', on: { click: function () { close(); closeChat(); } } }));
       sheet.appendChild(h('button', { class: 'btn big', style: 'flex:none', text: 'Cancel', on: { click: close } }));
     });
@@ -1598,7 +1606,7 @@ var KIND = { thread: 'Thread', dm: 'DM', channel: 'Channel', email: 'Email', rev
 // Slack, email or PR review: the small mark ahead of a draft's kind.
 // The app a draft goes out through, as its own logo (src/brandicons.ts).
 function appIcon(d) {
-  return h('span', { class: 'appico', role: 'img', 'aria-label': d.app === 'gmail' ? 'Gmail' : d.app === 'github' ? 'GitHub' : 'Slack' }, icon(d.app || 'slack'));
+  return h('span', { class: 'appico', role: 'img', 'aria-label': d.app === 'gmail' ? 'Gmail' : d.app === 'github' ? 'GitHub' : d.app === 'link' ? 'Link' : 'Slack' }, icon(d.app || 'slack'));
 }
 // Names and emoji for the Slack text in the drafts last loaded (the server sends only those mentioned).
 var OBSLK = { users: {}, channels: {}, emoji: {}, custom: {} };

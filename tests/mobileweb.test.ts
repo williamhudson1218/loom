@@ -116,6 +116,9 @@ describe('phone shell', () => {
     // A message sent from the phone shows its [mobile] prefix as a tag, not as text.
     expect(APP_JS).toContain("tagged ? h('span', { class: 'mtag', text: 'mobile' }) : null");
     expect(APP_CSS).toContain('.mtag {');
+    // The More sheet lists where the chat leads.
+    expect(APP_JS).toContain("class: 'clink', href: l.url, target: '_blank', rel: 'noopener noreferrer'");
+    expect(APP_JS).toContain('chatLinks = x.json.links');
     // A cut-off draft says it can be opened.
     expect([...APP_JS.matchAll(/class: 'morecue'/g)].length).toBe(2);
     expect(APP_CSS).toContain('.htext.open { display: block;');
