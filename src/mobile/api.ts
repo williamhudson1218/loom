@@ -22,6 +22,7 @@ import { paneLiveStatus } from './livestatus.ts';
 import type Database from 'better-sqlite3';
 import { openDb as realOpenDb } from '../db.ts';
 import { listTestLinks } from '../testlinks.ts';
+import { suggestReplies } from './suggest.ts';
 import { userTurn, type InjectedSrc } from '../injected.ts';
 import { currentUpdateHost, updateApplyReply, updateCheckReply, updateStateReply, type UpdateHost, type UpdateReply } from '../routes/update.ts';
 import { searchArchive, type ArchiveResult } from '../findchat.ts';
@@ -1000,6 +1001,23 @@ async function getSession(ctx: RouteCtx): Promise<void> {
   ctx.json(200, { session, messages: page.messages, start: page.start, total: page.total, can_reply: can, drafts, slack, links, live_status });
 }
 
+/** GET /m/api/suggest?key=: three replies written for the chat's last message (suggest.ts); none while it is working or when the last word is the person's. */
+async function getSuggest(ctx: RouteCtx): Promise<void> {
+  me(ctx);
+  const c = findChat(ctx.url.searchParams.get('key'));
+  if (!c || c.agent !== 'claude') return ctx.json(200, { ok: true, replies: [] });
+  const last = transcriptPage(c.agent, c.jsonl_path, { limit: 1 }).messages.at(-1);
+  if (!last || last.role !== 'assistant') return ctx.json(200, { ok: true, replies: [] });
+  let bin = '';
+  try {
+    bin = deps.withDb((db) => getSetting(db, 'claude_bin'));
+  } catch {
+    /* default claude */
+  }
+  const replies = await suggestReplies(last.text, c.title, (p, o) => deps.claude(p, o), modelOpts(bin));
+  ctx.json(200, { ok: true, replies });
+}
+
 /** A chat that is not on the board, opened read-only from its transcript (found by session id, never by a path from the phone). */
 function getArchived(ctx: RouteCtx, sid: string): void {
   let rows: ReturnType<typeof boardRowsFrom> = [];
@@ -1320,6 +1338,7 @@ export const MOBILE_ROUTES: RouteDef[] = [
   dv('GET', '/m/api/me', getMe),
   dv('GET', '/m/api/sessions', getSessions),
   dv('GET', '/m/api/session', getSession),
+  dv('GET', '/m/api/suggest', getSuggest),
   dv('GET', '/m/api/search', searchChats),
   dv('POST', '/m/api/reply', reply),
   dv('POST', '/m/api/image', uploadImage),

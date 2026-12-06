@@ -1272,7 +1272,7 @@ function detailScreen(r) {
   // the buttons the row under it. The class goes on first: it changes the width. Focus alone never
   // changes the layout: moving the box as the keyboard opens left it hidden behind the keyboard on iOS.
   function grow() { crow.classList.toggle('one', !ta.value); ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; }
-  ta.addEventListener('input', function () { drafts[key] = ta.value; grow(); });
+  ta.addEventListener('input', function () { drafts[key] = ta.value; grow(); paintQuick(); });
 
   // Photos: downscaled in the browser (2048 px long edge, JPEG), uploaded as soon as they are picked,
   // and sent with the reply as ids. A gif goes up as it is.
@@ -1323,11 +1323,26 @@ function detailScreen(r) {
   // Polls repaint the head, quick replies, sending bubbles and live row every 1.5-3 s. Rebuilding
   // DOM that didn't change under a finger makes iOS drop or misroute the scroll gesture (the chat
   // "won't scroll up until tapped"), so each of these skips when its content is the same.
+  // The three quick replies are written for the chat's last reply (the Mac asks Haiku, once per
+  // reply): the stock three show until they arrive, and whenever there are none.
+  var sug = { forKey: '', replies: null };
+  function askQuick(lastKey, waiting) {
+    if (!waiting) { if (sug.replies) { sug.replies = null; sug.forKey = ''; paintQuick(); } return; }
+    if (sug.forKey === lastKey) return;
+    sug.forKey = lastKey; sug.replies = null; paintQuick();
+    api('/m/api/suggest?key=' + encodeURIComponent(key)).then(function (x) {
+      if (!alive || sug.forKey !== lastKey || !x.ok || !x.json || !Array.isArray(x.json.replies) || x.json.replies.length !== 3) return;
+      sug.replies = x.json.replies; paintQuick();
+    }).catch(function () {});
+  }
   function unchanged(el, sig) { if (el._sig === sig) return true; el._sig = sig; return false; }
   function paintQuick() {
-    if (unchanged(quick, String(canReply))) return;
+    // Gone while there is text in the box: they are for answering in one tap, not alongside typing.
+    quick.style.display = ta.value ? 'none' : '';
+    var list = sug.replies || ['Yes, go ahead', 'Keep going', 'What’s left?'];
+    if (unchanged(quick, String(canReply) + '\u0001' + list.join('\u0001'))) return;
     clear(quick);
-    ['Yes, go ahead', 'Keep going', 'What’s left?'].forEach(function (q) {
+    list.forEach(function (q) {
       quick.appendChild(h('button', { class: 'qbtn', text: q, disabled: !canReply, on: { click: function () { send(q); } } }));
     });
   }
@@ -1458,6 +1473,8 @@ function detailScreen(r) {
       // A reply still in flight means the agent is (about to be) busy, whatever the board says yet.
       if (sentQ.some(function (q) { return q.sent; }) && sess.group !== 'working') sess = Object.assign({}, sess, { group: 'working', tail: '' });
       paintHead(); paintEnabled(); paintMsgs(lastMsgs); paintOpt(); paintLive(x.json.live_status);
+      var lastM = lastMsgs[lastMsgs.length - 1];
+      askQuick(lastM ? lastM.text : '', !!lastM && lastM.role === 'assistant' && canReply && sess.group !== 'working');
       takeSlackCtx(x.json);
       if (Array.isArray(x.json.links)) chatLinks = x.json.links;
       if (Array.isArray(x.json.drafts)) takeDrafts(x.json.drafts);
