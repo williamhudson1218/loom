@@ -274,6 +274,28 @@ var shellUp = false;
   fit();
 })();
 
+// The last 40 requests: the whole round trip and the Mac's own share of it (Server-Timing), for
+// Settings › Connection. The difference is the network between the phone and the Mac.
+var NET = [];
+function noteTiming(total, st) {
+  var m = /dur=([0-9.]+)/.exec(st || '');
+  NET.push({ total: total, app: m ? Number(m[1]) : null });
+  if (NET.length > 40) NET.shift();
+}
+function netSummary() {
+  var rows = NET.filter(function (x) { return x.app !== null; });
+  if (rows.length < 3) return null;
+  function med(a) { a = a.slice().sort(function (x, y) { return x - y; }); return Math.round(a[Math.floor(a.length / 2)]); }
+  var total = med(rows.map(function (x) { return x.total; })), app = med(rows.map(function (x) { return x.app; }));
+  return { total: total, app: app, net: Math.max(0, total - app), n: rows.length };
+}
+// The last messages seen in each chat opened this visit, so reopening one paints at once
+// instead of waiting on the Mac. The newest twelve chats.
+var CHATCACHE = {}, CHATCACHE_KEYS = [];
+function cacheChat(key, v) {
+  if (!CHATCACHE[key]) { CHATCACHE_KEYS.push(key); if (CHATCACHE_KEYS.length > 12) delete CHATCACHE[CHATCACHE_KEYS.shift()]; }
+  CHATCACHE[key] = v;
+}
 function api(path, opt) {
   opt = opt || {};
   var init = { method: opt.method || 'GET', credentials: 'same-origin', cache: 'no-store', headers: {} };
@@ -282,7 +304,9 @@ function api(path, opt) {
     init.headers['content-type'] = 'application/json';
     init.body = JSON.stringify(opt.body);
   }
+  var t0 = Date.now();
   return fetch(path, init).then(function (r) {
+    noteTiming(Date.now() - t0, r.headers.get('server-timing'));
     return r.json().catch(function () { return {}; }).then(function (j) {
       if (r.status === 401 && !opt.pub) onUnauthed();
       return { ok: r.ok, status: r.status, json: j || {} };
@@ -1472,6 +1496,7 @@ function detailScreen(r) {
       if (x.json.archived) { archived = true; moreBtn.style.display = 'none'; talkBtn.style.display = 'none'; composer.style.display = 'none'; }
       lastMsgs = x.json.messages || [];
       histStart = typeof x.json.start === 'number' ? x.json.start : 0;
+      if (!archived && fromIdx === null) cacheChat(key, { msgs: lastMsgs, start: histStart });
       reconcile(lastMsgs);
       // A reply still in flight means the agent is (about to be) busy, whatever the board says yet.
       if (sentQ.some(function (q) { return q.sent; }) && sess.group !== 'working') sess = Object.assign({}, sess, { group: 'working', tail: '' });
@@ -1494,10 +1519,12 @@ function detailScreen(r) {
     if (ready.length) payload.images = ready.map(function (p) { return p.id; });
     var q = { text: flatText(text), shown: text, urls: ready.map(function (p) { return p.url; }), at: Date.now(), base: usersOf(lastMsgs).length, sent: false };
     sentQ.push(q); follow = true; showPill(false); paintOpt();
+    // The box empties with the tap, not when the Mac answers; a failure puts the text back.
+    var typed = own ? ta.value : null;
+    if (own) { ta.value = ''; drafts[key] = ''; grow(); paintQuick(); }
     api('/m/api/reply', { body: payload }).then(function (x) {
       busy = false; sendBtn.disabled = !canReply;
       if (x.ok) {
-        ta.value = ''; drafts[key] = ''; grow();
         if (own) { pending.forEach(function (p) { if (q.urls.indexOf(p.url) < 0) URL.revokeObjectURL(p.url); }); pending = []; paintThumbs(); }
         q.sent = true; q.at = Date.now();
         follow = true; showPill(false); sentAt = Date.now(); liveOn = true;
@@ -1507,6 +1534,7 @@ function detailScreen(r) {
         return;
       }
       sentQ = sentQ.filter(function (o) { return o !== q; }); paintOpt();
+      if (typed !== null && !ta.value) { ta.value = typed; drafts[key] = typed; grow(); paintQuick(); }
       if (x.status === 409) { toast('That session isn’t live anymore'); load(); }
       else if (x.status === 403) toast('That pane isn’t running Claude');
       else toast(errText(x, 'Could not send'));
@@ -1550,11 +1578,14 @@ function detailScreen(r) {
     var nm = sess.name || 'this chat';
     confirmSheet('Close ' + nm + '?', 'The session stays resumable from the Mac.', 'Close chat', true).then(function (ok) {
       if (!ok) return;
+      // Leave at once; the Mac closes it behind. A refusal is said on whatever page is showing.
+      if (ls(LAST_CHAT) === key) ls(LAST_CHAT, null);
+      delete CHATCACHE[key];
+      S.sessions = (S.sessions || []).filter(function (z) { return z.key !== key; });
+      toast0('Closed ' + nm); location.hash = '#sessions';
       api('/m/api/close', { body: { key: key } }).then(function (x) {
-        if (x.ok) { toast0('Closed ' + nm); if (ls(LAST_CHAT) === key) ls(LAST_CHAT, null); location.hash = '#sessions'; loadSessions(); setTimeout(loadSessions, 1500); }
-        else if (x.status === 409) { toast('That session isn’t live anymore'); load(); }
-        else if (x.status === 403) toast('That pane isn’t running Claude or Codex');
-        else toast(errText(x, 'Could not close the chat'));
+        if (!x.ok && x.status !== 409) toast(x.status === 403 ? 'That pane isn’t running Claude or Codex, so ' + nm + ' was not closed' : errText(x, 'Could not close ' + nm));
+        loadSessions(); setTimeout(loadSessions, 1500);
       });
     });
   }
@@ -1632,6 +1663,9 @@ function detailScreen(r) {
     window.LoomTalk.open({ key: key, name: sess.name || sess.topic || 'session', onClose: function () { if (alive) load(); } });
   });
   paintHead(); paintEnabled(); grow();
+  // What this chat showed last time, painted before the Mac answers.
+  var cached = CHATCACHE[key];
+  if (cached) { lastMsgs = cached.msgs; histStart = cached.start; reconcile(lastMsgs); paintHead(); paintMsgs(lastMsgs); }
   var p = poll(function () { if (liveOn || Date.now() - lastLoad >= 2900) load(); }, 1500);
   return { stop: function () { alive = false; if (dict) { dict.cancel(); dict = null; } p.stop(); sentQ.forEach(dropSent); sentQ = []; kit.stop(); rdCancel(); if (window.LoomTalk) { window.LoomTalk.stopReading(); window.LoomTalk.close(); } } };
 }
@@ -2224,6 +2258,10 @@ function settingsScreen() {
     if (ready) uact.appendChild(h('button', { class: 'btn pri', text: 'Restart to update', disabled: us.writable === false || updBusy ? 'disabled' : null, on: { click: applyUpdate } }));
     if (us.status !== 'disabled') uact.appendChild(h('button', { class: 'btn link', style: 'padding:0;height:auto;font-size:15px', text: 'Check for updates', disabled: busy || updBusy || us.status === 'applying' ? 'disabled' : null, on: { click: checkUpdate } }));
     body.appendChild(h('section', { class: 'setgrp' }, h('h2', { text: 'Updates' }), ucard, uact.childNodes.length ? uact : null));
+    // How long a request takes, and whose time it is: the Mac's or the network's.
+    var ns = netSummary();
+    body.appendChild(h('section', { class: 'setgrp' }, h('h2', { text: 'Connection' }), h('div', { class: 'card', style: 'padding:14px;font-size:15px;line-height:1.5' },
+      ns ? [h('div', { text: 'A request takes about ' + ns.total + ' ms: ' + ns.app + ' ms on your Mac, ' + ns.net + ' ms on the network.' }), h('div', { class: 'muted', style: 'font-size:13px', text: ns.net > 90 ? 'That network time usually means Tailscale is relaying instead of connecting your phone straight to your Mac.' : 'Typical of the last ' + ns.n + ' requests.' })] : h('div', { class: 'muted', text: 'Measuring…' }))));
   }
   function awLeft(ms) { var m = Math.max(1, Math.ceil(ms / 60000)), hh = Math.floor(m / 60), mm = m % 60; return hh ? (mm ? hh + 'h ' + mm + 'm' : hh + 'h') : mm + 'm'; }
   function awTake(x) { if (x.ok) { aw = x.json; awAt = Date.now(); } }

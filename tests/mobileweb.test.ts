@@ -122,6 +122,9 @@ describe('phone shell', () => {
     // The More sheet lists where the chat leads.
     expect(APP_JS).toContain("class: 'clink', href: l.url, target: '_blank', rel: 'noopener noreferrer'");
     expect(APP_JS).toContain('chatLinks = x.json.links');
+    // Nothing the person does waits on the network to show: a reopened chat paints from memory, closing leaves at once.
+    expect(APP_JS).toContain('var cached = CHATCACHE[key];');
+    expect(APP_JS).toContain("noteTiming(Date.now() - t0, r.headers.get('server-timing'))");
     // A draft being sent shows it, has no buttons, and cannot be sent twice.
     expect(APP_JS).toContain("if (k.state[d.id]) { close(); return; }");
     expect(APP_JS).toContain("k.state[d.id] = 'sending';");

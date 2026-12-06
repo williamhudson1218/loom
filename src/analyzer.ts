@@ -162,7 +162,7 @@ export function parseSummary(raw: string): Summary {
 export const defaultRunner: ClaudeRunner = (prompt: string, opts: RunnerOpts = {}) =>
   new Promise((resolve, reject) => {
     const bin = resolveTool('claude', { setting: opts.claudeBin }) ?? (opts.claudeBin || 'claude');
-    execFile(
+    const child = execFile(
       bin,
       ['-p', '--safe-mode', '--no-session-persistence', ...(opts.model ? ['--model', opts.model] : []), prompt],
       { cwd: TOOL_DIR, maxBuffer: 10 * 1024 * 1024, timeout: 120_000, env: toolEnv(bin) },
@@ -171,6 +171,8 @@ export const defaultRunner: ClaudeRunner = (prompt: string, opts: RunnerOpts = {
         else resolve(stdout);
       },
     );
+    // Nothing is piped in. Left open, the CLI waits three seconds for stdin before it starts.
+    child.stdin?.end();
   });
 
 async function pool<T>(items: T[], size: number, worker: (item: T) => Promise<void>): Promise<void> {

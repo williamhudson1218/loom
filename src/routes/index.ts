@@ -336,11 +336,18 @@ function gateMobile(req: http.IncomingMessage, url: URL, method: string, mobileR
   return { ok: true, mobile: true };
 }
 
+export const SLOW_ROUTE_MS = 300;
+
 /** Run a module route's handler with a small context. */
 export function runRoute(route: RouteDef, req: http.IncomingMessage, res: http.ServerResponse, url: URL): void {
+  // How long the Mac took, sent back as Server-Timing so the phone can tell the Mac's share of a
+  // slow request from the network's (Settings › Connection), and logged when a phone call is slow.
+  const began = performance.now();
   const json = (code: number, body: unknown) => {
     if (res.headersSent) return;
-    res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    const ms = Math.round(performance.now() - began);
+    if (ms >= SLOW_ROUTE_MS && isMobilePath(url.pathname)) console.warn(`[slow] ${req.method} ${url.pathname} ${ms}ms`);
+    res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', 'server-timing': `app;dur=${ms}` });
     res.end(JSON.stringify(body));
   };
   let bodyP: Promise<Record<string, unknown> | null> | null = null;
