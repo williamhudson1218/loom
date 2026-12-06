@@ -121,7 +121,7 @@ export interface MobileDeps {
   /** Type a line into a pane and submit it (src/goto.ts sendToPane). */
   send(paneId: string, text: string, agent: Agent): { ok: boolean; detail: string };
   /** End the agent in a pane, the desktop's Close (src/goto.ts closeSession). */
-  close(paneId: string, agent: Agent): { ok: boolean; detail: string };
+  close(paneId: string, agent: Agent): { ok: boolean; detail: string } | Promise<{ ok: boolean; detail: string }>;
   /** The folders a chat can start in (projects.ts), most recently used first, and the default one (null = the first). */
   projects(): { path: string; name: string }[];
   defaultProject(): string | null;
@@ -1272,7 +1272,7 @@ async function closeChat(ctx: RouteCtx): Promise<void> {
   const c = findChat(b?.key);
   if (!c) return ctx.json(409, { ok: false, detail: 'chat is not live' });
   if (!isAgentCommand(c.agent, paneCommand(c.live.pane_id))) return ctx.json(403, { ok: false, detail: 'that pane is not running Claude or Codex' });
-  const r = deps.close(c.live.pane_id, c.agent);
+  const r = await deps.close(c.live.pane_id, c.agent);
   ctx.json(r.ok ? 200 : 500, r);
 }
 

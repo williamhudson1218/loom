@@ -92,6 +92,38 @@ export function closeSession(paneId: string, agent: Agent = 'claude', stillRunni
   return { ok: true, detail: agent === 'codex' ? 'sent /quit' : 'sent Ctrl-C x2' };
 }
 
+const delay = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * closeSession without holding the server's one thread through its waits. The same keys with the
+ * same gaps, but the 0.35-1.5 s between them is spent off the event loop, so the board, the
+ * terminal and the phone keep answering while a chat closes. Request handlers use this one.
+ */
+export async function closeSessionAsync(paneId: string, agent: Agent = 'claude', stillRunning: (paneId: string) => boolean = claudeInPane, wait: (ms: number) => Promise<void> = delay): Promise<GotoResult> {
+  try {
+    if (agent === 'codex') {
+      tmux(['send-keys', '-t', paneId, '-l', '/quit']);
+      await wait(COMPOSER_SETTLE_MS);
+      tmux(['send-keys', '-t', paneId, 'Enter']);
+      await wait(COMPOSER_SETTLE_MS);
+      tmux(['send-keys', '-t', paneId, 'Enter']);
+    } else {
+      tmux(['send-keys', '-t', paneId, 'C-c']);
+      tmux(['send-keys', '-t', paneId, 'C-c']);
+      for (let i = 0; i < 2; i++) {
+        await wait(700);
+        if (!stillRunning(paneId)) break;
+        tmux(['send-keys', '-t', paneId, 'C-c']);
+        await wait(150);
+        tmux(['send-keys', '-t', paneId, 'C-c']);
+      }
+    }
+  } catch (e) {
+    return { ok: false, detail: 'send-keys failed: ' + (e as Error).message };
+  }
+  return { ok: true, detail: agent === 'codex' ? 'sent /quit' : 'sent Ctrl-C x2' };
+}
+
 // Seed prompt submitted as the first turn of a branched session. A fork carries
 // the original's full transcript, so the model can't otherwise tell it was
 // forked (it looks identical to a resume from the inside) — this tells it.

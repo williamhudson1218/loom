@@ -15,7 +15,7 @@ import { getDefaultAgent, loadTmuxSocketSetting, openDb, setDefaultAgent } from 
 import { toChatViews, renderDashboard, type ChatView, type LiveLoc } from './dashboard.ts';
 import { liveSessions, liveSessionsAsync, attachedSessions, readPlacements, type LiveInfo } from './placements.ts';
 import { recordParents } from './chatparents.ts';
-import { gotoPane, launchInPane, closeSession, sendToPane } from './goto.ts';
+import { gotoPane, launchInPane, closeSession, closeSessionAsync, sendToPane } from './goto.ts';
 import { readTranscript } from './transcript.ts';
 import { readLayout, writeLayoutAsync } from './snapshot.ts';
 import { lastTurnAtFromTail, lastTurnAtFromTailAsync } from './parser.ts';
@@ -1757,7 +1757,7 @@ function wireMobile(): void {
     tail: (c) => lastMessageTail(c as unknown as ChatView),
     tmux: (args) => tmux(args),
     send: (paneId, text, agent) => sendToPane(paneId, text, agent),
-    close: (paneId, agent) => closeSession(paneId, agent),
+    close: (paneId, agent) => closeSessionAsync(paneId, agent),
     projects: () => projectList().map((p) => ({ path: p.path, name: p.name })),
     defaultProject: defaultProjectSafe,
     start: (i) => startNewThread({ prompt: i.prompt, projectDir: i.project, agent: 'claude', images: i.images }),
@@ -2675,8 +2675,8 @@ export function createServer(): http.Server {
       const { live } = snapshot();
       const info = live[agentSessionKey(agent, sid)];
       if (!info) return send(res, 404, 'application/json', JSON.stringify({ ok: false, detail: 'no live pane' }));
-      const r = closeSession(info.pane_id, agent);
-      return send(res, r.ok ? 200 : 500, 'application/json', JSON.stringify(r));
+      void closeSessionAsync(info.pane_id, agent).then((r) => send(res, r.ok ? 200 : 500, 'application/json', JSON.stringify(r)));
+      return;
     }
 
     // Save a chat for later: flag it as a durable bookmark (exempt from the window
@@ -2692,8 +2692,9 @@ export function createServer(): http.Server {
       db.close();
       if (!changed) return json(res, 404, { ok: false, detail: 'unknown session' });
       const info = snapshot().live[agentSessionKey(agent, sid)];
-      const closed = info ? closeSession(info.pane_id, agent).ok : false;
-      return json(res, 200, { ok: true, closed });
+      if (!info) return json(res, 200, { ok: true, closed: false });
+      void closeSessionAsync(info.pane_id, agent).then((r) => json(res, 200, { ok: true, closed: r.ok }));
+      return;
     }
 
     if (url.pathname === '/unsave') {

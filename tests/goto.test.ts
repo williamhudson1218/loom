@@ -3,7 +3,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { buildLaunchCommand, closeSession, launchInPane } from '../src/goto.ts';
+import { buildLaunchCommand, closeSession, closeSessionAsync, launchInPane } from '../src/goto.ts';
 import { agentSessionKey, liveSessionsFrom, readPlacements, type TmuxPane } from '../src/placements.ts';
 import { captureLayoutFrom } from '../src/snapshot.ts';
 import { restore } from '../src/restore.ts';
@@ -77,6 +77,20 @@ describe('closeSession', () => {
     closeSession('%9', 'claude', () => ++checks === 1);
     const sent = vi.mocked(execFileSync).mock.calls.map((c) => (c[1] as string[]).join(' '));
     expect(sent).toEqual(Array(4).fill('send-keys -t %9 C-c'));
+  });
+  // What request handlers use: the same keys, with the gaps awaited instead of blocking the server.
+  it('sends the same keys without blocking, waiting between them', async () => {
+    vi.mocked(execFileSync).mockClear().mockReturnValue('');
+    const waits: number[] = [];
+    const wait = async (ms: number) => void waits.push(ms);
+    let checks = 0;
+    expect(await closeSessionAsync('%9', 'claude', () => ++checks === 1, wait)).toEqual({ ok: true, detail: 'sent Ctrl-C x2' });
+    expect(vi.mocked(execFileSync).mock.calls.map((c) => (c[1] as string[]).join(' '))).toEqual(Array(4).fill('send-keys -t %9 C-c'));
+    expect(waits).toEqual([700, 150, 700]);
+
+    vi.mocked(execFileSync).mockClear().mockReturnValue('');
+    expect(await closeSessionAsync('%9', 'codex', () => false, wait)).toEqual({ ok: true, detail: 'sent /quit' });
+    expect(vi.mocked(execFileSync).mock.calls.map((c) => (c[1] as string[]).join(' '))).toEqual(['send-keys -t %9 -l /quit', 'send-keys -t %9 Enter', 'send-keys -t %9 Enter']);
   });
 });
 
