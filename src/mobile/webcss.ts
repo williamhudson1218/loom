@@ -253,7 +253,7 @@ button.micbtn { flex: none; width: 40px; height: 40px; padding: 0; border-radius
 /* The tab bar floats: a glass pill over the bottom of the page. Lists scroll under it (their last
    rows are padded clear of it by --tabh); a chat keeps its reply box above it. */
 #app { --tabb: max(10px, calc(env(safe-area-inset-bottom) - 12px)); --tabh: calc(56px + var(--tabb) + 8px); }
-.tabbar { position: absolute; z-index: 6; left: 50%; transform: translateX(-50%); bottom: var(--tabb); width: min(280px, calc(100% - 64px)); height: 56px; padding: 2px 6px; border-radius: 28px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center; background: var(--glass); border: 1px solid var(--glass-bd); box-shadow: var(--glass-sh); -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4); }
+.tabbar { position: absolute; z-index: 6; left: 50%; transform: translateX(-50%); bottom: var(--tabb); width: min(340px, calc(100% - 48px)); height: 56px; padding: 2px 6px; border-radius: 28px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center; background: var(--glass); border: 1px solid var(--glass-bd); box-shadow: var(--glass-sh); -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4); }
 #screen > .scr:not(.dscr) .scroll { padding-bottom: calc(var(--tabh) + 12px); }
 .dscr { padding-bottom: var(--tabh); }
 #app.kb .dscr { padding-bottom: 0; }
@@ -414,6 +414,20 @@ a.where.lnk { color: var(--text); text-decoration: underline; text-decoration-co
 
 /* Outbox: the segmented control, a heading per originating chat, and the read-only history rows. */
 .obseg { margin-bottom: 4px; }
+.lrepo { display: flex; flex-direction: column; gap: 4px; margin: 4px 4px 0; }
+.lrhead { display: flex; align-items: center; gap: 8px; }
+.lrname { font-size: 17px; font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lfeat { gap: 8px; }
+.lfhead { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 0; border: 0; background: transparent; text-align: left; color: var(--text); }
+.lfname { font-size: 16px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.lfmeta { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+.lchev { margin-left: auto; }
+.lstat { font-variant-numeric: tabular-nums; font-size: 13px; white-space: nowrap; }
+.ladd { color: #2ea043; }
+.ldel { color: #e5534b; }
+.lfiles { display: flex; flex-direction: column; border-top: 1px solid var(--border); padding-top: 6px; gap: 6px; }
+.lfile { display: flex; align-items: baseline; gap: 10px; }
+.lpath { flex: 1; min-width: 0; font-size: 12.5px; overflow-wrap: anywhere; color: var(--text2); }
 .oline { margin: 0 4px; font-size: 13px; color: var(--muted); }
 .ogrp { display: flex; flex-direction: column; gap: 8px; }
 .ogh { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 4px 0; padding: 0; border: 0; background: transparent; text-align: left; font-size: 13px; font-weight: 700; color: var(--text2); min-width: 0; }

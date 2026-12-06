@@ -138,6 +138,7 @@ var ICONS = {
   menu: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h10"></path></svg>',
   link: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.5 1.5"></path><path d="M14 11a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.5-1.5"></path></svg>',
   outbox: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13l3-8h12l3 8M3 13v6h18v-6M3 13h5l1.5 2.5h5L16 13h5"></path></svg>',
+  launch: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 16.5c-1.5 1.3-2 5-2 5s3.7-.5 5-2c.7-.8.7-2.1-.1-2.900a2.1 2.1 0 0 0-2.900-.1z"></path><path d="M12 15l-3-3a22 22 0 0 1 2-4A12.9 12.9 0 0 1 22 2c0 2.700-.8 7.500-6 11a22 22 0 0 1-4 2z"></path><path d="M9 12H4s.5-3 2-4c1.6-1.1 5 0 5 0"></path><path d="M12 15v5s3-.5 4-2c1.1-1.6 0-5 0-5"></path></svg>',
   settings: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg>',
   newchat: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"></rect><path d="M12 8v8M8 12h8"></path></svg>',
   search: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>',
@@ -234,7 +235,7 @@ function applyTheme(t) {
 try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncThemeColor); } catch (e) {}
 
 // ---- api -------------------------------------------------------------------------
-var S = { me: null, raw: null, tried: false, groups: [], sections: [], sessions: [], counts: { working: 0, turn: 0, waiting: 0, saved: 0, recent: 0 }, outboxPending: 0, live: true, onSessions: null, tabs: null };
+var S = { me: null, raw: null, tried: false, groups: [], sections: [], sessions: [], counts: { working: 0, turn: 0, waiting: 0, saved: 0, recent: 0 }, outboxPending: 0, launchPending: 0, live: true, onSessions: null, tabs: null };
 var shellUp = false;
 
 // Fill the screen: #app is fixed to the layout viewport (CSS). With the keyboard up, iOS keeps the
@@ -367,7 +368,7 @@ function buildShell() {
   screenEl = h('div', { class: 'scr', id: 'screen' });
   tabbarEl = h('nav', { class: 'tabbar', 'aria-label': 'Main' });
   tabBtns = {};
-  [['chat', 'Chat'], ['outbox', 'Outbox'], ['settings', 'Settings']].forEach(function (t) {
+  [['chat', 'Chat'], ['outbox', 'Outbox'], ['launch', 'Launch'], ['settings', 'Settings']].forEach(function (t) {
     var badge = h('span', { class: 'badge' });
     badge.style.display = 'none';
     var b = h('button', { class: 'tab', 'aria-label': t[1], on: { click: function () { tabTap(t[0]); } } }, icon(t[0]), t[0] === 'settings' ? null : badge);
@@ -393,13 +394,13 @@ function tabTap(name) {
   location.hash = '#' + name;
 }
 function updateBadges() {
-  var n = S.counts.turn || 0, o = S.outboxPending || 0;
+  var n = S.counts.turn || 0, o = S.outboxPending || 0, l = S.launchPending || 0;
   function set(k, v, label) {
     var t = tabBtns[k]; if (!t) return;
     t.badge.textContent = String(v); t.badge.style.display = v > 0 ? '' : 'none';
-    t.btn.setAttribute('aria-label', label + (v > 0 ? ', ' + v + (k === 'chat' ? ' need you' : ' drafts') : ''));
+    t.btn.setAttribute('aria-label', label + (v > 0 ? ', ' + v + (k === 'chat' ? ' need you' : k === 'launch' ? ' features staged' : ' drafts') : ''));
   }
-  set('chat', n, 'Chat'); set('outbox', o, 'Outbox');
+  set('chat', n, 'Chat'); set('outbox', o, 'Outbox'); set('launch', l, 'Launch');
 }
 function setActiveTab(name) {
   Object.keys(tabBtns).forEach(function (k) { tabBtns[k].btn.classList.toggle('on', k === name); });
@@ -437,6 +438,7 @@ function parseHash() {
   if (x === 'outbox') return { screen: 'outbox' };
   // An old #outbox?s=<key> link (the chat's drafts used to be their own screen) opens the chat.
   if (x.indexOf('outbox?s=') === 0) { try { return { screen: 'detail', key: decodeURIComponent(x.slice(9)) }; } catch (e) {} }
+  if (x === 'launch') return { screen: 'launch' };
   if (x === 'settings') return { screen: 'settings' };
   if (x === 'search') return { screen: 'search' };
   if (x === 'new') return { screen: 'new' };
@@ -620,6 +622,7 @@ function loadSessions() {
       relayout();
       S.counts = r.json.counts || { working: 0, turn: 0, waiting: 0, saved: 0, recent: 0 };
       S.outboxPending = r.json.outbox_pending || 0;
+      S.launchPending = r.json.launch_pending || 0;
     } else if (r.status !== 401) S.live = false;
     updateBadges();
     if (S.onSessions) S.onSessions();
@@ -1816,6 +1819,72 @@ function closedRow(d) {
       text, cue,
       foot));
 }
+// Launch: what the next launch of each ship repo carries, one card per feature (a chat with
+// staged work, named by its ship label), and the button that starts it, as the desktop's Ship does.
+function launchScreen() {
+  setFloat({ label: 'Launch' });
+  var list = h('div', { class: 'list', style: 'gap:12px' });
+  var scroller = h('div', { class: 'scroll padtop' }, list);
+  screenEl.appendChild(h('div', { class: 'scr' }, scroller));
+  var alive = true, repos = null, open = {}, busy = false, sig = '';
+  function stat(a, d) { return h('span', { class: 'lstat' }, h('span', { class: 'ladd', text: '+' + a }), ' ', h('span', { class: 'ldel', text: '−' + d })); }
+  function featureEl(r, f) {
+    var id = r.repo + '\u0001' + f.key, on = !!open[id];
+    var head = h('button', { class: 'lfhead', 'aria-expanded': String(on), on: { click: function () { open[id] = !on; sig = ''; render(); } } },
+      h('span', { class: 'lfname', text: f.name }),
+      h('span', { class: 'lfmeta' }, h('span', { text: f.files.length + (f.files.length === 1 ? ' file' : ' files') }), stat(f.added, f.deleted), h('span', { class: 'lchev', text: on ? '▴' : '▾' })));
+    var body = on ? h('div', { class: 'lfiles' }, f.files.map(function (x) { return h('div', { class: 'lfile' }, h('span', { class: 'lpath mono', text: x.path }), stat(x.added, x.deleted)); })) : null;
+    var open1 = f.key && on ? h('a', { class: 'openlnk', href: '#s=' + encodeURIComponent(f.key), text: 'Open chat' }) : null;
+    return h('article', { class: 'draft lfeat' }, head, !f.labelled && f.key ? h('div', { class: 'ctx', text: 'No launch label yet: this is the chat’s title.' }) : null, body, open1);
+  }
+  function start(r) {
+    openSheet(function (sheet, close) {
+      sheet.appendChild(h('div', { class: 'ttl', text: 'Launch ' + r.features.length + (r.features.length === 1 ? ' feature' : ' features') + '?' }));
+      sheet.appendChild(h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.45', text: r.confirm }));
+      sheet.appendChild(h('button', { class: 'btn big pri', style: 'flex:none', text: 'Launch', on: { click: function () {
+        if (busy) return;
+        busy = true; close();
+        api('/m/api/launch/start', { body: { repo: r.repo } }).then(function (x) {
+          busy = false;
+          if (!alive) return;
+          toast(x.ok ? 'Launch started' + (x.json && x.json.where ? ' in ' + x.json.where : '') : (x.json && x.json.detail) || 'Couldn’t start the launch');
+          load();
+        }).catch(function () { busy = false; if (alive) toast('Couldn’t reach your Mac'); });
+      } } }));
+      sheet.appendChild(h('button', { class: 'btn big', style: 'flex:none', text: 'Cancel', on: { click: close } }));
+    });
+  }
+  function render() {
+    var next = JSON.stringify(repos) + JSON.stringify(open);
+    if (next === sig) return;
+    sig = next;
+    clear(list);
+    if (repos === null) { list.appendChild(h('div', { class: 'empty', text: 'Loading…' })); return; }
+    if (!repos.length) { list.appendChild(h('div', { class: 'empty', text: 'No repo is set up for launches. Add one in Settings › Ship on your Mac.' })); return; }
+    repos.forEach(function (r) {
+      var n = r.features.length;
+      list.appendChild(h('div', { class: 'lrepo' },
+        h('div', { class: 'lrhead' }, h('span', { class: 'lrname', text: r.slug || r.name }), h('span', { class: 'kind', text: r.base })),
+        h('div', { class: 'oline', style: 'margin:0' }, n ? [n + (n === 1 ? ' feature' : ' features') + ' · ' + r.files + (r.files === 1 ? ' file' : ' files') + ' ', stat(r.added, r.deleted)] : 'Nothing is staged.')));
+      r.features.forEach(function (f) { list.appendChild(featureEl(r, f)); });
+      if (r.waiting.files) list.appendChild(h('div', { class: 'oline', text: 'Not staged, so not in this launch: ' + r.waiting.files + (r.waiting.files === 1 ? ' file' : ' files') + (r.waiting.chats ? ' across ' + r.waiting.chats + (r.waiting.chats === 1 ? ' chat' : ' chats') : '') + '.' }));
+      if (!r.can && r.reason && n) list.appendChild(h('div', { class: 'warnband' }, icon('warn'), h('span', { text: r.reason })));
+      if (n) list.appendChild(h('button', { class: 'btn big pri', style: 'flex:none', disabled: !r.can, text: 'Launch ' + n + (n === 1 ? ' feature' : ' features'), on: { click: function () { start(r); } } }));
+    });
+  }
+  function load() {
+    return api('/m/api/launch').then(function (x) {
+      if (!alive) return;
+      if (!x.ok || !x.json) { if (repos === null) { clear(list); sig = ''; list.appendChild(h('div', { class: 'empty', text: 'Can’t reach Loom on your Mac.' })); } return; }
+      repos = x.json.repos || [];
+      S.launchPending = repos.reduce(function (t, r) { return t + r.features.length; }, 0); updateBadges();
+      render();
+    }).catch(function () {});
+  }
+  render();
+  var p = poll(load, 10000);
+  return { stop: function () { alive = false; p.stop(); } };
+}
 function outboxScreen() {
   setFloat({ label: 'Outbox' });
   var seg = h('div', { class: 'seg obseg', role: 'tablist' });
@@ -2372,7 +2441,7 @@ function searchScreen() {
 }
 
 // ---- boot ------------------------------------------------------------------------
-var SCREENS = { chat: chatHomeScreen, new: newChatScreen, search: searchScreen, detail: detailScreen, outbox: outboxScreen, settings: settingsScreen };
+var SCREENS = { chat: chatHomeScreen, new: newChatScreen, search: searchScreen, detail: detailScreen, outbox: outboxScreen, launch: launchScreen, settings: settingsScreen };
 function startApp() {
   buildShell();
   stopPollsOnly();

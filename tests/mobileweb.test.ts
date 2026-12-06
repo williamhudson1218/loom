@@ -103,8 +103,8 @@ describe('index html under the CSP', () => {
 });
 
 describe('phone shell', () => {
-  it('has three tabs, no header rows, and New chat only in the floating pill', () => {
-    expect(APP_JS).toContain("[['chat', 'Chat'], ['outbox', 'Outbox'], ['settings', 'Settings']]");
+  it('has four tabs, no header rows, and New chat only in the floating pill', () => {
+    expect(APP_JS).toContain("[['chat', 'Chat'], ['outbox', 'Outbox'], ['launch', 'Launch'], ['settings', 'Settings']]");
     expect(APP_JS).not.toContain("class: 'hdr'");
     expect(APP_JS).not.toContain('sessionsScreen');
     // The bar no longer hides inside a chat.
@@ -133,7 +133,10 @@ describe('phone shell', () => {
     expect(APP_JS).toContain("if (x === 'new') return { screen: 'new' };");
     expect(APP_JS).toContain('new: newChatScreen');
     expect(APP_CSS).toContain('.nchip {');
-    expect(APP_CSS).toContain('grid-template-columns: repeat(3, minmax(0, 1fr))');
+    expect(APP_CSS).toContain('grid-template-columns: repeat(4, minmax(0, 1fr))');
+    // Launch: the staged features, a count on its tab, and a confirm before it starts.
+    expect(APP_JS).toContain("api('/m/api/launch/start', { body: { repo: r.repo } })");
+    expect(APP_JS).toContain("set('launch', l, 'Launch')");
     // The tab bar floats as a glass pill; lists pad their end clear of it and a chat sits above it.
     expect(APP_CSS).toMatch(/\.tabbar \{ position: absolute; [^}]*border-radius: 28px;[^}]*backdrop-filter/);
     expect(APP_CSS).toContain('#screen > .scr:not(.dscr) .scroll { padding-bottom: calc(var(--tabh) + 12px); }');

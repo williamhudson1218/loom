@@ -1733,6 +1733,14 @@ function wireMobile(): void {
   }
   setMobileDeps({
     chats: mobileChats,
+    launch: {
+      boards: () => shipBoards(),
+      detail: (repo) => {
+        const { views, live } = snapshot();
+        return gatherShipDetail(repo, { views, live });
+      },
+      start: (detail) => startShipSession(detail, { start: startThread }),
+    },
     orchestrator: mobileOrchestrator,
     groups: () => {
       try {

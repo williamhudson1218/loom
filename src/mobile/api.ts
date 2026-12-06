@@ -23,6 +23,10 @@ import type Database from 'better-sqlite3';
 import { openDb as realOpenDb } from '../db.ts';
 import { listTestLinks } from '../testlinks.ts';
 import { suggestReplies } from './suggest.ts';
+import { launchCount, launchRepo } from './launchview.ts';
+import type { ShipBoard } from '../ships.ts';
+import type { ShipDetail } from '../shipview.ts';
+import type { ShipStartResult } from '../shipdetail.ts';
 import { userTurn, type InjectedSrc } from '../injected.ts';
 import { currentUpdateHost, updateApplyReply, updateCheckReply, updateStateReply, type UpdateHost, type UpdateReply } from '../routes/update.ts';
 import { searchArchive, type ArchiveResult } from '../findchat.ts';
@@ -95,8 +99,16 @@ export interface MobileOrchestrator {
   chat: MobileChat | null;
 }
 
+/** The desktop's Ship feature as the phone reaches it (server.ts wires the real one). */
+export interface MobileLaunch {
+  boards(): ShipBoard[];
+  detail(repo: string): Promise<ShipDetail>;
+  start(detail: ShipDetail): ShipStartResult;
+}
+
 export interface MobileDeps {
   chats(): MobileChat[];
+  launch: MobileLaunch;
   orchestrator(): MobileOrchestrator;
   /** The user's sidebar groups in display order (chatgroups.ts listGroups). */
   groups(): SidebarGroup[];
@@ -184,6 +196,7 @@ let deps: MobileDeps = {
   update: () => null,
   archive: (q) => searchArchive(q),
   claude: defaultClaudeRunner,
+  launch: { boards: () => [], detail: () => Promise.reject(new Error('launch is not available')), start: () => ({ ok: false, status: 503, detail: 'launch is not available' }) },
 };
 
 /** server.ts fills these in; tests pass fakes. Returns the previous set. */
@@ -885,7 +898,7 @@ function getSessions(ctx: RouteCtx): void {
   // version: the running Loom, so a phone page loaded before an update can offer a reload.
   const chats = deps.chats();
   applyPendingGroups(chats);
-  ctx.json(200, { ...sessionsPayload(chats, deps.tail, deps.drafts(), paneTopics(deps.tmux), deps.groups()), launches: launchRows(chats), orchestrator: orchestratorCard(deps.orchestrator()), version: buildInfo().version });
+  ctx.json(200, { ...sessionsPayload(chats, deps.tail, deps.drafts(), paneTopics(deps.tmux), deps.groups()), launches: launchRows(chats), launch_pending: launchCount(deps.launch.boards()), orchestrator: orchestratorCard(deps.orchestrator()), version: buildInfo().version });
 }
 
 /* ------------------------------------------------------------------ new chat */
@@ -999,6 +1012,35 @@ async function getSession(ctx: RouteCtx): Promise<void> {
   const fromQ = ctx.url.searchParams.get('from');
   const page = transcriptPage(c.agent, c.jsonl_path, fromQ !== null && /^\d+$/.test(fromQ) ? { from: Number(fromQ) } : {});
   ctx.json(200, { session, messages: page.messages, start: page.start, total: page.total, can_reply: can, drafts, slack, links, live_status });
+}
+
+/** GET /m/api/launch: what the next launch of each ship repo carries (launchview.ts). A repo whose detail fails is left out. */
+async function getLaunch(ctx: RouteCtx): Promise<void> {
+  me(ctx);
+  const repos = await Promise.all(
+    deps.launch.boards().map((b) =>
+      deps.launch
+        .detail(b.repo)
+        .then(launchRepo)
+        .catch(() => null),
+    ),
+  );
+  ctx.json(200, { ok: true, repos: repos.filter((r) => r !== null) });
+}
+
+/** POST /m/api/launch/start {repo}: start the launch session, as the desktop's Ship button does. The gate is re-checked against fresh state. */
+async function postLaunch(ctx: RouteCtx): Promise<void> {
+  me(ctx);
+  const b = (await ctx.body()) ?? {};
+  const repo = typeof b.repo === 'string' ? b.repo : '';
+  if (!deps.launch.boards().some((b) => b.repo === repo)) return ctx.json(404, { ok: false, detail: 'unknown repo' });
+  try {
+    const r = deps.launch.start(await deps.launch.detail(repo));
+    if (!r.ok) return ctx.json(r.status, { ok: false, detail: r.detail });
+    ctx.json(200, { ok: true, where: r.where });
+  } catch (e) {
+    ctx.json(500, { ok: false, detail: (e as Error).message });
+  }
 }
 
 /** GET /m/api/suggest?key=: three replies written for the chat's last message (suggest.ts); none while it is working or when the last word is the person's. */
@@ -1339,6 +1381,8 @@ export const MOBILE_ROUTES: RouteDef[] = [
   dv('GET', '/m/api/sessions', getSessions),
   dv('GET', '/m/api/session', getSession),
   dv('GET', '/m/api/suggest', getSuggest),
+  dv('GET', '/m/api/launch', getLaunch),
+  dv('POST', '/m/api/launch/start', postLaunch),
   dv('GET', '/m/api/search', searchChats),
   dv('POST', '/m/api/reply', reply),
   dv('POST', '/m/api/image', uploadImage),
