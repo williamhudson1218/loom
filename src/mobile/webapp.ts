@@ -1819,6 +1819,45 @@ function closedRow(d) {
       text, cue,
       foot));
 }
+// Face ID in front of a launch (the Mac checks it: src/mobile/passkey.ts). The phone's built-in
+// authenticator signs a fresh challenge from the Mac, which it only does after Face ID, Touch ID or
+// the passcode. Resolves the signed assertion; null after a first-time setup, which asks the person
+// to tap Launch again (iOS wants a tap of its own for each Face ID sheet); rejects {face: reason}.
+function b64uOf(buf) { var s = '', a = new Uint8Array(buf); for (var i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+function bufOf(s) { s = String(s).replace(/-/g, '+').replace(/_/g, '/'); var b = atob(s), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
+function faceFail(m) { return Promise.reject({ face: m }); }
+function faceCheck() {
+  if (!window.PublicKeyCredential || !navigator.credentials) return faceFail('Face ID isn’t available in this browser, so a launch can’t start from here.');
+  function opts(purpose) {
+    return api('/m/api/passkey/options', { body: { purpose: purpose } }).then(function (x) { if (!x.ok || !x.json || !x.json.challenge) throw { face: 'Couldn’t reach your Mac' }; return x.json; });
+  }
+  return opts('launch').then(function (o) {
+    if (!o.id) {
+      return opts('register').then(function (ro) {
+        return navigator.credentials.create({ publicKey: {
+          challenge: bufOf(ro.challenge), rp: { name: 'Loom', id: ro.rpId },
+          user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Loom', displayName: 'Loom' },
+          pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+          authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' },
+          timeout: 60000, attestation: 'none' } });
+      }).then(function (c) {
+        var spki = c && c.response && c.response.getPublicKey ? c.response.getPublicKey() : null;
+        if (!spki) throw { face: 'This phone couldn’t set up Face ID for Loom.' };
+        return api('/m/api/passkey/register', { body: { id: b64uOf(c.rawId), spki: b64uOf(spki), clientDataJSON: b64uOf(c.response.clientDataJSON) } });
+      }).then(function (x) {
+        if (!x.ok) throw { face: (x.json && x.json.detail) || 'Couldn’t set up Face ID' };
+        toast('Face ID is set up. Tap Launch again.');
+        return null;
+      });
+    }
+    return navigator.credentials.get({ publicKey: { challenge: bufOf(o.challenge), rpId: o.rpId, allowCredentials: [{ type: 'public-key', id: bufOf(o.id) }], userVerification: 'required', timeout: 60000 } }).then(function (c) {
+      return { id: b64uOf(c.rawId), authenticatorData: b64uOf(c.response.authenticatorData), clientDataJSON: b64uOf(c.response.clientDataJSON), signature: b64uOf(c.response.signature) };
+    });
+  }).catch(function (e) {
+    if (e && e.face) throw e;
+    throw { face: e && e.name === 'NotAllowedError' ? 'Face ID was cancelled.' : 'Face ID didn’t work' + (e && e.name ? ' (' + e.name + ')' : '') + '.' };
+  });
+}
 // Launch: what the next launch of each ship repo carries, one card per feature (a chat with
 // staged work, named by its ship label), and the button that starts it, as the desktop's Ship does.
 function launchScreen() {
@@ -1840,16 +1879,19 @@ function launchScreen() {
   function start(r) {
     openSheet(function (sheet, close) {
       sheet.appendChild(h('div', { class: 'ttl', text: 'Launch ' + r.features.length + (r.features.length === 1 ? ' feature' : ' features') + '?' }));
-      sheet.appendChild(h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.45', text: r.confirm }));
+      sheet.appendChild(h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.45', text: r.confirm + ' Face ID confirms it is you.' }));
       sheet.appendChild(h('button', { class: 'btn big pri', style: 'flex:none', text: 'Launch', on: { click: function () {
         if (busy) return;
         busy = true; close();
-        api('/m/api/launch/start', { body: { repo: r.repo } }).then(function (x) {
-          busy = false;
-          if (!alive) return;
-          toast(x.ok ? 'Launch started' + (x.json && x.json.where ? ' in ' + x.json.where : '') : (x.json && x.json.detail) || 'Couldn’t start the launch');
-          load();
-        }).catch(function () { busy = false; if (alive) toast('Couldn’t reach your Mac'); });
+        faceCheck().then(function (assertion) {
+          if (!assertion) { busy = false; return null; }
+          return api('/m/api/launch/start', { body: { repo: r.repo, assertion: assertion } }).then(function (x) {
+            busy = false;
+            if (!alive) return;
+            toast(x.ok ? 'Launch started' + (x.json && x.json.where ? ' in ' + x.json.where : '') : (x.json && x.json.detail) || 'Couldn’t start the launch');
+            load();
+          });
+        }).catch(function (e) { busy = false; if (alive) toast(e && e.face ? e.face : 'Couldn’t reach your Mac'); });
       } } }));
       sheet.appendChild(h('button', { class: 'btn big', style: 'flex:none', text: 'Cancel', on: { click: close } }));
     });

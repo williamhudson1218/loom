@@ -135,7 +135,8 @@ describe('phone shell', () => {
     expect(APP_CSS).toContain('.nchip {');
     expect(APP_CSS).toContain('grid-template-columns: repeat(4, minmax(0, 1fr))');
     // Launch: the staged features, a count on its tab, and a confirm before it starts.
-    expect(APP_JS).toContain("api('/m/api/launch/start', { body: { repo: r.repo } })");
+    expect(APP_JS).toContain("api('/m/api/launch/start', { body: { repo: r.repo, assertion: assertion } })");
+    expect(APP_JS).toContain("userVerification: 'required'");
     expect(APP_JS).toContain("set('launch', l, 'Launch')");
     // The tab bar floats as a glass pill; lists pad their end clear of it and a chat sits above it.
     expect(APP_CSS).toMatch(/\.tabbar \{ position: absolute; [^}]*border-radius: 28px;[^}]*backdrop-filter/);

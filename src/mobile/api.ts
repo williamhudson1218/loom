@@ -24,6 +24,7 @@ import { openDb as realOpenDb } from '../db.ts';
 import { listTestLinks } from '../testlinks.ts';
 import { suggestReplies } from './suggest.ts';
 import { launchCount, launchRepo } from './launchview.ts';
+import { newChallenge, passkeyOf, registerPasskey, rpIdOf, verifyAssertion } from './passkey.ts';
 import type { ShipBoard } from '../ships.ts';
 import type { ShipDetail } from '../shipview.ts';
 import type { ShipStartResult } from '../shipdetail.ts';
@@ -1028,12 +1029,35 @@ async function getLaunch(ctx: RouteCtx): Promise<void> {
   ctx.json(200, { ok: true, repos: repos.filter((r) => r !== null) });
 }
 
-/** POST /m/api/launch/start {repo}: start the launch session, as the desktop's Ship button does. The gate is re-checked against fresh state. */
+/** POST /m/api/passkey/options {purpose}: a fresh challenge for this phone to register its key ('register') or sign a launch ('launch'), and the key it has, if any. */
+async function passkeyOptions(ctx: RouteCtx): Promise<void> {
+  const d = me(ctx);
+  const b = (await ctx.body()) ?? {};
+  const purpose = b.purpose === 'register' ? 'register' : 'launch';
+  const rpId = rpIdOf(ctx.req.headers.host);
+  const k = passkeyOf(d.id);
+  ctx.json(200, { ok: true, challenge: newChallenge(d.id, purpose), rpId, id: k && k.rpId === rpId ? k.id : null });
+}
+
+/** POST /m/api/passkey/register: keep the key this phone just made (passkey.ts). */
+async function passkeyRegister(ctx: RouteCtx): Promise<void> {
+  const d = me(ctx);
+  const r = registerPasskey(d.id, rpIdOf(ctx.req.headers.host), (await ctx.body()) ?? {});
+  ctx.json(r.ok ? 200 : 400, r);
+}
+
+/**
+ * POST /m/api/launch/start {repo, assertion}: start the launch session, as the desktop's Ship button
+ * does. Always behind Face ID: the assertion must be this phone's key signing a fresh challenge
+ * with the user verified. The gate is re-checked against fresh state.
+ */
 async function postLaunch(ctx: RouteCtx): Promise<void> {
-  me(ctx);
+  const dev = me(ctx);
   const b = (await ctx.body()) ?? {};
   const repo = typeof b.repo === 'string' ? b.repo : '';
   if (!deps.launch.boards().some((b) => b.repo === repo)) return ctx.json(404, { ok: false, detail: 'unknown repo' });
+  const face = verifyAssertion(dev.id, rpIdOf(ctx.req.headers.host), b.assertion && typeof b.assertion === 'object' ? (b.assertion as Record<string, unknown>) : {});
+  if (!face.ok) return ctx.json(403, { ok: false, detail: face.detail });
   try {
     const r = deps.launch.start(await deps.launch.detail(repo));
     if (!r.ok) return ctx.json(r.status, { ok: false, detail: r.detail });
@@ -1383,6 +1407,8 @@ export const MOBILE_ROUTES: RouteDef[] = [
   dv('GET', '/m/api/suggest', getSuggest),
   dv('GET', '/m/api/launch', getLaunch),
   dv('POST', '/m/api/launch/start', postLaunch),
+  dv('POST', '/m/api/passkey/options', passkeyOptions),
+  dv('POST', '/m/api/passkey/register', passkeyRegister),
   dv('GET', '/m/api/search', searchChats),
   dv('POST', '/m/api/reply', reply),
   dv('POST', '/m/api/image', uploadImage),
