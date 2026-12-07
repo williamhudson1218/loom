@@ -1189,6 +1189,9 @@ function detailScreen(r) {
   var composer = h('div', { class: 'composer' }, quick, thumbs, crow);
   var pending = [];
   var canReply = true, lastSig = '', busy = false, alive = true, archived = key.indexOf('archive:') === 0;
+  // A chat opened from search (archived) has ended on the Mac: a reply resumes it there, and this
+  // screen moves to the live chat as soon as the Mac reports one (live_key). resumeBy: when to stop waiting.
+  var resumeBy = 0;
   // The live row: while the chat works (or for a minute after a reply, before the board catches
   // up) the server sends Claude Code's spinner line, and this screen polls every 1.5 s, else 3 s.
   var sentAt = 0, liveOn = false, lastLoad = 0, lastTool = '', openThinking = {};
@@ -1365,7 +1368,7 @@ function detailScreen(r) {
   function unchanged(el, sig) { if (el._sig === sig) return true; el._sig = sig; return false; }
   function paintQuick() {
     // Gone while there is text in the box: they are for answering in one tap, not alongside typing.
-    quick.style.display = ta.value ? 'none' : '';
+    quick.style.display = ta.value || archived ? 'none' : '';
     var list = sug.replies || ['Yes, go ahead', 'Keep going', 'What’s left?'];
     if (unchanged(quick, String(canReply) + '\u0001' + list.join('\u0001'))) return;
     clear(quick);
@@ -1481,7 +1484,7 @@ function detailScreen(r) {
   }
   function paintEnabled() {
     talkBtn.disabled = !canReply; ta.disabled = !canReply; attachBtn.disabled = !canReply; micBtn.disabled = !canReply; sendBtn.disabled = !canReply; stopBtn.disabled = !canReply;
-    if (!canReply) ta.placeholder = 'This session isn’t live on your Mac';
+    ta.placeholder = archived ? (resumeBy ? 'Resuming on your Mac…' : canReply ? 'Reply to resume this chat on your Mac' : 'This chat can’t be resumed') : canReply ? 'Reply' : 'This session isn’t live on your Mac';
     paintQuick();
   }
   function load() {
@@ -1492,8 +1495,15 @@ function detailScreen(r) {
       if (x.status === 404) { toast0(archived ? 'That chat is gone' : 'That session has ended'); if (ls(LAST_CHAT) === key) ls(LAST_CHAT, null); location.hash = archived ? '#search' : '#sessions'; return; }
       if (!x.ok) return;
       if (x.json.session) { sess = x.json.session; markSeen(key, sess.last_active_at); }
+      // Live on the Mac after all (still running, or just resumed from here): open that chat in this one's place.
+      if (x.json.archived && x.json.live_key) { location.replace('#s=' + encodeURIComponent(x.json.live_key)); return; }
       canReply = x.json.can_reply !== false;
-      if (x.json.archived) { archived = true; moreBtn.style.display = 'none'; talkBtn.style.display = 'none'; composer.style.display = 'none'; }
+      if (x.json.archived) {
+        archived = true; moreBtn.style.display = 'none'; talkBtn.style.display = 'none'; stopBtn.style.display = 'none';
+        canReply = x.json.can_resume === true && !resumeBy;
+        if (x.json.can_resume !== true) composer.style.display = 'none';
+        if (resumeBy && Date.now() > resumeBy) { resumeBy = 0; liveOn = false; canReply = x.json.can_resume === true; toast('Still starting. It will show in your chat list.'); }
+      }
       lastMsgs = x.json.messages || [];
       histStart = typeof x.json.start === 'number' ? x.json.start : 0;
       if (!archived && fromIdx === null) cacheChat(key, { msgs: lastMsgs, start: histStart });
@@ -1502,7 +1512,7 @@ function detailScreen(r) {
       if (sentQ.some(function (q) { return q.sent; }) && sess.group !== 'working') sess = Object.assign({}, sess, { group: 'working', tail: '' });
       paintHead(); paintEnabled(); paintMsgs(lastMsgs); paintOpt(); paintLive(x.json.live_status);
       var lastM = lastMsgs[lastMsgs.length - 1];
-      askQuick(lastM ? lastM.text : '', !!lastM && lastM.role === 'assistant' && canReply && sess.group !== 'working');
+      askQuick(lastM ? lastM.text : '', !archived && !!lastM && lastM.role === 'assistant' && canReply && sess.group !== 'working');
       takeSlackCtx(x.json);
       if (Array.isArray(x.json.links)) chatLinks = x.json.links;
       if (Array.isArray(x.json.drafts)) takeDrafts(x.json.drafts);
@@ -1522,10 +1532,12 @@ function detailScreen(r) {
     // The box empties with the tap, not when the Mac answers; a failure puts the text back.
     var typed = own ? ta.value : null;
     if (own) { ta.value = ''; drafts[key] = ''; grow(); paintQuick(); }
-    api('/m/api/reply', { body: payload }).then(function (x) {
+    api(archived ? '/m/api/resume' : '/m/api/reply', { body: payload }).then(function (x) {
       busy = false; sendBtn.disabled = !canReply;
       if (x.ok) {
         if (own) { pending.forEach(function (p) { if (q.urls.indexOf(p.url) < 0) URL.revokeObjectURL(p.url); }); pending = []; paintThumbs(); }
+        // Resumed: the reply stays as a sending bubble and the box locks until the live chat opens (load follows live_key).
+        if (archived) { q.sent = true; q.at = Date.now(); resumeBy = Date.now() + 60000; canReply = false; liveOn = true; paintEnabled(); toast('Resuming on your Mac…'); setTimeout(load, 700); return; }
         q.sent = true; q.at = Date.now();
         follow = true; showPill(false); sentAt = Date.now(); liveOn = true;
         sess = Object.assign({}, sess, { group: 'working', tail: '' });
@@ -1535,7 +1547,8 @@ function detailScreen(r) {
       }
       sentQ = sentQ.filter(function (o) { return o !== q; }); paintOpt();
       if (typed !== null && !ta.value) { ta.value = typed; drafts[key] = typed; grow(); paintQuick(); }
-      if (x.status === 409) { toast('That session isn’t live anymore'); load(); }
+      if (archived) toast(errText(x, 'Could not resume this chat'));
+      else if (x.status === 409) { toast('That session isn’t live anymore'); load(); }
       else if (x.status === 403) toast('That pane isn’t running Claude');
       else toast(errText(x, 'Could not send'));
     });

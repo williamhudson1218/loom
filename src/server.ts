@@ -817,7 +817,7 @@ function firstLineOf(text: string, names: Record<string, string>): string {
  * (Claude Code queues typed input while it works), else the chat is resumed with the prompt
  * as its first turn (the parked-chat path: a long prompt rides in a file, see launch.ts promptArg).
  */
-async function deliverToChat(sid: string, prompt: string): Promise<{ ok: boolean; detail: string; how?: 'sent' | 'resumed' }> {
+async function deliverToChat(sid: string, prompt: string, proj: string | null = null): Promise<{ ok: boolean; detail: string; how?: 'sent' | 'resumed' }> {
   const { views, live } = snapshot();
   for (const agent of ['claude', 'codex'] as Agent[]) {
     const info = live[agentSessionKey(agent, sid)];
@@ -827,7 +827,8 @@ async function deliverToChat(sid: string, prompt: string): Promise<{ ok: boolean
     }
   }
   if (resumesInFlight.has(sid)) return { ok: false, detail: 'the chat is being resumed already' };
-  const target = resolveLaunchTarget(views, sid, null);
+  // proj: where a chat Loom never indexed ran (the phone's archive search knows it from the transcript).
+  const target = resolveLaunchTarget(views, sid, proj);
   if (!target.ok) return { ok: false, detail: 'the chat has ended and cannot be resumed: ' + target.detail };
   resumesInFlight.add(sid);
   try {
@@ -1757,6 +1758,18 @@ function wireMobile(): void {
     tail: (c) => lastMessageTail(c as unknown as ChatView),
     tmux: (args) => tmux(args),
     send: (paneId, text, agent) => sendToPane(paneId, text, agent),
+    resume: async (sid, prompt, projectDir) => {
+      const r = await deliverToChat(sid, prompt, projectDir || null);
+      // Back on the board: a closed or parked mark would hide the resumed chat from the phone's list.
+      if (r.ok) {
+        try {
+          withWatcherDb((db) => restoreChat(db, 'claude', sid));
+        } catch {
+          /* the chat is running either way */
+        }
+      }
+      return r;
+    },
     close: (paneId, agent) => closeSessionAsync(paneId, agent),
     projects: () => projectList().map((p) => ({ path: p.path, name: p.name })),
     defaultProject: defaultProjectSafe,

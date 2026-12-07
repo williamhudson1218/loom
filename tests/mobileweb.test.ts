@@ -118,7 +118,10 @@ describe('phone shell', () => {
     expect(APP_CSS).toContain('.mtag {');
     // Quick replies are written for the chat and step aside for typing.
     expect(APP_JS).toContain("api('/m/api/suggest?key=' + encodeURIComponent(key))");
-    expect(APP_JS).toContain("quick.style.display = ta.value ? 'none' : '';");
+    expect(APP_JS).toContain("quick.style.display = ta.value || archived ? 'none' : '';");
+    // A chat opened from search: a reply resumes it on the Mac, and the screen moves to the live chat once there is one.
+    expect(APP_JS).toContain("api(archived ? '/m/api/resume' : '/m/api/reply'");
+    expect(APP_JS).toContain("if (x.json.archived && x.json.live_key) { location.replace('#s=' + encodeURIComponent(x.json.live_key)); return; }");
     // The More sheet lists where the chat leads.
     expect(APP_JS).toContain("class: 'clink', href: l.url, target: '_blank', rel: 'noopener noreferrer'");
     expect(APP_JS).toContain('chatLinks = x.json.links');

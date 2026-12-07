@@ -944,9 +944,48 @@ describe('phone chat search', () => {
   it('opens an archived chat read-only by session id, and 404s anything else', async () => {
     const r = await raw('GET', `/m/api/session?key=archive:${SID}`, ph());
     expect(r.status).toBe(200);
-    expect(r.body).toMatchObject({ can_reply: false, archived: true, session: { key: `archive:${SID}`, project: 'alpha' } });
+    expect(r.body).toMatchObject({ can_reply: false, can_resume: true, archived: true, session: { key: `archive:${SID}`, project: 'alpha' } });
+    expect(r.body.live_key).toBeUndefined();
     expect((r.body.messages as unknown[]).length).toBe(2);
     expect((await raw('GET', '/m/api/session?key=archive:../../etc/passwd', ph())).status).toBe(404);
     expect((await raw('GET', '/m/api/session?key=archive:bbbb1111-2222-3333-4444-555566667777', ph())).status).toBe(404);
+  });
+
+  it('a searched chat that is live on the Mac says which live chat to open instead', async () => {
+    const before = setMobileDeps({ chats: () => [chat({ session_id: SID })] });
+    try {
+      const r = await raw('GET', `/m/api/session?key=archive:${SID}`, ph());
+      expect(r.body).toMatchObject({ archived: true, live_key: `claude:${SID}` });
+    } finally {
+      setMobileDeps(before);
+    }
+  });
+
+  it('a reply to an archived chat resumes it on the Mac, tagged as from the phone, in its own project', async () => {
+    const calls: unknown[][] = [];
+    const before = setMobileDeps({ resume: async (...a) => { calls.push(a); return { ok: true, detail: 'resumed' }; } });
+    try {
+      const r = await raw('POST', '/m/api/resume', ph(), JSON.stringify({ key: `archive:${SID}`, text: 'pick this back up' }));
+      expect(r.status).toBe(200);
+      expect(calls).toEqual([[SID, '[mobile] pick this back up', '/work/alpha']]);
+      expect((await raw('POST', '/m/api/resume', ph(), JSON.stringify({ key: `archive:${SID}`, text: '' }))).status).toBe(400);
+      expect((await raw('POST', '/m/api/resume', ph(), JSON.stringify({ key: 'archive:../../etc/passwd', text: 'x' }))).status).toBe(404);
+      expect((await raw('POST', '/m/api/resume', ph(), JSON.stringify({ key: `claude:${SID}`, text: 'x' }))).status).toBe(404);
+      expect((await raw('POST', '/m/api/resume', { ...JSON_BODY, ...tail }, JSON.stringify({ key: `archive:${SID}`, text: 'x' }))).status).toBe(401);
+      expect(calls).toHaveLength(1);
+    } finally {
+      setMobileDeps(before);
+    }
+  });
+
+  it('says why when the Mac cannot resume the chat', async () => {
+    const before = setMobileDeps({ resume: async () => ({ ok: false, detail: 'no pane is open to resume it in' }) });
+    try {
+      const r = await raw('POST', '/m/api/resume', ph(), JSON.stringify({ key: `archive:${SID}`, text: 'go' }));
+      expect(r.status).toBe(409);
+      expect(r.body).toMatchObject({ ok: false, detail: 'no pane is open to resume it in' });
+    } finally {
+      setMobileDeps(before);
+    }
   });
 });

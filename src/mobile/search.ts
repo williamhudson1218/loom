@@ -292,6 +292,8 @@ export interface ArchivedChat {
   jsonl_path: string;
   title: string;
   project: string;
+  /** The folder the chat ran in: where a resume reopens it. */
+  project_dir: string;
   last_active_at: number;
 }
 
@@ -305,6 +307,7 @@ export function resolveArchived(sid: string, rows: BoardRow[] = [], root: string
     jsonl_path: hit.jsonl_path,
     title: (row?.title || hit.title || sid).trim(),
     project: base(row?.project_dir || hit.project_dir),
+    project_dir: row?.project_dir || hit.project_dir,
     last_active_at: toMs(row?.last_active_at || hit.ended_at),
   };
 }

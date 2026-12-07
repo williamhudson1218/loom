@@ -120,6 +120,8 @@ export interface MobileDeps {
   tmux(args: string[]): string;
   /** Type a line into a pane and submit it (src/goto.ts sendToPane). */
   send(paneId: string, text: string, agent: Agent): { ok: boolean; detail: string };
+  /** Reopen an ended chat on the Mac with the prompt as its first turn, or type it into the chat's pane if it is live after all (server.ts deliverToChat). */
+  resume(sid: string, prompt: string, projectDir: string): Promise<{ ok: boolean; detail: string }>;
   /** End the agent in a pane, the desktop's Close (src/goto.ts closeSession). */
   close(paneId: string, agent: Agent): { ok: boolean; detail: string } | Promise<{ ok: boolean; detail: string }>;
   /** The folders a chat can start in (projects.ts), most recently used first, and the default one (null = the first). */
@@ -177,6 +179,7 @@ let deps: MobileDeps = {
   tail: () => '',
   tmux: unwired,
   send: () => ({ ok: false, detail: 'not wired' }),
+  resume: async () => ({ ok: false, detail: 'not wired' }),
   close: () => ({ ok: false, detail: 'not wired' }),
   projects: () => [],
   defaultProject: () => null,
@@ -1102,7 +1105,9 @@ async function getSuggest(ctx: RouteCtx): Promise<void> {
   ctx.json(200, { ok: true, replies });
 }
 
-/** A chat that is not on the board, opened read-only from its transcript (found by session id, never by a path from the phone). */
+/** A chat that is not on the board, opened from its transcript (found by session id, never by a path from the phone).
+ *  A reply resumes it on the Mac (POST /m/api/resume). live_key: the chat is live after all (a search hit
+ *  always carries an archive key, and a resumed chat becomes live), so the phone opens that one instead. */
 function getArchived(ctx: RouteCtx, sid: string): void {
   let rows: ReturnType<typeof boardRowsFrom> = [];
   try {
@@ -1115,7 +1120,8 @@ function getArchived(ctx: RouteCtx, sid: string): void {
   const fromQ = ctx.url.searchParams.get('from');
   const page = transcriptPage('claude', a.jsonl_path, fromQ !== null && /^\d+$/.test(fromQ) ? { from: Number(fromQ) } : {});
   const session = { key: ARCHIVE_KEY + sid, name: '', topic: a.title, stage: 'implementation', group: 'recent', project: a.project, last_active_at: a.last_active_at, tail: '', pane: '', drafts: 0 };
-  ctx.json(200, { session, messages: page.messages, start: page.start, total: page.total, can_reply: false, archived: true, drafts: [], live_status: null });
+  const liveChat = lookupChats().find((c) => c.session_id === sid);
+  ctx.json(200, { session, messages: page.messages, start: page.start, total: page.total, can_reply: false, can_resume: true, archived: true, drafts: [], live_status: null, ...(liveChat ? { live_key: sessionKey(liveChat) } : {}) });
 }
 
 /** GET /m/api/search?q=&smart=0|1: board chats and the find-chat archive; smart asks Haiku which one the words describe. Never fails: a broken step degrades to plain results with a note. */
@@ -1242,27 +1248,50 @@ export function tagFromPhone(text: string): string {
   return text ? `${MOBILE_TAG} ${text}` : MOBILE_TAG;
 }
 
-async function reply(ctx: RouteCtx): Promise<void> {
-  me(ctx);
+/** The text and photos of a reply from the phone, as the one line typed into Claude; null once a 400 has been sent. */
+async function replyText(ctx: RouteCtx): Promise<{ key: unknown; text: string } | null> {
   const b = await ctx.body();
   let text = str(b?.text).trim();
   const ids = b?.images === undefined ? [] : b.images;
-  if (!Array.isArray(ids) || ids.length > 10) return ctx.json(400, { ok: false, detail: 'images must be a list of up to 10 ids' });
+  const bad = (detail: string): null => {
+    ctx.json(400, { ok: false, detail });
+    return null;
+  };
+  if (!Array.isArray(ids) || ids.length > 10) return bad('images must be a list of up to 10 ids');
   const paths: string[] = [];
   for (const id of ids) {
     const fp = uploadPath(id);
-    if (!fp) return ctx.json(400, { ok: false, detail: 'unknown image' });
+    if (!fp) return bad('unknown image');
     paths.push(fp);
   }
-  if (!text && !paths.length) return ctx.json(400, { ok: false, detail: 'text is required' });
-  if (text.length > 8000) return ctx.json(400, { ok: false, detail: 'text is too long' });
-  const c = claudePane(ctx, b?.key);
-  if (!c) return;
+  if (!text && !paths.length) return bad('text is required');
+  if (text.length > 8000) return bad('text is too long');
   const command = text.startsWith('/') || text.startsWith('!');
   if (paths.length) text = (paths.map(shellEscapePath).join(' ') + ' ' + text).trim();
   if (!command) text = tagFromPhone(text);
-  const r = deps.send(c.live.pane_id, text, c.agent);
+  return { key: b?.key, text };
+}
+
+async function reply(ctx: RouteCtx): Promise<void> {
+  me(ctx);
+  const m = await replyText(ctx);
+  if (!m) return;
+  const c = claudePane(ctx, m.key);
+  if (!c) return;
+  const r = deps.send(c.live.pane_id, m.text, c.agent);
   ctx.json(r.ok ? 200 : 500, r);
+}
+
+/** POST /m/api/resume: a reply to a chat opened from search. The Mac resumes it with the reply as its first turn. */
+async function resumeChat(ctx: RouteCtx): Promise<void> {
+  me(ctx);
+  const m = await replyText(ctx);
+  if (!m) return;
+  const sid = typeof m.key === 'string' && m.key.startsWith(ARCHIVE_KEY) ? m.key.slice(ARCHIVE_KEY.length) : '';
+  const a = sid ? resolveArchived(sid, [], deps.projectsRoot) : null;
+  if (!a) return ctx.json(404, { ok: false, detail: 'no such archived chat' });
+  const r = await deps.resume(sid, m.text, a.project_dir);
+  ctx.json(r.ok ? 200 : 409, r);
 }
 
 /** POST /m/api/close: end the chat's agent like the desktop's Close. The session stays resumable. */
@@ -1429,6 +1458,7 @@ export const MOBILE_ROUTES: RouteDef[] = [
   dv('POST', '/m/api/passkey/register', passkeyRegister),
   dv('GET', '/m/api/search', searchChats),
   dv('POST', '/m/api/reply', reply),
+  dv('POST', '/m/api/resume', resumeChat),
   dv('POST', '/m/api/image', uploadImage),
   dv('POST', '/m/api/interrupt', interrupt),
   dv('POST', '/m/api/close', closeChat),
