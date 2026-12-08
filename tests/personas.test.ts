@@ -7,7 +7,7 @@ import { openDb } from '../src/db.ts';
 import {
   MEMORY_CAP, addLessons, addMemory, allAvatarCombos, boardPersonas, buildSystemPrompt, checkHandle, createPersona, decideRoute, decisionForChat,
   deletePersona, editMemory, forgetMemory, getPersona, listMemory, listPersonaChats, logDecision, normalizeAvatar, parseAtMessage, personaViews,
-  pickAvatar, recentDecisions, recordPersonaChat, renderAvatarSvg, seededAvatar, updatePersona, writeSystemPrompt, type ChatLite,
+  pickAvatar, facesTooClose, AVATAR_HAIR_COLOR, recentDecisions, recordPersonaChat, renderAvatarSvg, seededAvatar, updatePersona, writeSystemPrompt, type ChatLite,
 } from '../src/personas.ts';
 import { getSetting, setSetting } from '../src/settingsSchema.ts';
 
@@ -254,6 +254,21 @@ describe('the face', () => {
   it('pickAvatar takes the model JSON, filling gaps from the seeded pick', async () => {
     const got = await pickAvatar(who, async () => 'Sure!\n{"hair":"curly","eyes":"smile","bg":"#e0558a","mouth":"nope"}');
     expect(got).toMatchObject({ hair: 'curly', eyes: 'smile', bg: '#e0558a', mouth: seededAvatar('kit').mouth });
+  });
+  it('pickAvatar shows the model the faces already taken and never returns one too close to them', async () => {
+    const taken = [{ ...seededAvatar('x'), hair: 'curly' as const, hair_color: AVATAR_HAIR_COLOR[0], accessory: 'glasses' as const }];
+    let seen = '';
+    const same = JSON.stringify(taken[0]);
+    const got = await pickAvatar(who, async (prompt) => { seen = prompt; return same; }, { taken });
+    expect(seen).toContain(same);
+    expect(facesTooClose(got, taken[0])).toBe(false);
+    expect(got.eyes).toBe(taken[0].eyes);
+    // A face that already stands apart is left alone.
+    const other = { ...taken[0], hair: 'bald' as const };
+    expect(await pickAvatar(who, async () => JSON.stringify(other), { taken })).toEqual(other);
+    // The fallback stands apart too.
+    const fb = await pickAvatar(who, async () => '', { taken: [seededAvatar(who.handle)] });
+    expect(facesTooClose(fb, seededAvatar(who.handle))).toBe(false);
   });
   it('pickAvatar falls back on a runner error, junk output, or a timeout', async () => {
     const fb = seededAvatar('kit');

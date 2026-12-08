@@ -299,7 +299,8 @@ export function makePersonaRoutes(over: Partial<PersonaDeps> = {}): RouteDef[] {
     if (!str(b.name).trim()) return fail(ctx, 400, 'a name is required');
     const taken = await withDb((db) => !!getPersonaByHandle(db, h.handle));
     if (taken) return fail(ctx, 409, `@${h.handle} is taken`);
-    const avatar = await pickAvatar({ handle: h.handle, name: str(b.name).trim(), area: str(b.area), brief: str(b.brief) }, d.runner);
+    const others = await withDb((db) => listPersonas(db).map((x) => x.avatar));
+    const avatar = await pickAvatar({ handle: h.handle, name: str(b.name).trim(), area: str(b.area), brief: str(b.brief) }, d.runner, { taken: others });
     const r = await withDb((db) => createPersona(db, { name: b.name, handle: h.handle, area: b.area, brief: b.brief, project_dir: b.project_dir, avatar }, d.now()));
     if (!r.ok) return fail(ctx, 400, r.error);
     ctx.json(200, { ok: true, persona: { ...r.persona, avatar_svg: renderAvatarSvg(r.persona.avatar) } });
@@ -324,7 +325,8 @@ export function makePersonaRoutes(over: Partial<PersonaDeps> = {}): RouteDef[] {
     const d = deps();
     const p = await withDb((db) => getPersona(db, str(b.id)));
     if (!p) return fail(ctx, 404, 'no such agent');
-    const avatar = await pickAvatar(p, d.runner, { attempt: d.now() });
+    const others = await withDb((db) => listPersonas(db).filter((x) => x.id !== p.id).map((x) => x.avatar));
+    const avatar = await pickAvatar(p, d.runner, { attempt: d.now(), taken: others });
     await withDb((db) => setAvatar(db, p.id, avatar, d.now()));
     ctx.json(200, { ok: true, avatar, avatar_svg: renderAvatarSvg(avatar) });
   };

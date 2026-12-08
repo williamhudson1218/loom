@@ -970,6 +970,26 @@ export function allAvatarCombos(): AvatarTraits[] {
   return out;
 }
 
+/** Two faces read as the same person at tab size when hair, hair color and accessory all match. */
+export function facesTooClose(a: AvatarTraits, b: AvatarTraits): boolean {
+  return a.hair === b.hair && a.hair_color === b.hair_color && a.accessory === b.accessory;
+}
+
+/**
+ * `face`, changed only as far as needed to stand apart from every face in `taken`: the hair, hair color,
+ * accessory and background are swapped for seeded ones until none is too close. Unchanged when it already
+ * stands apart, or when no seeded pick does.
+ */
+export function apartFrom(face: AvatarTraits, taken: AvatarTraits[], seed: string): AvatarTraits {
+  if (!taken.some((t) => facesTooClose(face, t))) return face;
+  for (let k = 1; k <= 40; k++) {
+    const s = seededAvatar(seed + '#' + k);
+    const next = { ...face, hair: s.hair, hair_color: s.hair_color, accessory: s.accessory, bg: s.bg };
+    if (!taken.some((t) => facesTooClose(next, t))) return next;
+  }
+  return face;
+}
+
 /**
  * The agent chooses its own face. One short model call gets the name, area and brief and answers with the
  * traits as JSON; a failure, a timeout or invalid output falls back to a pick seeded by the handle (and
@@ -978,15 +998,22 @@ export function allAvatarCombos(): AvatarTraits[] {
 export async function pickAvatar(
   p: { handle: string; name: string; area?: string; brief?: string },
   runner: ClaudeRunner,
-  opts: { attempt?: number; timeoutMs?: number } = {},
+  opts: { attempt?: number; timeoutMs?: number; taken?: AvatarTraits[] } = {},
 ): Promise<AvatarTraits> {
-  const fallback = seededAvatar(p.handle + (opts.attempt ? ':' + opts.attempt : ''));
+  const taken = opts.taken ?? [];
+  const seed = p.handle + (opts.attempt ? ':' + opts.attempt : '');
+  const fallback = apartFrom(seededAvatar(seed), taken, seed);
   const prompt =
     `You are ${p.name}, an assistant whose area is: ${p.area || 'general work'}.\n` +
     (p.brief ? `Your brief: ${p.brief.slice(0, 600)}\n` : '') +
     'Pick your own friendly cartoon face. Answer with one JSON object and nothing else, using only these values:\n' +
     `{"bg": one of ${JSON.stringify(AVATAR_BG)}, "skin": one of ${JSON.stringify(AVATAR_SKIN)}, "hair_color": one of ${JSON.stringify(AVATAR_HAIR_COLOR)}, ` +
-    `"hair": one of ${JSON.stringify(AVATAR_HAIR)}, "eyes": one of ${JSON.stringify(AVATAR_EYES)}, "mouth": one of ${JSON.stringify(AVATAR_MOUTH)}, "accessory": one of ${JSON.stringify(AVATAR_ACCESSORY)}}`;
+    `"hair": one of ${JSON.stringify(AVATAR_HAIR)}, "eyes": one of ${JSON.stringify(AVATAR_EYES)}, "mouth": one of ${JSON.stringify(AVATAR_MOUTH)}, "accessory": one of ${JSON.stringify(AVATAR_ACCESSORY)}}\n` +
+    'Let the face suit your name and your job. Most faces wear no accessory.' +
+    (taken.length
+      ? '\nThese faces belong to other assistants. Yours must be easy to tell apart from each of them at a glance (different hair, hair color, background or accessory):\n' +
+        taken.slice(0, 12).map((t) => JSON.stringify(t)).join('\n')
+      : '');
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const out = await Promise.race([
@@ -998,7 +1025,7 @@ export async function pickAvatar(
     ]);
     const m = /\{[\s\S]*\}/.exec(out);
     if (!m) return fallback;
-    return normalizeAvatar(JSON.parse(m[0]), fallback);
+    return apartFrom(normalizeAvatar(JSON.parse(m[0]), fallback), taken, seed);
   } catch {
     return fallback;
   } finally {
