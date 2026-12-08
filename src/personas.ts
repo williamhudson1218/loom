@@ -5,6 +5,7 @@ import type Database from 'better-sqlite3';
 import { TOOL_DIR } from './paths.ts';
 import type { ClaudeRunner } from './analyzer.ts';
 import type { Agent } from './types.ts';
+import { readTranscript } from './transcript.ts';
 
 // Loom agents (named personas): a long-lived identity that owns an area of work.
 // Code and tables say "persona" because "agent" already means claude/codex here.
@@ -68,6 +69,23 @@ export const MEMORY_TEXT_MAX = 300;
 export const BRIEF_MAX = 8000;
 export const RECENT_CHATS = 10;
 export const SYSTEM_PROMPT_MAX = 6000;
+/** The routed text kept on a decision in full, so "switch" can redo it; lists on the reading side show MESSAGE_LIST_MAX. */
+export const MESSAGE_STORE_MAX = 20000;
+export const MESSAGE_LIST_MAX = 500;
+/** A resumable chat is refused above this share of its context window, or when idle longer than this. */
+export const CONTEXT_REFUSE_FRACTION = 0.6;
+export const IDLE_REFUSE_MS = 7 * 24 * 3600 * 1000;
+export const HANDOFF_TAIL_MAX = 1500;
+export const MODEL_TIMEOUT_MS = 8000;
+// Memory upkeep (sweepLessons, reviewMemory): lessons for chats that ended without recording any, and the nightly tidy.
+export const SWEEP_QUIET_MS = 15 * 60 * 1000;
+export const SWEEP_MIN_MESSAGES = 6;
+export const SWEEP_PER_TICK = 3;
+export const SWEEP_TAIL_MAX = 12000;
+export const LESSON_TIMEOUT_MS = 60_000;
+export const REVIEW_MIN_LINES = 12;
+export const REVIEW_AFTER_HOUR = 3;
+export const REVIEW_TIMEOUT_MS = 90_000;
 
 export type MemorySource = 'chat' | 'user' | 'review';
 export type Origin = 'new' | 'handoff';
@@ -330,12 +348,17 @@ export interface DecisionInput {
 
 export function logDecision(db: Database.Database, personaId: string, message: string, d: DecisionInput, now: number = Date.now()): void {
   db.prepare(`INSERT INTO persona_decisions (persona_id, at, message, decision, rule, reason, session_id, from_session_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
-    personaId, now, message.slice(0, 500), d.decision, d.rule, d.reason.slice(0, 300), d.session_id ?? '', d.from_session_id ?? '',
+    personaId, now, message.slice(0, MESSAGE_STORE_MAX), d.decision, d.rule, d.reason.slice(0, 300), d.session_id ?? '', d.from_session_id ?? '',
   );
 }
 
 export function recentDecisions(db: Database.Database, personaId: string, n = 10): DecisionRow[] {
-  return db.prepare(`SELECT * FROM persona_decisions WHERE persona_id = ? ORDER BY id DESC LIMIT ?`).all(personaId, n) as DecisionRow[];
+  return db.prepare(`SELECT id, persona_id, at, substr(message, 1, ?) AS message, decision, rule, reason, session_id, from_session_id FROM persona_decisions WHERE persona_id = ? ORDER BY id DESC LIMIT ?`).all(MESSAGE_LIST_MAX, personaId, n) as DecisionRow[];
+}
+
+/** The newest decision that named this chat, whole (full message), for "switch". */
+export function latestDecisionRow(db: Database.Database, sessionId: string): DecisionRow | null {
+  return (db.prepare(`SELECT * FROM persona_decisions WHERE session_id = ? ORDER BY id DESC LIMIT 1`).get(sessionId) as DecisionRow | undefined) ?? null;
 }
 
 /** The newest decision that named this chat, for the chat header's line. */
@@ -352,6 +375,9 @@ export interface ChatLite {
   title: string;
   last_active_at: number;
   overview?: string;
+  /** Read by the router: the PR this chat owns, and where its transcript lives. */
+  pr_url?: string;
+  jsonl_path?: string;
 }
 
 /** The slice of a live pane the state needs. dashboard.ts LiveLoc satisfies it. */
@@ -548,13 +574,27 @@ export function parseAtMessage(input: string): ParsedAt | null {
   return { name: m[1].toLowerCase(), rest, explicit };
 }
 
+export interface RouteChat {
+  agent: Agent;
+  session_id: string;
+  last_active_at: number;
+  title?: string;
+  overview?: string;
+  /** In a live pane right now (working or waiting on you). */
+  running?: boolean;
+  pr_url?: string;
+  jsonl_path?: string;
+}
+
 export interface RouteFacts {
   /** The handles of every agent. */
   handles: string[];
   /** Names of running panes (@name) that are not agents' (they contain a hyphen). */
   paneNames: string[];
-  /** The addressed agent's chats, newest activity first. Task D reads the rest of what it needs from here. */
-  chats: { agent: Agent; session_id: string; last_active_at: number }[];
+  /** The addressed agent's chats, newest activity first. */
+  chats: RouteChat[];
+  /** Session id that owns the Slack thread the message links, when any chat does. */
+  threadOwner?: string;
 }
 
 export type RouteDecision =
@@ -562,11 +602,12 @@ export type RouteDecision =
   | { kind: 'empty'; error: string }
   | { kind: 'relay'; paneName: string; text: string; rule: 'pane_name'; reason: string }
   | { kind: 'resume'; handle: string; text: string; agent: Agent; session_id: string; rule: DecisionRule; reason: string }
+  | { kind: 'handoff'; handle: string; text: string; from: RouteChat; rule: 'too_big' | 'too_old'; reason: string }
   | { kind: 'new'; handle: string; text: string; rule: DecisionRule; reason: string };
 
 /**
- * Pure: what `@name rest` means. Task A knows rule 1 (explicit) and rule 5 (default new) and the
- * pane-name relay; the work-item, live-topic and model rules and the refusals slot in before the default.
+ * Pure and synchronous: rule 1 (explicit), the default new chat, and the pane-name relay.
+ * decideRouteAsync() below adds the work-item and model rules and the refusals before the default.
  */
 export function decideRoute(parsed: ParsedAt, facts: RouteFacts): RouteDecision {
   const { name } = parsed;
@@ -586,6 +627,175 @@ export function decideRoute(parsed: ParsedAt, facts: RouteFacts): RouteDecision 
     return { kind: 'relay', paneName: name, text: msg, rule: 'pane_name', reason: `${name} is a running chat, so the message went straight into it.` };
   }
   return { kind: 'unknown', error: `no agent or running chat named ${name}` };
+}
+
+/** What the async router needs from outside: the clock, one model call, and a chat's context fill. */
+export interface RouteEnv {
+  now: number;
+  /** One model call. Rejects or never settles when it fails; the router treats both as "no match". */
+  ask(prompt: string): Promise<string>;
+  /** Share of the context window used (0..1), or null when the transcript cannot be read. */
+  contextFraction(chat: RouteChat): number | null;
+  timeoutMs?: number;
+}
+
+export interface PrRef {
+  /** `owner/repo`, lowercase, or '' for a bare `#123`. */
+  repo: string;
+  number: number;
+}
+
+/** Every PR the text names: GitHub PR URLs, `owner/repo#123`, `PR 123` / `PR #123` and a bare `#123`, in order. */
+export function prRefsIn(text: string): PrRef[] {
+  const found: { at: number; ref: PrRef }[] = [];
+  const take = (re: RegExp, f: (m: RegExpExecArray) => PrRef) => {
+    for (const m of text.matchAll(re)) found.push({ at: m.index ?? 0, ref: f(m as RegExpExecArray) });
+  };
+  take(/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/g, (m) => ({ repo: m[1].toLowerCase(), number: Number(m[2]) }));
+  take(/(?<![\w/.-])([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)\b/g, (m) => ({ repo: m[1].toLowerCase(), number: Number(m[2]) }));
+  take(/\b(?:PR|pull request)\s*#?(\d+)\b/gi, (m) => ({ repo: '', number: Number(m[1]) }));
+  take(/(?<![\w/&-])#(\d+)\b/g, (m) => ({ repo: '', number: Number(m[1]) }));
+  found.sort((a, b) => a.at - b.at);
+  const seen = new Set<string>();
+  return found.map((f) => f.ref).filter((r) => (seen.has(`${r.repo}#${r.number}`) ? false : (seen.add(`${r.repo}#${r.number}`), true)));
+}
+
+function ownsPr(chat: RouteChat, ref: PrRef): boolean {
+  const m = /github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/.exec(chat.pr_url ?? '');
+  if (!m || Number(m[2]) !== ref.number) return false;
+  return !ref.repo || m[1].toLowerCase() === ref.repo;
+}
+
+/** Rule 2: a chat that owns a PR or Slack thread the message names. First named item wins; newest chat wins a tie. */
+export function findWorkItem(text: string, facts: Pick<RouteFacts, 'chats' | 'threadOwner'>): { chat: RouteChat; reason: string } | null {
+  for (const ref of prRefsIn(text)) {
+    const chat = facts.chats.find((c) => ownsPr(c, ref));
+    if (chat) return { chat, reason: `Your message names PR #${ref.number}, which that chat owns.` };
+  }
+  const t = facts.threadOwner ? facts.chats.find((c) => c.session_id === facts.threadOwner) : undefined;
+  if (t) return { chat: t, reason: 'Your message links a Slack thread, which that chat owns.' };
+  return null;
+}
+
+function ageLabel(ms: number): string {
+  const m = Math.max(0, Math.round(ms / 60000));
+  if (m < 60) return `${m} min ago`;
+  if (m < 60 * 48) return `${Math.round(m / 60)} h ago`;
+  return `${Math.round(m / 1440)} days ago`;
+}
+
+const flat = (s: string, n: number) => s.replace(/\s+/g, ' ').trim().slice(0, n);
+
+/** The one model call for rules 3 and 4: the message and the newest chats, strict JSON back. */
+export function buildRoutePrompt(message: string, chats: RouteChat[], now: number): string {
+  const lines = chats.slice(0, RECENT_CHATS).map((c) =>
+    `- id: ${c.session_id} | title: ${flat(c.title || '(untitled)', 120)} | overview: ${flat(c.overview || '(none)', 300)} | ${c.running ? 'running now' : 'not running'} | last active ${ageLabel(now - c.last_active_at)}`,
+  );
+  return (
+    'You route a message to one of an assistant\'s earlier chats, or to none of them.\n' +
+    'Pick a chat only when the message clearly continues that chat\'s specific piece of work. ' +
+    'Sharing a general area is not enough; when unsure, answer null, because starting a fresh chat is cheap and continuing the wrong one is not.\n\n' +
+    `<chats>\n${lines.join('\n')}\n</chats>\n\n<message>\n${message.slice(0, 2000)}\n</message>\n\n` +
+    'Answer with one JSON object and nothing else: {"chat": "<id from the list>" | null, "confident": true | false, "why": "<one short sentence>"}'
+  );
+}
+
+/** First JSON object in the model's output, to a chat from the list. Anything else is no match. */
+export function parseRouteAnswer(out: string, chats: RouteChat[]): { chat: RouteChat; why: string } | null {
+  const m = /\{[\s\S]*?\}/.exec(out);
+  if (!m) return null;
+  let j: { chat?: unknown; confident?: unknown; why?: unknown };
+  try {
+    j = JSON.parse(m[0]);
+  } catch {
+    return null;
+  }
+  if (!j || typeof j.chat !== 'string' || j.confident !== true) return null;
+  const chat = chats.find((c) => c.session_id === j.chat);
+  if (!chat) return null;
+  return { chat, why: typeof j.why === 'string' ? flat(j.why, 160).replace(/[.\s]+$/, '') : '' };
+}
+
+async function askModel(env: RouteEnv, prompt: string): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      env.ask(prompt),
+      new Promise<never>((_, rej) => {
+        timer = setTimeout(() => rej(new Error('timed out')), env.timeoutMs ?? MODEL_TIMEOUT_MS);
+        timer.unref?.();
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+const nameOf = (c: RouteChat) => (c.title ? `"${flat(c.title, 80)}"` : 'an earlier chat');
+
+/**
+ * The whole decision: decideRoute's rules, then work item (2), the model (3 and 4), then the refusal that turns
+ * a resume of a stale or overfull chat into a handoff. Touches nothing: `env` carries the model and the clock.
+ */
+export async function decideRouteAsync(parsed: ParsedAt, facts: RouteFacts, env: RouteEnv): Promise<RouteDecision> {
+  const base = decideRoute(parsed, facts);
+  if (base.kind !== 'new' && base.kind !== 'resume') return base;
+  if (base.kind === 'new' && base.rule === 'explicit') return base;
+
+  let pick: { chat: RouteChat; rule: DecisionRule; reason: string } | null = null;
+  if (base.kind === 'resume') {
+    const chat = facts.chats.find((c) => c.session_id === base.session_id)!;
+    pick = { chat, rule: 'explicit', reason: base.reason };
+  } else {
+    const w = findWorkItem(base.text, facts);
+    if (w) pick = { chat: w.chat, rule: 'work_item', reason: w.reason };
+    else if (facts.chats.length) {
+      const recent = facts.chats.slice(0, RECENT_CHATS);
+      const out = await askModel(env, buildRoutePrompt(base.text, recent, env.now));
+      const hit = out === null ? null : parseRouteAnswer(out, recent);
+      if (hit) {
+        const why = hit.why ? `: ${hit.why}` : '';
+        pick = hit.chat.running
+          ? { chat: hit.chat, rule: 'live_topic', reason: `This looks like the running chat ${nameOf(hit.chat)}${why}.` }
+          : { chat: hit.chat, rule: 'model', reason: `This continues ${nameOf(hit.chat)}${why}.` };
+      }
+    }
+  }
+  if (!pick) return base;
+
+  const { chat } = pick;
+  const resume: RouteDecision = { kind: 'resume', handle: base.handle, text: base.text, agent: chat.agent, session_id: chat.session_id, rule: pick.rule, reason: pick.reason };
+  if (chat.running) return resume;
+  const idle = env.now - chat.last_active_at;
+  let rule: 'too_big' | 'too_old' | null = null;
+  let because = '';
+  if (idle > IDLE_REFUSE_MS) {
+    rule = 'too_old';
+    because = `has been idle for ${Math.floor(idle / 86400000)} days`;
+  } else {
+    const f = env.contextFraction(chat);
+    if (f !== null && f > CONTEXT_REFUSE_FRACTION) {
+      rule = 'too_big';
+      because = `is ${Math.round(f * 100)}% full`;
+    }
+  }
+  if (!rule) return resume;
+  const lead = pick.rule === 'explicit' ? `You said continue, but ${nameOf(chat)}` : `The best match was ${nameOf(chat)}, but it`;
+  return { kind: 'handoff', handle: base.handle, text: base.text, from: chat, rule, reason: `${lead} ${because}, so it started a new chat and carried a summary over.` };
+}
+
+/** The first prompt of a handoff chat: what the old chat was, where it stopped, then the user's message. */
+export function buildHandoff(old: { title?: string; overview?: string }, lastAssistant: string, message: string): string {
+  const last = lastAssistant.trim();
+  const tail = last.length > HANDOFF_TAIL_MAX ? '…' + last.slice(-HANDOFF_TAIL_MAX) : last;
+  return (
+    `[Handoff from your earlier chat "${flat(old.title || 'untitled', 120)}", which was too old or too full to resume.]\n` +
+    (old.overview ? `Overview: ${flat(old.overview, 600)}\n` : '') +
+    (tail ? `Its last message:\n${tail}\n` : '') +
+    `\n[New message]\n${message}`
+  );
 }
 
 /* ------------------------------------------------------------ the face */
@@ -794,4 +1004,255 @@ export async function pickAvatar(
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/* ------------------------------------------------------------ memory upkeep */
+
+/** What the memory ticks need from the server. Tests inject fakes: never a real model. */
+export interface MemoryDeps {
+  runner: ClaudeRunner;
+  now(): number;
+  /** Is this chat's pane live right now. */
+  isRunning(agent: Agent, sessionId: string): boolean;
+  /** The tail of a transcript as plain text, '' when unreadable. */
+  tail(jsonlPath: string): string;
+  lessonTimeoutMs?: number;
+  reviewTimeoutMs?: number;
+}
+
+/** The last SWEEP_TAIL_MAX characters of a chat's conversation, one "role: text" block per turn. */
+export function transcriptTail(jsonlPath: string, cap: number = SWEEP_TAIL_MAX): string {
+  if (!jsonlPath) return '';
+  const text = readTranscript(jsonlPath, { limit: 120 })
+    .map((m) => `${m.role}: ${m.text}`)
+    .join('\n\n');
+  return text.length > cap ? text.slice(text.length - cap) : text;
+}
+
+/** The first balanced JSON object in model output, or null. Prose around it and code fences are fine. */
+function firstJsonObject(out: string): Record<string, unknown> | null {
+  const start = out.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0;
+  let inStr = false;
+  for (let i = start; i < out.length; i++) {
+    const ch = out[i];
+    if (inStr) {
+      if (ch === '\\') i++;
+      else if (ch === '"') inStr = false;
+    } else if (ch === '"') inStr = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) {
+      try {
+        const v = JSON.parse(out.slice(start, i + 1));
+        return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+async function askHaiku(runner: ClaudeRunner, prompt: string, timeoutMs: number): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      runner(prompt, { model: 'haiku' }),
+      new Promise<never>((_, rej) => {
+        timer = setTimeout(() => rej(new Error('timed out')), timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+const oneLine = (s: string) => s.replace(/\s*\n\s*/g, ' ').trim();
+
+export function buildLessonsPrompt(persona: Persona, memory: MemoryLine[], tail: string): string {
+  return [
+    `You keep the memory of ${persona.name}, an assistant whose area is: ${persona.area || 'general work'}.`,
+    persona.brief ? `Its brief:\n${clip(persona.brief, 1500)}` : '',
+    memory.length ? `What it already remembers:\n${memory.map((m) => '- ' + m.text).join('\n')}` : 'It remembers nothing yet.',
+    `The end of a chat it just finished:\n${tail}`,
+    'Pick 0 to 3 DURABLE lessons from that chat worth keeping for every future chat: decisions that were made, gotchas that cost time, the user\'s stated preferences.',
+    'Not a summary of the chat. Nothing already remembered. Nothing that only matters to that one task. Each lesson is one plain sentence of at most 300 characters.',
+    'Answer with one JSON object and nothing else: {"lessons": ["...", "..."]}. Use {"lessons": []} when nothing is worth keeping.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+/** Up to 3 lessons from the model's answer. Anything that is not the strict shape yields none. */
+export function parseLessons(out: string, memory: MemoryLine[] = []): string[] {
+  const obj = firstJsonObject(out);
+  if (!obj || !Array.isArray(obj.lessons)) return [];
+  const have = new Set(memory.map((m) => oneLine(m.text).toLowerCase()));
+  const seen = new Set<string>();
+  const lessons: string[] = [];
+  for (const l of obj.lessons) {
+    if (typeof l !== 'string') continue;
+    const t = oneLine(l);
+    if (!t || t.length > MEMORY_TEXT_MAX || have.has(t.toLowerCase()) || seen.has(t.toLowerCase())) continue;
+    seen.add(t.toLowerCase());
+    lessons.push(t);
+    if (lessons.length === 3) break;
+  }
+  return lessons;
+}
+
+/**
+ * Lessons for chats that ended without recording any. A chat qualifies when it is not running, has been quiet for
+ * SWEEP_QUIET_MS, has real content, and nothing has been recorded for it since it last moved (`lessons_at` older than
+ * `last_active_at`: the agent's own `loom persona lessons` sets it too). At most SWEEP_PER_TICK chats per call; each
+ * gets one model call, and `lessons_at` is set whatever comes back so a burst of activity is processed once.
+ */
+export async function sweepLessons(db: Database.Database, deps: MemoryDeps): Promise<{ checked: number; added: number }> {
+  const now = deps.now();
+  const rows = db
+    .prepare(
+      `SELECT pc.persona_id, pc.agent, pc.session_id, c.jsonl_path FROM persona_chats pc
+       JOIN chats c ON c.agent = pc.agent AND c.session_id = pc.session_id
+       WHERE pc.lessons_at < c.last_active_at AND c.last_active_at <= ? AND c.message_count >= ?
+       ORDER BY c.last_active_at LIMIT 50`,
+    )
+    .all(now - SWEEP_QUIET_MS, SWEEP_MIN_MESSAGES) as { persona_id: string; agent: Agent; session_id: string; jsonl_path: string }[];
+  let checked = 0;
+  let added = 0;
+  for (const r of rows) {
+    if (checked >= SWEEP_PER_TICK) break;
+    if (deps.isRunning(r.agent, r.session_id)) continue;
+    const persona = getPersona(db, r.persona_id);
+    if (!persona) continue;
+    checked++;
+    let lessons: string[] = [];
+    try {
+      const tail = deps.tail(r.jsonl_path);
+      if (tail.trim()) {
+        const memory = listMemory(db, persona.id);
+        lessons = parseLessons(await askHaiku(deps.runner, buildLessonsPrompt(persona, memory, tail), deps.lessonTimeoutMs ?? LESSON_TIMEOUT_MS), memory);
+      }
+    } catch {
+      // A failed call is not retried every tick: the chat is marked processed below.
+    }
+    const res = addLessons(db, r.session_id, lessons, now);
+    if (res.ok) added += res.added;
+  }
+  return { checked, added };
+}
+
+const days = (ms: number, now: number) => Math.max(0, Math.floor((now - ms) / 86_400_000));
+
+export function buildReviewPrompt(persona: Persona, memory: MemoryLine[], now: number): string {
+  return [
+    `You tidy the memory of ${persona.name}, an assistant whose area is: ${persona.area || 'general work'}.`,
+    persona.brief ? `Its brief:\n${clip(persona.brief, 1500)}` : '',
+    `Its memory, one line each as [id] (source, age) text:\n${memory.map((m) => `[${m.id}] (${m.source}, ${days(m.created_at, now)}d) ${m.text}`).join('\n')}`,
+    'Merge lines that say the same thing, and drop lines that are stale, superseded or only mattered to one finished task. Keep everything durable. Never touch lines whose source is user.',
+    `Answer with one JSON object and nothing else: {"keep": [{"id": <existing id>}, {"text": "<one merged line, at most ${MEMORY_TEXT_MAX} characters>", "from": [<ids it replaces>]}]}. Lines you leave out are dropped.`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+/** What the review should do to the memory, or null when the model's answer breaks a rule. Pure. */
+export function planReview(memory: MemoryLine[], out: string): { drop: number[]; merged: { text: string; from: number[] }[] } | null {
+  const obj = firstJsonObject(out);
+  if (!obj || !Array.isArray(obj.keep)) return null;
+  const byId = new Map(memory.map((m) => [m.id, m]));
+  const kept = new Set<number>();
+  const consumed = new Set<number>();
+  const merged: { text: string; from: number[] }[] = [];
+  for (const e of obj.keep) {
+    if (!e || typeof e !== 'object') return null;
+    const x = e as Record<string, unknown>;
+    if (typeof x.text === 'string') {
+      const text = oneLine(x.text);
+      if (!text || text.length > MEMORY_TEXT_MAX || !Array.isArray(x.from) || !x.from.length) return null;
+      const from: number[] = [];
+      for (const f of x.from) {
+        const m = typeof f === 'number' ? byId.get(f) : undefined;
+        if (!m || m.source === 'user' || consumed.has(m.id)) return null; // only chat and review lines may be replaced
+        consumed.add(m.id);
+        from.push(m.id);
+      }
+      merged.push({ text, from });
+    } else if (typeof x.id === 'number' && byId.has(x.id)) {
+      kept.add(x.id);
+    } else return null;
+  }
+  for (const id of kept) if (consumed.has(id)) return null;
+  // User lines survive whatever the model says.
+  for (const m of memory) if (m.source === 'user') kept.add(m.id);
+  const total = kept.size + merged.length;
+  if (total === 0 || total > MEMORY_CAP) return null;
+  const drop = memory.filter((m) => !kept.has(m.id)).map((m) => m.id);
+  return { drop, merged };
+}
+
+/**
+ * One model call that merges repeats and drops stale lines. The rules live in planReview, not the prompt: user lines
+ * are never touched, a merge replaces only chat/review lines, the result is never empty or over the cap, and any
+ * answer that breaks them changes nothing.
+ */
+export async function reviewMemory(
+  db: Database.Database,
+  personaId: string,
+  deps: Pick<MemoryDeps, 'runner' | 'now' | 'reviewTimeoutMs'>,
+): Promise<Result<{ before: number; after: number }>> {
+  const persona = getPersona(db, personaId);
+  if (!persona) return { ok: false, error: 'no such agent' };
+  const memory = listMemory(db, personaId);
+  const before = memory.length;
+  if (!before) return { ok: true, before, after: before };
+  const now = deps.now();
+  let out: string;
+  try {
+    out = await askHaiku(deps.runner, buildReviewPrompt(persona, memory, now), deps.reviewTimeoutMs ?? REVIEW_TIMEOUT_MS);
+  } catch (e) {
+    return { ok: false, error: `the review failed: ${(e as Error).message}` };
+  }
+  const plan = planReview(memory, out);
+  if (!plan) return { ok: false, error: 'the review gave an answer Loom could not use, so nothing changed' };
+  if (plan.drop.length || plan.merged.length) {
+    db.transaction(() => {
+      for (const id of plan.drop) db.prepare(`DELETE FROM persona_memory WHERE id = ? AND persona_id = ?`).run(id, personaId);
+      for (const m of plan.merged) {
+        db.prepare(`INSERT INTO persona_memory (persona_id, text, source, source_session_id, created_at) VALUES (?, ?, 'review', '', ?)`).run(personaId, m.text, now);
+      }
+    })();
+  }
+  return { ok: true, before, after: listMemory(db, personaId).length };
+}
+
+const localDay = (ms: number) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/** The nightly pass: each agent with at least REVIEW_MIN_LINES lines is reviewed once per local day, after REVIEW_AFTER_HOUR. */
+export async function reviewDue(db: Database.Database, deps: Pick<MemoryDeps, 'runner' | 'now' | 'reviewTimeoutMs'>): Promise<number> {
+  const now = deps.now();
+  if (new Date(now).getHours() < REVIEW_AFTER_HOUR) return 0;
+  const today = localDay(now);
+  let ran = 0;
+  for (const p of listPersonas(db)) {
+    const k = `persona_review_day:${p.id}`;
+    const last = (db.prepare(`SELECT value FROM settings WHERE key = ?`).get(k) as { value: string } | undefined)?.value;
+    if (last === today || listMemory(db, p.id).length < REVIEW_MIN_LINES) continue;
+    // Recorded before the call and whatever it returns, so a bad answer is not retried every tick.
+    db.prepare(`INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(k, today);
+    await reviewMemory(db, p.id, deps);
+    ran++;
+  }
+  return ran;
+}
+
+/** The 5-minute tick: the nightly review if due, then lessons for chats that ended quietly. A no-op without agents. */
+export async function memoryTick(db: Database.Database, deps: MemoryDeps): Promise<void> {
+  if (!listPersonas(db).length) return;
+  await reviewDue(db, deps);
+  await sweepLessons(db, deps);
 }

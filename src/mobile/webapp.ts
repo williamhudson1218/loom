@@ -378,6 +378,20 @@ function confirmSheet(title, body, okLabel, danger) {
 var GLYPH = { discovery: '?', implementation: '+', shipping: '^', thread: '~', blocked: '!' };
 var STAGE = { discovery: 'Discovery', implementation: 'Implementing', shipping: 'Launching', thread: 'In a thread', blocked: 'Blocked' };
 function stageOf(s) { return GLYPH[s.stage] ? s.stage : 'implementation'; }
+// An agent's face: the server's trusted, pre-rendered SVG (src/personas.ts renderAvatarSvg); never built here.
+function faceEl(svg, cls) { var f = document.createElement('span'); f.className = 'face' + (cls ? ' ' + cls : ''); f.insertAdjacentHTML('beforeend', svg || ''); return f; }
+// Where a send that the server routed to an agent should take the phone: a resumed chat by its key, a relayed-to pane by its row.
+function routedKey(j) {
+  var d = j && j.decision;
+  if (!d) return '';
+  if (d.decision === 'resume' && d.session_id) return 'claude:' + d.session_id;
+  if (d.decision === 'relay' && j.pane_id) {
+    var hit = '';
+    (S.sections || []).forEach(function (g) { (g.sessions || []).forEach(function (x) { if (!hit && x.pane === j.pane_id) hit = x.key; }); });
+    return hit;
+  }
+  return '';
+}
 function glyphEl(s) { var st = stageOf(s); return h('span', { class: 'glyph st-' + st, title: STAGE[st], text: GLYPH[st] }); }
 
 // ---- shell -----------------------------------------------------------------------
@@ -442,7 +456,7 @@ function setFloat(o) {
   if (o.back) left.appendChild(gbtn(o.back.label, icon('back'), o.back.fn, 'dback'));
   var dot = o.dot ? h('span', { class: 'ldot' }) : null;
   var text = h('span', { class: 'ltext', text: o.label || '' });
-  var label = h('div', { class: 'flabel' }, dot, text);
+  var label = h('div', { class: 'flabel' }, dot, o.persona ? faceEl(o.persona.avatar_svg, 'fsm') : null, o.persona ? h('span', { class: 'lagent', text: o.persona.name }) : null, text);
   var pill = h('div', { class: 'glass gpill' }, gbtn('Search chats', icon('search'), function () { location.hash = '#search'; }, 'searchbtn'), gbtn('New chat', icon('newchat'), function () { location.hash = '#new'; }, 'newbtn'));
   (o.extra || []).forEach(function (b) { pill.appendChild(b); });
   topEl.appendChild(h('div', { class: 'fbar' }, left, label, pill));
@@ -532,8 +546,26 @@ function newChatScreen() {
   var headline = h('div', { class: 'cht', text: 'What are we working on?' });
   var sub = h('div', { class: 'muted', text: S.live ? 'It starts on your Mac, in the project below.' : 'Can’t reach Loom on your Mac. Check that it is running and that Phone access is on.' });
   var mid = h('div', { class: 'chome nhome' }, headline, sub);
+  // Typing @ at the start offers the agents (GET /m/api/personas); tapping one fills in @handle and keeps the keyboard up.
+  var agents = [], agentBox = h('div', { class: 'agentpick', style: 'display:none', role: 'listbox', 'aria-label': 'Agents' });
+  api('/m/api/personas').then(function (r) { if (alive && r.ok && Array.isArray(r.json)) { agents = r.json; paintAgents(); } });
+  function paintAgents() {
+    var m = /^@([^\s]*)$/.exec(ta.value);
+    var q = m ? m[1].toLowerCase() : null;
+    var hits = q === null ? [] : agents.filter(function (a) { return a.handle.toLowerCase().indexOf(q) === 0 || (a.name || '').toLowerCase().indexOf(q) === 0; });
+    clear(agentBox);
+    agentBox.style.display = hits.length ? '' : 'none';
+    if (!hits.length) return;
+    hits.slice(0, 6).forEach(function (a) {
+      var b = h('button', { class: 'agentopt', role: 'option', type: 'button' }, faceEl(a.avatar_svg, 'fmd'), h('span', { class: 'aohandle', text: '@' + a.handle }), h('span', { class: 'aoarea', text: a.area || '' }));
+      b.addEventListener('pointerdown', function (e) { e.preventDefault(); }); // do not blur the box
+      b.addEventListener('click', function () { ta.value = '@' + a.handle + ' '; drafts[KEY] = ta.value; grow(); paintAgents(); ta.focus(); });
+      agentBox.appendChild(b);
+    });
+    agentBox.appendChild(h('div', { class: 'agenthint muted', text: 'Add "new" or "continue" after the name to choose yourself.' }));
+  }
   var pending = [], busy = false, alive = true, dict = null, giveUp = 0;
-  screenEl.appendChild(h('div', { class: 'scr dscr' }, mid, h('div', { class: 'composer' }, h('div', { class: 'nchips' }, proj, grp), thumbs, crow)));
+  screenEl.appendChild(h('div', { class: 'scr dscr' }, mid, h('div', { class: 'composer' }, agentBox, h('div', { class: 'nchips' }, proj, grp), thumbs, crow)));
   mid.addEventListener('click', function () { ta.blur(); });
   proj.appendChild(h('option', { value: '', text: 'Loading…' }));
   grp.appendChild(h('option', { value: '0', text: 'No group' }));
@@ -551,8 +583,9 @@ function newChatScreen() {
   // changes the layout: moving the box as the keyboard opens left it hidden behind the keyboard on iOS.
   function grow() { crow.classList.toggle('one', !ta.value); ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; }
   ta.value = drafts[KEY] || '';
-  ta.addEventListener('input', function () { drafts[KEY] = ta.value; grow(); });
+  ta.addEventListener('input', function () { drafts[KEY] = ta.value; grow(); paintAgents(); });
   grow();
+  paintAgents();
   function paintThumbs() {
     clear(thumbs);
     pending.forEach(function (p) {
@@ -623,6 +656,9 @@ function newChatScreen() {
     api('/m/api/new', { body: body }).then(function (x) {
       if (!alive) return;
       if (!x.ok) { setBusy(false); toast(errText(x, 'Could not start the chat')); return; }
+      var rk = routedKey(x.json);
+      if (x.json.decision && !x.json.pane_id && !rk) { setBusy(false); toast(x.json.detail || 'Sent'); return; }
+      if (rk) { ta.value = ''; drafts[KEY] = ''; loadSessions(); location.hash = '#s=' + encodeURIComponent(rk); return; }
       // openStarted (after each sessions load) moves to the chat; the page stays put until then.
       OPENING = { pane: x.json.pane_id || '', until: Date.now() + 60000 };
       ta.value = ''; drafts[KEY] = ''; grow();
@@ -931,7 +967,7 @@ function buildDrawer() {
             glyphEl(s),
             h('span', { class: 'sbody' },
               h('span', { class: 'sline' }, isUnread(s) ? h('span', { class: 'udot', role: 'img', 'aria-label': 'Unread' }) : null, h('span', { class: 'stopic', text: s.topic || s.name || s.key }), s.kids ? kidChip(s) : null, h('span', { class: 'sage', text: ago(s.last_active_at) })),
-              h('span', { class: 'smeta' }, h('span', { class: 'pill', text: s.name || '' }), h('span', { text: s.project || '' })),
+              h('span', { class: 'smeta' }, s.persona ? h('span', { class: 'pill apill' }, faceEl(s.persona.avatar_svg, 'fsm'), h('span', { class: 'aname', text: s.persona.name })) : h('span', { class: 'pill', text: s.name || '' }), h('span', { text: s.project || '' })),
               s.tail ? h('span', { class: 'stail' }, h('span', { class: 'pfx', text: statusInfo(s.group).prefix }), ' ' + s.tail) : null));
           // Swipe left on a live chat (one with a pane) shows a Close button behind it.
           card.appendChild(s.pane ? h('div', { class: 'swrap' }, h('button', { class: 'swx', 'aria-label': 'Close chat', tabindex: '-1', on: { click: function () { swipeClose(s); } } }, '✕'), rowEl) : rowEl);
@@ -1669,7 +1705,7 @@ function detailScreen(r) {
 
   var dscr = h('div', { class: 'scr dscr' }, scroller, dock, composer);
   screenEl.appendChild(dscr);
-  top = setFloat({ label: sess.topic || sess.name || 'Session', dot: true, extra: [talkBtn, moreBtn], back: key.indexOf('archive:') === 0 ? { label: 'Back to search', fn: function () { location.hash = '#search'; } } : null });
+  top = setFloat({ label: sess.topic || sess.name || 'Session', dot: true, persona: sess.persona || null, extra: [talkBtn, moreBtn], back: key.indexOf('archive:') === 0 ? { label: 'Back to search', fn: function () { location.hash = '#search'; } } : null });
   talkBtn.addEventListener('click', function () {
     if (!canReply) { toast('This session isn’t live on your Mac'); return; }
     if (!window.LoomTalk) { toast('Conversation mode didn’t load'); return; }

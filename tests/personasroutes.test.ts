@@ -82,13 +82,14 @@ const create = (t: Record<string, RouteDef>, over: Record<string, unknown> = {})
 describe('route table', () => {
   it('every agent route is in the guarded table with the right kind', () => {
     const mine = makePersonaRoutes();
-    expect(mine).toHaveLength(12);
+    expect(mine).toHaveLength(14);
     for (const r of mine) expect(ROUTES.find((x) => x.method === r.method && x.path === r.path), `${r.method} ${r.path}`).toBeTruthy();
     const kind = (p: string) => mine.find((r) => r.path === p)!.kind;
     expect(kind('/api/personas')).toBe('read');
     expect(kind('/api/personas/send')).toBe('browser+cli');
     expect(kind('/api/cli/persona/lessons')).toBe('cli');
-    for (const r of mine.filter((x) => !['/api/personas', '/api/personas/send', '/api/cli/persona/lessons'].includes(x.path))) expect(r.kind, r.path).toBe('browser');
+    expect(kind('/api/cli/persona/whoami')).toBe('cli');
+    for (const r of mine.filter((x) => !['/api/personas', '/api/personas/send', '/api/cli/persona/lessons', '/api/cli/persona/whoami'].includes(x.path))) expect(r.kind, r.path).toBe('browser');
   });
   it('the unwired defaults never reach a model or a pane', async () => {
     expect(getPersonaDeps().panes()).toEqual([]);
@@ -231,8 +232,8 @@ describe('send', () => {
     const r = await sendPersonaText({ ...getPersonaDeps(), ...fakeDeps() } as PersonaDeps, '@someone look at this');
     expect(r).toMatchObject({ status: 404, unmatched: true });
   });
-  it('switch is registered but not built yet', async () => {
-    expect(await hit(table(), 'POST /api/personas/switch', { session_id: 'x' })).toMatchObject({ status: 501, body: { ok: false, error: 'not implemented' } });
+  it('switch with nothing to switch is a 404', async () => {
+    expect(await hit(table(), 'POST /api/personas/switch', { session_id: 'x' })).toMatchObject({ status: 404, body: { ok: false } });
   });
 });
 
@@ -252,5 +253,29 @@ describe('shelf and lessons', () => {
     expect(withDb((db) => listMemory(db, id)).map((m) => m.text)).toEqual(['one', 'two', 'three']);
     expect((await hit(t, 'POST /api/cli/persona/lessons', { session_id: 'stranger', lessons: ['x'] })).status).toBe(404);
     expect((await hit(t, 'POST /api/cli/persona/lessons', { session_id: 'sid-77', lessons: 'x' })).status).toBe(400);
+  });
+  it('whoami names the agent that owns the chat, and null for an ordinary one', async () => {
+    const t = table();
+    const id = (await create(t)).body.persona.id;
+    withDb((db) => recordPersonaChat(db, id, 'claude', 'sid-77'));
+    const ask = async (sid: string) => {
+      const r = t['GET /api/cli/persona/whoami'];
+      let out: Res | null = null;
+      await r.handler!({ req: {} as never, res: {} as never, url: new URL('http://localhost:4317/api/cli/persona/whoami?session_id=' + sid), json: (status: number, b: unknown) => (out = { status, body: b as Record<string, any> }), body: async () => ({}) } as RouteCtx);
+      return out!.body;
+    };
+    expect(await ask('sid-77')).toEqual({ ok: true, persona: { handle: 'kit', name: 'Kit', area: 'web' } });
+    expect(await ask('stranger')).toEqual({ ok: true, persona: null });
+  });
+  it('memory/review runs the review now and reports the before and after counts', async () => {
+    const t = table();
+    const id = (await create(t)).body.persona.id;
+    for (const x of ['a', 'b', 'c']) await hit(t, 'POST /api/personas/memory/add', { id, text: x });
+    runnerOut = async () => '{"keep":[{"id":1}]}';
+    // Added by the user, so all three are protected: nothing changes.
+    expect((await hit(t, 'POST /api/personas/memory/review', { id })).body).toEqual({ ok: true, before: 3, after: 3 });
+    runnerOut = async () => 'not json';
+    expect((await hit(t, 'POST /api/personas/memory/review', { id })).status).toBe(502);
+    expect((await hit(t, 'POST /api/personas/memory/review', { id: 'nope' })).status).toBe(404);
   });
 });

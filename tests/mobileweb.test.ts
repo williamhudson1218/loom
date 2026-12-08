@@ -470,3 +470,26 @@ describe('Settings › Devices pane', () => {
     expect(run('devStatus()')).toEqual(['off', 'Unavailable']);
   });
 });
+
+describe('agent faces on the phone', () => {
+  it('shows the server-rendered face on rows, the chat header and the @ picker', () => {
+    expect(APP_JS).toContain("s.persona ? h('span', { class: 'pill apill' }, faceEl(s.persona.avatar_svg, 'fsm')");
+    expect(APP_JS).toContain("persona: sess.persona || null");
+    expect(APP_JS).toContain("api('/m/api/personas')");
+    expect(APP_JS).toContain('Add "new" or "continue" after the name');
+    // the one place a face is inserted as markup
+    expect([...APP_JS.matchAll(/insertAdjacentHTML\('beforeend', svg/g)].length).toBe(1);
+    expect(APP_CSS).toContain('.agentopt {');
+    expect(APP_CSS).toMatch(/\.agentopt \{[^}]*min-height: 44px/);
+  });
+
+  it('routedKey picks the chat a routed send reports', () => {
+    const m = /function routedKey\(j\) \{[\s\S]*?\n\}\n/.exec(APP_JS)!;
+    const S = { sections: [{ sessions: [{ key: 'claude:abc', pane: '%7' }] }] };
+    const routedKey = new Function('S', m[0] + 'return routedKey;')(S) as (j: unknown) => string;
+    expect(routedKey({ decision: { decision: 'resume', session_id: 'x1' } })).toBe('claude:x1');
+    expect(routedKey({ decision: { decision: 'relay' }, pane_id: '%7' })).toBe('claude:abc');
+    expect(routedKey({ decision: { decision: 'new' }, pane_id: '%9' })).toBe('');
+    expect(routedKey({ ok: true, pane_id: '%9' })).toBe('');
+  });
+});

@@ -21,6 +21,7 @@ import { ORCH_VIEW_CSS, ORCH_VIEW_HTML, ORCH_VIEW_JS } from './orchview.ts';
 import { HOME_VIEW_CSS, HOME_VIEW_HTML, HOME_VIEW_JS } from './homeview.ts';
 import { SETTINGS_VIEW_CSS, SETTINGS_VIEW_HTML, SETTINGS_VIEW_JS } from './settingsview.ts';
 import { SCHED_VIEW_CSS, SCHED_VIEW_HTML, SCHED_VIEW_JS } from './scheduledview.ts';
+import { PERSONAS_VIEW_CSS, PERSONAS_VIEW_HTML, PERSONAS_VIEW_JS } from './personasview.ts';
 import { WIZARD_VIEW_CSS, WIZARD_VIEW_HTML, WIZARD_VIEW_JS } from './wizardview.ts';
 import { ERROR_VIEW_CSS, ERROR_VIEW_JS } from './errorview.ts';
 import { LOADING_MARK_CSS, LOADING_MARK_JS, LOGO_SVG, threadMark } from './logo.ts';
@@ -262,6 +263,7 @@ ${WELCOME_BOOT_CSS}
   #watch-section, #settings-section { display:none; padding:0 20px 24px; }
 ${SETTINGS_VIEW_CSS}
 ${SCHED_VIEW_CSS}
+${PERSONAS_VIEW_CSS}
 ${CONNECT_VIEW_CSS}
 ${PRUNE_VIEW_CSS}
   .emrow.w-on { border-left-color:var(--done); }
@@ -750,8 +752,8 @@ ${PRUNE_VIEW_CSS}
   .sidetop .seg { margin-left:0; align-self:flex-start; }
   /* Orchestrator row + ship card stay pinned above the scrolling list; the ship card scrolls inside itself. */
   #sidepin { flex:none; max-height:45%; display:flex; flex-direction:column; min-height:0; background:#0f1218; position:relative; z-index:2; border-bottom:1px solid transparent; }
-  #sidepin > #orchpin { flex:none; } #sidepin > #shippin { flex:0 1 auto; min-height:0; overflow-y:auto; }
-  #sidepin:not(:has(#orchpin:not(:empty), #shippin:not(:empty))) { display:none; }
+  #sidepin > #orchpin, #sidepin > #agentpin { flex:none; } #sidepin > #shippin { flex:0 1 auto; min-height:0; overflow-y:auto; }
+  #sidepin:not(:has(#orchpin:not(:empty), #agentpin:not(:empty), #shippin:not(:empty))) { display:none; }
   #side.listscrolled #sidepin { border-bottom-color:#232634; box-shadow:0 6px 8px -6px rgba(0,0,0,.65); }
   #termlist { flex:none; max-height:50%; display:flex; flex-direction:column; min-height:0; background:#0f1218; border-top:1px solid #232634; }
   #termlist:empty { display:none; }
@@ -1158,7 +1160,7 @@ ${welcomeFirst ? welcomeHtml(true) : ''}
       <div class="fchecks"><label class="fck"><input type="checkbox" id="fdraft"/> Has a draft</label><label class="fck"><input type="checkbox" id="fissue"/> Has issues</label></div>
     </div>
   </div>
-  <div id="sidepin"><div id="orchpin"></div><div id="shippin"></div></div>
+  <div id="sidepin"><div id="orchpin"></div><div id="agentpin"></div><div id="shippin"></div></div>
   <div id="sidelist">
     <div id="list"></div>
     <section id="archive"></section>
@@ -1199,6 +1201,7 @@ ${welcomeFirst ? welcomeHtml(true) : ''}
 </section>
   ${SETTINGS_VIEW_HTML}
 ${SCHED_VIEW_HTML}
+${PERSONAS_VIEW_HTML}
 <section id="trees-section">
   <div class="emtop">
     <h2 class="emtitle">Worktrees</h2>
@@ -1351,7 +1354,7 @@ function standingTurnCount(list,dot){var n=0;(list||[]).forEach(function(s){if(s
 // (old lastCommitAt) are not counted: with dozens of worktrees that made the badge noise.
 function treeIsStale(w){if(w.primary||(w.livePanes&&w.livePanes.length))return false;return w.verdict==='safe';}
 function staleTreeCount(){var n=0;TREES.repos.forEach(function(r){r.worktrees.forEach(function(w){if(treeIsStale(w))n++;});});return n;}
-function renderTabs(){const gb=$('#setbtn');if(gb){gb.classList.toggle('on',tab==='settings');gb.setAttribute('aria-pressed',tab==='settings'?'true':'false');}const defs=[['board','▦ Board',0,''],['saved','★ Saved',0,' savedtab'],['watch','◉ Watchers',watchBadge(),' watchtab'],['sched','◷ Scheduled',Object.values(DATA.actions||{}).reduce((n,a)=>n+(a&&a.open||0),0),' schedtab'],['trees','⑂ Trees',staleTreeCount(),' treetab']];$('#tabs').innerHTML=defs.map(d=>'<button class="tab'+d[3]+(tab===d[0]?' on':'')+'" data-t="'+d[0]+'" title="'+d[1].slice(2)+'" aria-label="'+d[1].slice(2)+'"><span class="ti">'+d[1].slice(0,1)+'</span><span class="tl"> '+d[1].slice(2)+'</span>'+(d[2]>0?'<span class="cnt'+(d[0]==='watch'&&watchBadgeAmber()?' amber':'')+'">'+d[2]+'</span>':'')+'</button>').join('');$('#tabs').querySelectorAll('.tab').forEach(el=>el.onclick=()=>{if(tab===el.dataset.t)return;tab=el.dataset.t;stateFilter='all';onlyGroup=null;syncControls();liveToggle();chips();render();});}
+function renderTabs(){const gb=$('#setbtn');if(gb){gb.classList.toggle('on',tab==='settings');gb.setAttribute('aria-pressed',tab==='settings'?'true':'false');}const defs=[['board','▦ Board',0,''],['saved','★ Saved',0,' savedtab'],['watch','◉ Watchers',watchBadge(),' watchtab'],['agents','◍ Agents',(DATA.personas||[]).length,' agtab'],['sched','◷ Scheduled',Object.values(DATA.actions||{}).reduce((n,a)=>n+(a&&a.open||0),0),' schedtab'],['trees','⑂ Trees',staleTreeCount(),' treetab']];$('#tabs').innerHTML=defs.map(d=>'<button class="tab'+d[3]+(tab===d[0]?' on':'')+'" data-t="'+d[0]+'" title="'+d[1].slice(2)+'" aria-label="'+d[1].slice(2)+'"><span class="ti">'+d[1].slice(0,1)+'</span><span class="tl"> '+d[1].slice(2)+'</span>'+(d[2]>0?'<span class="cnt'+(d[0]==='watch'&&watchBadgeAmber()?' amber':'')+'">'+d[2]+'</span>':'')+'</button>').join('');$('#tabs').querySelectorAll('.tab').forEach(el=>el.onclick=()=>{if(tab===el.dataset.t)return;tab=el.dataset.t;stateFilter='all';onlyGroup=null;syncControls();liveToggle();chips();render();});}
 // Header status: "Updated Ns ago" only when the data is over 30 s old or the last poll failed.
 var pollFailed=false;
 function renderStale(){const el=$('#stale');if(!el)return;const age=Date.now()-(DATA.generatedAt||0);
@@ -1364,7 +1367,7 @@ function renderStale(){const el=$('#stale');if(!el)return;const age=Date.now()-(
 // The Trees, Watchers and Settings tabs show something other than chats, so every
 // chat-scoped control goes away with them — leaving the project/sort pickers
 // visible would imply they filter it.
-function syncControls(){const tr=tab==='trees';const tk=boardColumns();const wa=tab==='watch';const se=tab==='settings';const sc=tab==='sched';const other=tr||wa||se||sc;const hm=tab==='home';
+function syncControls(){const tr=tab==='trees';const tk=boardColumns();const wa=tab==='watch';const se=tab==='settings';const sc=tab==='sched';const ag=tab==='agents';const other=tr||wa||se||sc||ag;const hm=tab==='home';
   $('#livetoggle').style.display=(tab==='saved'||other)?'none':'';
   $('.controls').style.display=other?'none':'';
   $('#row3').style.display=other?'none':'';
@@ -1385,6 +1388,7 @@ function syncControls(){const tr=tab==='trees';const tk=boardColumns();const wa=
   $('#watch-section').style.display=wa?'block':'none';
   $('#settings-section').style.display=se?'block':'none';
   $('#sched-section').style.display=sc?'block':'none';
+  $('#agents-section').style.display=ag?'block':'none';
 }
 function liveToggle(){const board=DATA.chats.filter(c=>!isSaved(c));const nLive=board.filter(isLive).length;const nAll=board.length;const t=$('#livetoggle');t.innerHTML='<button data-live="1" class="'+(liveOnly?'on':'')+'" title="only chats running in a pane">● Live '+nLive+'</button><button data-live="0" class="'+(liveOnly?'':'on')+'" title="every chat on the board">All '+nAll+'</button>';t.querySelectorAll('button').forEach(b=>b.onclick=()=>{liveOnly=b.dataset.live==='1';liveToggle();chips();render();});}
 function isWorking(c){const L=DATA.live[chatKey(c)];return !!(L&&L.working);}
@@ -1431,7 +1435,7 @@ function wireSideTop(){$('#sort').value=sortMode;
     render();});
   sl.addEventListener('keydown',e=>{if(e.key!=='Enter'&&e.key!==' ')return;const h=e.target.closest&&e.target.closest('.sgrp[data-gk],.emptyln');if(!h||e.target!==h)return;e.preventDefault();h.click();});}
 function matchFilter(c){if(fDraft&&!hasDrafts(c))return false;if(fIssue){const s=st(c);if(!(s==='warning'||s==='error'))return false;}return true;}
-function render(){if(tab!=='watch'&&typeof wvLeave==='function')wvLeave();syncHomeTab();renderTabs();if(typeof syncQClear==='function')syncQClear();renderOrchPin();syncControls();if(tab==='trees'){renderTrees();return;}if(tab==='watch'){renderWatch();return;}if(tab==='sched'){renderSched();return;}if(tab==='settings'){renderSettings();return;}renderTagBtn();if(dnd){dndPending=true;return;}const q=$('#q').value.toLowerCase();const proj=$('#proj').value;const sv=sortModeOf($('#sort').value);if(sv!==sortMode){sortMode=sv;lsSet('loom.sort',sortMode);lastOrder={};}renderFilterChips();
+function render(){if(tab!=='watch'&&typeof wvLeave==='function')wvLeave();syncHomeTab();renderTabs();if(typeof syncQClear==='function')syncQClear();renderOrchPin();renderAgentShelf();syncControls();if(tab==='agents'){renderAgents();return;}if(tab==='trees'){renderTrees();return;}if(tab==='watch'){renderWatch();return;}if(tab==='sched'){renderSched();return;}if(tab==='settings'){renderSettings();return;}renderTagBtn();if(dnd){dndPending=true;return;}const q=$('#q').value.toLowerCase();const proj=$('#proj').value;const sv=sortModeOf($('#sort').value);if(sv!==sortMode){sortMode=sv;lsSet('loom.sort',sortMode);lastOrder={};}renderFilterChips();
 // On the Saved tab "Most recent" means most-recently-saved; elsewhere, last active.
 const searching=searchActive();const fl=c=>matchFilter(c)&&(!proj||c.project===proj)&&matchTagFilter(c)&&(!q||searchHay(c,(DATA.live[chatKey(c)]||{}).name).includes(q));
 let rows=(shipFilter!==null&&tab==='board'?DATA.chats.filter(inShipFilter):searching?DATA.chats.filter(c=>!isSaved(c)):scoped()).filter(fl);
@@ -1490,7 +1494,7 @@ function srowTree(c){const k=chatKey(c);let h=srow(c);if(FAM.kids[k]&&famCol.ind
 function srow(c){const prn=chatPrNum(c);const a=c.arch?' data-jsonl="'+esc(c.arch.jsonl)+'"':'';
 const chips=famChip(c)+(prn?'<span class="chp pr" title="'+esc(chatPrUrl(c))+'">PR #'+esc(prn)+'</span>':'')+(parkedOf(c)&&parkedOf(c).state==='replied'?'<span class="chp rp" title="'+esc(parkedOf(c).chip_tip||'someone replied in the thread')+'">'+esc(parkedOf(c).chip||'replied')+'</span>':'')+(c.arch?'':homeChipHtml(c))+(ownsSlack(c)?'<span class="chp sl">Slack'+(slackCountOf(c)>1?' '+slackCountOf(c):'')+'</span>':'')+(c.arch?'':rowTagChips(c))+(c.arch?'':actChip(c))+(c.arch?'':(draftsFor(c).length?'<span class="chp dr'+(draftsFor(c).every(d=>d.stale)?' stl" title="stale: '+esc(draftsFor(c)[0].stale_reason||''):'')+'">Draft</span>':'')+pipeCard(c)+shipCardChips(c));
 return '<div class="srow'+(isSel(c)?' sel':'')+(c.arch?' arch':'')+famCls(c)+ageClass(c)+'" data-tour="row" role="button" tabindex="0" aria-haspopup="menu" data-sid="'+esc(c.session_id)+'" data-agent="'+esc(c.agent)+'"'+a+(c.arch?'':' draggable="true"')+'>'+
-'<span class="sdot '+dotCls(c)+'" title="'+esc(DOT_LABEL[dotCls(c)])+'"></span>'+
+'<span class="sdot '+dotCls(c)+'" title="'+esc(DOT_LABEL[dotCls(c)])+'"></span>'+agRowFace(c)+
 '<span class="sbody"><span class="shead"><span class="stitle" title="'+esc(disp(c))+'">'+famCaret(c)+(c.arch?'':shipMark(c))+(c.provisional?'<span class="badge info" title="not indexed yet">new</span> ':'')+esc(disp(c))+'</span><span class="sage" title="'+esc(ageTip(c))+'">'+esc(agoShort(rowAgeMs(c)))+'</span></span>'+'<span class="sline">'+subLine(c)+(chips?'<span class="schips">'+chips+'</span>':'')+'</span></span></div>';}
 // Tags: names live on each chat, colours in DATA.tags. Filter and group-by persist.
 function lsList(k){try{const v=JSON.parse(lsGet(k)||'[]');return Array.isArray(v)?v.map(String):[];}catch(e){return [];}}
@@ -1796,6 +1800,7 @@ window.loomOpenPr=function(url){
 };
 ${SETTINGS_VIEW_JS}
 ${SCHED_VIEW_JS}
+${PERSONAS_VIEW_JS}
 ${PRUNE_VIEW_JS}
 // ---- Slack auto-start banner ----------------------------------------------------
 // A hotkey press on a thread no chat owned started one (server: slackowner.ts).
@@ -1862,7 +1867,7 @@ function chatTabsHtml(live,eff){const can=live&&!!TERM_TOKEN;
     '<button type="button" role="tab" class="mtab'+(eff==='transcript'?' on':'')+'" data-t="transcript">Transcript</button>';}
 function mbtn(act,label,cls,extra){return '<button type="button" class="mbtn'+(cls?' '+cls:'')+'" data-act="'+act+'"'+(extra||'')+'>'+label+'</button>';}
 function renderHead(c,L,live){const h=$('#mhead');const prn=chatPrNum(c),prs=prStateOf(c),sk=slackKeyOf(c);
-  const sig=[c.session_id,chatTags(c).join(','),JSON.stringify(DATA.tags||[]),disp(c),dotCls(c),live,L&&L.name,L&&L.tmux_session,L&&L.window_index,L&&L.pane_index,c.saved,prn,prs,ownsSlack(c),sk,slackSig(c),testLinksOf(c).length,prciSig(c),!!c.arch,c.project_dir].join('|');
+  const sig=[c.session_id,chatTags(c).join(','),JSON.stringify(DATA.tags||[]),disp(c),dotCls(c),live,L&&L.name,L&&L.tmux_session,L&&L.window_index,L&&L.pane_index,c.saved,prn,prs,ownsSlack(c),sk,slackSig(c),testLinksOf(c).length,prciSig(c),!!c.arch,c.project_dir,agSig(c)].join('|');
   if(h.dataset.sig===sig)return;if(h.querySelector('.picker:not(:empty)'))return;h.dataset.sig=sig;
   const where=L?(L.pending?'starting…':L.tmux_session+':'+L.window_index+'.'+L.pane_index):(c.arch?'archive':'not running');
   const pn=L?(L.name||L.pane_index):'none';
@@ -1874,8 +1879,8 @@ function renderHead(c,L,live){const h=$('#mhead');const prn=chatPrNum(c),prs=prS
   b+=testHeadHtml(c);
   if(!c.arch)b+=mbtn('save','★ '+(c.saved?'Saved':'Save for later'),c.saved?'on':'',' aria-pressed="'+(!!c.saved)+'" title="'+(c.saved?'remove from Saved for later':(live?'save for later and close this pane':'save for later'))+'"');
   b+=mbtn('more','⋯','sq',' aria-haspopup="menu" aria-label="More actions"');
-  h.innerHTML='<div class="mh-l"><div class="mh-t"><span class="sdot '+dotCls(c)+'"></span><h1 title="'+esc(disp(c))+'">'+esc(disp(c))+'</h1><span class="mpill '+dotCls(c)+'">'+esc(stateLabel(c))+'</span><span class="mpill src">'+brandIcon(c.agent==='codex'?'codex':'claude')+agentLabel(c.agent)+'</span></div>'+
-    '<div class="mh-sub">'+esc(shortPath(c.project_dir)||c.project)+' · pane '+(L&&L.name?'<span class="cname">'+esc(L.name)+'<button type="button" class="cpi" data-copyname="'+esc(L.name)+'" title="Copy name" aria-label="Copy name '+esc(L.name)+'">⧉</button></span>':esc(pn))+' · '+esc(where)+'</div>'+(c.arch?'':'<div class="mh-tags">'+chatTags(c).map(n=>tagChipHtml(n)).join('')+'<button type="button" class="tgadd" data-act="tagpop" title="tag this chat">+ Tag</button></div>')+'</div><div class="mh-r">'+b+'</div><div class="picker"></div>';}
+  h.innerHTML='<div class="mh-l"><div class="mh-t">'+agHeadFace(c)+'<span class="sdot '+dotCls(c)+'"></span><h1 title="'+esc(disp(c))+'">'+esc(disp(c))+'</h1><span class="mpill '+dotCls(c)+'">'+esc(stateLabel(c))+'</span><span class="mpill src">'+brandIcon(c.agent==='codex'?'codex':'claude')+agentLabel(c.agent)+'</span>'+agChip(c)+'</div>'+
+    '<div class="mh-sub">'+esc(shortPath(c.project_dir)||c.project)+' · pane '+(L&&L.name?'<span class="cname">'+esc(L.name)+'<button type="button" class="cpi" data-copyname="'+esc(L.name)+'" title="Copy name" aria-label="Copy name '+esc(L.name)+'">⧉</button></span>':esc(pn))+' · '+esc(where)+'</div>'+agDecisionHtml(c)+(c.arch?'':'<div class="mh-tags">'+chatTags(c).map(n=>tagChipHtml(n)).join('')+'<button type="button" class="tgadd" data-act="tagpop" title="tag this chat">+ Tag</button></div>')+'</div><div class="mh-r">'+b+'</div><div class="picker"></div>';}
 function renderBanner(c,live){const el=$('#mbanner');const pk=parkedOf(c);const sig=live+'|'+c.session_id+'|'+!!c.arch+'|'+(pk?pk.state+pk.reply_ts+pk.replied_at+pk.label:'');if(el.dataset.sig===sig)return;el.dataset.sig=sig;
   if(pk&&!live){const rp=pk.state==='replied';
     el.innerHTML='<div class="banner parkbar"><div class="bt"><b>'+(rp?esc(pk.label):'Parked: '+esc(pk.label))+'</b><span>'+(rp?esc(pk.reply_first_line||''):'This chat was closed after Send &amp; park. It comes back to Your turn when someone other than you replies in the thread.')+'</span></div>'+
@@ -2020,7 +2025,7 @@ function loadTranscript(toBottom){if(!sel)return;const req=selKey();var u=transc
     if(sig!==MSGS_SIG||toBottom){MSGS_SIG=sig;$('#mmsgs').innerHTML=transcriptMsgsHtml(d);}
     if(toBottom||atBottom)wrap.scrollTop=wrap.scrollHeight;renderFoot(d);}).catch(()=>{});}
 function renderFoot(d){const f=$('#mfoot');if(d.live&&sel&&!sel.arch&&DATA.live[selKey()]){if(!f.querySelector('textarea')){f.innerHTML='<textarea id="pinput" placeholder="message this chat… (Enter to send, Shift+Enter for newline)"></textarea><div class="sendrow"><span class="grow">types straight into the live '+agentLabel(d.agent)+' pane</span><button class="send" id="psend">Send ↵</button></div>';$('#psend').onclick=sendMsg;$('#pinput').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMsg();}});}}else{f.innerHTML='';}}
-function sendMsg(){const ta=$('#pinput');if(!ta||!sel)return;const t=ta.value.trim();if(!t)return;ta.value='';fetch('/send?session='+encodeURIComponent(sel.sid)+'&agent='+encodeURIComponent(sel.agent)+'&text='+encodeURIComponent(t),{method:'POST'}).then(r=>r.json()).then(()=>{setTimeout(()=>loadTranscript(true),500);setTimeout(()=>loadTranscript(true),2500);}).catch(()=>{});}
+function sendMsg(){const ta=$('#pinput');if(!ta||!sel)return;const t=ta.value.trim();if(!t)return;if(agRouteText(t,selKey())){ta.value='';agSendText(t,{fail:function(){if(!ta.value)ta.value=t;}});return;}ta.value='';fetch('/send?session='+encodeURIComponent(sel.sid)+'&agent='+encodeURIComponent(sel.agent)+'&text='+encodeURIComponent(t),{method:'POST'}).then(r=>r.json()).then(()=>{setTimeout(()=>loadTranscript(true),500);setTimeout(()=>loadTranscript(true),2500);}).catch(()=>{});}
 // ---- Keymap ---------------------------------------------------------------------
 // KEYMAP is src/keymap.ts (the page-bound entries); KEY_ACTIONS is the handler for each.
 // An action returns true when it handled the key and the browser default should be
@@ -2152,12 +2157,12 @@ $('#tbcancel').onclick=closeTermBox;$('#tbgo').onclick=createTermSession;
 $('#termbox').addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();closeTermBox();}else if(e.key==='Enter'){e.preventDefault();createTermSession();}});
 loadTerminals();setInterval(visOnly(loadTerminals),5000);
 var lastRenderAt=0;
-function dataSig(){return DATA.defaultAgent+'##'+(DATA.groups||[]).map(g=>g.id+g.name+'~'+(g.session_pattern||'')).join(',')+'##'+DATA.chats.map(c=>chatKey(c)+':'+(c.state||'')+':'+(c.summary_pending?'p':'')+':'+(c.saved?'s':'')+':'+(c.tags||[]).join(',')+':'+(c.group?c.group.id:'')).sort().join('|')+'##'+Object.keys(DATA.live).sort().map(k=>k+(DATA.live[k].working?'⚡':'')).join(',')+'##'+(DATA.slackOwners||[]).slice().sort().join(',')+JSON.stringify(DATA.slackCounts||{})+'##'+(DATA.slackStarts||[]).map(x=>x.key+'@'+x.at).join(',')+'##'+(DATA.drafts||[]).map(x=>x.id+(x.stale?'~':'')).join(',')+'##'+(DATA.parked||[]).map(x=>x.session_id+x.state+x.label).join(',')+'##'+(DATA.launches||[]).map(x=>x.id+(x.status||'')).join(',')+'##'+pipeSig()+'##'+shipSig()+'##'+JSON.stringify(DATA.gitMarks||{})+'##'+JSON.stringify(DATA.orch||null)+'##'+JSON.stringify(DATA.tags||[])+JSON.stringify(DATA.groups||[])+'##'+JSON.stringify(DATA.testLinks||{})+'##'+JSON.stringify(DATA.actions||{})+'##'+(DATA.standing||[]).map(x=>x.watcher_id+'='+chatKey(x.chat)+':'+(x.chat.state||'')+':'+(x.chat.title||'')).join(',');}
+function dataSig(){return DATA.defaultAgent+'##'+(DATA.groups||[]).map(g=>g.id+g.name+'~'+(g.session_pattern||'')).join(',')+'##'+DATA.chats.map(c=>chatKey(c)+':'+(c.state||'')+':'+(c.summary_pending?'p':'')+':'+(c.saved?'s':'')+':'+(c.tags||[]).join(',')+':'+(c.group?c.group.id:'')).sort().join('|')+'##'+Object.keys(DATA.live).sort().map(k=>k+(DATA.live[k].working?'⚡':'')).join(',')+'##'+(DATA.slackOwners||[]).slice().sort().join(',')+JSON.stringify(DATA.slackCounts||{})+'##'+(DATA.slackStarts||[]).map(x=>x.key+'@'+x.at).join(',')+'##'+(DATA.drafts||[]).map(x=>x.id+(x.stale?'~':'')).join(',')+'##'+(DATA.parked||[]).map(x=>x.session_id+x.state+x.label).join(',')+'##'+JSON.stringify(DATA.personas||[])+JSON.stringify(DATA.persona_chats||{})+(DATA.agents_shelf||'')+'##'+(DATA.launches||[]).map(x=>x.id+(x.status||'')).join(',')+'##'+pipeSig()+'##'+shipSig()+'##'+JSON.stringify(DATA.gitMarks||{})+'##'+JSON.stringify(DATA.orch||null)+'##'+JSON.stringify(DATA.tags||[])+JSON.stringify(DATA.groups||[])+'##'+JSON.stringify(DATA.testLinks||{})+'##'+JSON.stringify(DATA.actions||{})+'##'+(DATA.standing||[]).map(x=>x.watcher_id+'='+chatKey(x.chat)+':'+(x.chat.state||'')+':'+(x.chat.title||'')).join(',');}
 function syncDefaultAgent(){$('#default-agent').value=DATA.defaultAgent;agentMenuSync();}
 // The board poll sends back the last ETag; an unchanged board is a bodiless 304 and nothing is re-processed.
 // Any write the page makes (POST etc.) drops the ETag, so local optimistic edits are always reconciled by a full reply.
 var dataEtag='';(function(){const f=window.fetch;window.fetch=function(i,o){if(o&&o.method&&String(o.method).toUpperCase()!=='GET')dataEtag='';return f.apply(this,arguments);};})();
-function refresh(){return fetch('/api/data',{cache:'no-store',headers:dataEtag?{'if-none-match':dataEtag}:{}}).then(r=>{if(r.status===304)return null;dataEtag=r.headers.get('etag')||'';return r.json();}).then(d=>{if(!d){pollFailed=false;DATA.generatedAt=Date.now();renderStale();if(Date.now()-lastRenderAt>30000){liveToggle();chips();render();lastRenderAt=Date.now();}if(homeSel)renderHome();return;}pollFailed=false;DATA.generatedAt=d.generatedAt||Date.now();DATA.slackMode=d.slackMode||DATA.slackMode;DATA.connections=d.connections||DATA.connections||[];showAutoRestore(d.autoRestore);DATA.archiveSearch=!!d.archiveSearch;DATA.port=d.port||DATA.port;renderStale();const before=dataSig();const wasLive=!!(sel&&!sel.arch&&livePaneFor(sel.sid,sel.agent));DATA.chats=d.chats;DATA.standing=d.standing||[];DATA.tags=d.tags||DATA.tags||[];DATA.groups=d.groups||DATA.groups||[];applyGroupHolds();DATA.live=d.live;DATA.defaultAgent=d.defaultAgent;DATA.slackOwners=d.slackOwners||[];DATA.slackCounts=d.slackCounts||{};DATA.testLinks=d.testLinks||{};DATA.actions=d.actions||{};DATA.slackStarts=d.slackStarts||[];setDrafts(d.drafts||[]);DATA.parked=d.parked||[];DATA.launches=d.launches||[];DATA.pipes=d.pipes||{};DATA.chatPr=d.chatPr||{};DATA.ships=d.ships||[];DATA.gitMarks=d.gitMarks||{};DATA.projects=d.projects||DATA.projects||null;DATA.defaultProject=d.defaultProject||null;DATA.orch=d.orch||DATA.orch;DATA.terminal=d.terminal||DATA.terminal;checkInsideFocus(d.focus);checkSlackStarts();
+function refresh(){return fetch('/api/data',{cache:'no-store',headers:dataEtag?{'if-none-match':dataEtag}:{}}).then(r=>{if(r.status===304)return null;dataEtag=r.headers.get('etag')||'';return r.json();}).then(d=>{if(!d){pollFailed=false;DATA.generatedAt=Date.now();renderStale();if(Date.now()-lastRenderAt>30000){liveToggle();chips();render();lastRenderAt=Date.now();}if(homeSel)renderHome();return;}pollFailed=false;DATA.generatedAt=d.generatedAt||Date.now();DATA.slackMode=d.slackMode||DATA.slackMode;DATA.connections=d.connections||DATA.connections||[];showAutoRestore(d.autoRestore);DATA.archiveSearch=!!d.archiveSearch;DATA.port=d.port||DATA.port;renderStale();const before=dataSig();const wasLive=!!(sel&&!sel.arch&&livePaneFor(sel.sid,sel.agent));DATA.chats=d.chats;DATA.standing=d.standing||[];DATA.tags=d.tags||DATA.tags||[];DATA.groups=d.groups||DATA.groups||[];applyGroupHolds();DATA.live=d.live;DATA.defaultAgent=d.defaultAgent;DATA.slackOwners=d.slackOwners||[];DATA.slackCounts=d.slackCounts||{};DATA.testLinks=d.testLinks||{};DATA.actions=d.actions||{};DATA.slackStarts=d.slackStarts||[];setDrafts(d.drafts||[]);DATA.parked=d.parked||[];DATA.personas=d.personas||[];DATA.persona_chats=d.persona_chats||{};DATA.agents_shelf=d.agents_shelf||'open';DATA.launches=d.launches||[];DATA.pipes=d.pipes||{};DATA.chatPr=d.chatPr||{};DATA.ships=d.ships||[];DATA.gitMarks=d.gitMarks||{};DATA.projects=d.projects||DATA.projects||null;DATA.defaultProject=d.defaultProject||null;DATA.orch=d.orch||DATA.orch;DATA.terminal=d.terminal||DATA.terminal;checkInsideFocus(d.focus);checkSlackStarts();
 // A chat that just started running (Resume) opens on its terminal.
 if(sel&&!sel.arch&&!wasLive&&livePaneFor(sel.sid,sel.agent)&&TERM_TOKEN)mtab='terminal';
 if(dataSig()!==before||Date.now()-lastRenderAt>30000){liveToggle();chips();render();lastRenderAt=Date.now();}if(homeSel)renderHome();}).catch(()=>{pollFailed=true;renderStale();if(homeSel)homeClock();});}
@@ -2638,6 +2643,7 @@ function renderThumbs(){const t=$('#cthumbs');t.innerHTML=CIMAGES.map((im,i)=>'<
   t.querySelectorAll('button').forEach(b=>b.onclick=()=>{CIMAGES.splice(+b.dataset.i,1);renderThumbs();});}
 function addImageFile(f){if(!f||f.type.indexOf('image/')!==0)return;const r=new FileReader();r.onload=()=>{const url=String(r.result);CIMAGES.push({name:f.name||'pasted',type:f.type,url,data:url.slice(url.indexOf(',')+1)});renderThumbs();};r.readAsDataURL(f);}
 function launchThread(){if(composerBusy)return;const prompt=$('#cprompt').value;if(!prompt.trim()&&!CIMAGES.length){$('#cmsg').textContent='Write a prompt first.';return;}
+  if(agRouteText(prompt,'')){agComposerSend(prompt);return;}
   if($('#cproj').value==='__add__'){$('#cmsg').textContent='Choose a project first.';return;}const body={prompt,project:$('#cproj').value,lane:$('#ctarget').value,prefer:lsGet('loom.lastLane'),agent:$('#cagent').value,focus:$('#cfocus').checked,trust:!$('#ctrustrow').hidden&&$('#ctrust').checked,images:CIMAGES.map(i=>({name:i.name,type:i.type,data:i.data}))};
   composerBusy=true;$('#claunch').disabled=true;$('#cmsg').textContent='launching…';
   fetch('/api/new-thread',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).then(j=>{
@@ -2690,6 +2696,7 @@ setTimeout(function(){const p=refresh();if(p&&p.then)p.then(resumeLastChat,resum
 setInterval(visOnly(function(){refreshTrees(false);}),300000);
 setInterval(visOnly(refreshWatch),15000);
 setInterval(visOnly(function(){if(tab==='sched'){schedLoad(true);}}),10000);
+agWire();
 loadShipCands();setInterval(visOnly(loadShipCands),15000);
 ['dragover','drop'].forEach(n=>document.addEventListener(n,e=>{if(e.dataTransfer&&Array.prototype.indexOf.call(e.dataTransfer.types||[],'Files')>=0)e.preventDefault();}));
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){refresh();loadTerminals();}});

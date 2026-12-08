@@ -43,7 +43,7 @@ import { startEventIngest } from './events.ts';
 import { allTestLinks } from './testlinks.ts';
 import { handleCliPath, setChatEventListener, setCliDeps, tickPendingLinks, tmuxDeliver, tmuxNamedPanes } from './routes/cli.ts';
 import { getPersonaDeps, sendPersonaText, setPersonaDeps, shelfState } from './routes/personas.ts';
-import { boardPersonas } from './personas.ts';
+import { boardPersonas, memoryTick, transcriptTail } from './personas.ts';
 import { firstPaint } from './routes/wizard.ts';
 import { connectionsSafe } from './connections.ts';
 import { slackFeatureOn, slackMode, slackOffDetail, SLACK_OFF } from './slackmode.ts';
@@ -2947,6 +2947,17 @@ export function startGhTicks(): void {
   // Parked chats: each thread is due about every 2 minutes, backing off as it ages (src/parked.ts).
   setTimeout(() => void parkedTick(), 15_000);
   setInterval(() => void parkedTick(), 30_000);
+  // Agent memory: lessons for chats that ended without recording any, and the nightly tidy. A no-op without agents.
+  const personaMemory = guardTick(async () => {
+    const d = getPersonaDeps();
+    const db = d.openDb();
+    try {
+      await memoryTick(db, { runner: d.runner, now: d.now, isRunning: (agent, sid) => !!d.live()[`${agent}:${sid}`]?.running, tail: transcriptTail });
+    } finally {
+      db.close();
+    }
+  }, (e) => console.error('[loom] agent memory tick failed:', (e as Error).message));
+  setInterval(() => void personaMemory(), 5 * 60_000).unref?.();
   // Watchers that need you: one notification on the way in (src/watchers/attention.ts).
   setInterval(watcherAttentionTick, 15_000).unref?.();
   // The plugin's event files (drafts, claims, stages, ship labels): on change and every 2 s.

@@ -5,12 +5,16 @@ import { openDb as realOpenDb } from '../db.ts';
 import { defaultRunner, type ClaudeRunner } from '../analyzer.ts';
 import { getSetting, setSetting } from '../settingsSchema.ts';
 import { getLastProject } from '../slackowner.ts';
+import { parseSlackThread } from '../slackref.ts';
+import { recordParent } from '../chatparents.ts';
+import { readContextUsage } from '../watchers/context.ts';
+import { readTranscript } from '../transcript.ts';
 import { TOOL_DIR } from '../paths.ts';
 import type { NewThreadInput } from '../newthread.ts';
 import {
-  addLessons, addMemory, createPersona, decideRoute, deletePersona, editMemory, forgetMemory, getPersona, getPersonaByHandle,
+  addLessons, addMemory, reviewMemory, personaForChat, buildHandoff, createPersona, decideRouteAsync, deletePersona, latestDecisionRow, editMemory, forgetMemory, getPersona, getPersonaByHandle,
   listPersonas, logDecision, parseAtMessage, updatePersona, personaChats, personaViews, pickAvatar, recordPersonaChat, renderAvatarSvg, setAvatar,
-  writeSystemPrompt, checkHandle, type ChatLite, type LiveLite,
+  writeSystemPrompt, checkHandle, type ChatLite, type DecisionInput, type LiveLite, type Persona, type RouteChat,
 } from '../personas.ts';
 import type { NamedPane } from './cli.ts';
 import type { RouteCtx, RouteDef } from './index.ts';
@@ -24,10 +28,12 @@ import type { RouteCtx, RouteDef } from './index.ts';
 //   POST /api/personas/delete   {id}
 //   POST /api/personas/avatar   {id}                     {avatar, avatar_svg}  (the agent picks again)
 //   POST /api/personas/memory/add|edit|forget
+//   POST /api/personas/memory/review {id}                {before, after}  (one model call: merge repeats, drop stale lines)
 //   POST /api/personas/send     {text, focus?}           {decision, detail}
-//   POST /api/personas/switch   {session_id}             (task D)
+//   POST /api/personas/switch   {session_id}             {decision, detail}  (redo that chat's decision the other way)
 //   POST /api/personas/shelf    {state}                  open | collapsed | hidden
 //   POST /api/cli/persona/lessons {session_id, lessons}  kind cli
+//   GET  /api/cli/persona/whoami?session_id=             {persona: {handle, name, area} | null}
 // Failures are {ok:false, error, detail} (both keys carry the same text).
 
 /** What the routes need from the running server. server.ts fills it in (setPersonaDeps); tests pass fakes. */
@@ -49,6 +55,10 @@ export interface PersonaDeps {
   /** Start a fresh Claude chat (server.ts startNewThread). */
   startThread(input: NewThreadInput): Promise<{ ok: boolean; detail?: string; pane_id?: string; where?: string }>;
   newSessionId(): string;
+  /** Share of the context window a transcript fills (0..1), or null when unreadable. */
+  contextFraction(jsonlPath: string): number | null;
+  /** The last thing the assistant said in a transcript, '' when none. */
+  lastAssistant(jsonlPath: string): string;
   dirExists(dir: string): boolean;
 }
 
@@ -67,6 +77,12 @@ const defaultDeps: PersonaDeps = {
   deliverToChat: async () => off('resuming a chat'),
   startThread: async () => off('starting a chat'),
   newSessionId: () => randomUUID(),
+  contextFraction: (p) => (p ? readContextUsage(p)?.fraction ?? null : null),
+  lastAssistant: (p) => {
+    if (!p) return '';
+    const m = readTranscript(p, { limit: 40 }).filter((x) => x.role === 'assistant' && x.text);
+    return m.length ? m[m.length - 1].text : '';
+  },
   dirExists: (d) => {
     try {
       return fs.statSync(d).isDirectory();
@@ -102,6 +118,82 @@ export interface PersonaSendResult {
   unmatched?: boolean;
 }
 
+type Decided = { decision: 'new' | 'resume' | 'handoff'; rule: DecisionInput['rule']; reason: string; session_id: string; from_session_id?: string };
+
+/** The agent's chats with what the router reads off them: title, overview, running, PR and transcript. */
+function routeChats(chats: ReturnType<typeof personaChats>, views: ChatLite[]): RouteChat[] {
+  const byId = new Map(views.map((v) => [`${v.agent}:${v.session_id}`, v]));
+  return chats.map((c) => {
+    const v = byId.get(`${c.agent}:${c.session_id}`);
+    return {
+      agent: c.agent, session_id: c.session_id, last_active_at: c.last_active_at, title: c.title, overview: v?.overview ?? '',
+      running: c.state !== 'not_running', pr_url: v?.pr_url ?? '', jsonl_path: v?.jsonl_path ?? '',
+    };
+  });
+}
+
+function logOne(deps: PersonaDeps, persona: Persona, text: string, d: Decided): void {
+  const db = deps.openDb();
+  try {
+    logDecision(db, persona.id, text, d, deps.now());
+  } finally {
+    db.close();
+  }
+}
+
+/** The identity file is rewritten at every launch, so memory changes reach resumed chats too. */
+function writePrompt(deps: PersonaDeps, persona: Persona): string {
+  const db = deps.openDb();
+  try {
+    return writeSystemPrompt(db, getPersona(db, persona.id)!, deps.views(), deps.live(), deps.home);
+  } finally {
+    db.close();
+  }
+}
+
+async function resumeInto(deps: PersonaDeps, persona: Persona, sid: string, text: string, d: Omit<Decided, 'decision' | 'session_id'>): Promise<PersonaSendResult> {
+  const r = await deps.deliverToChat(sid, text, null, writePrompt(deps, persona));
+  if (!r.ok) return { status: 409, body: { ok: false, error: r.detail, detail: r.detail } };
+  const dec: Decided = { ...d, decision: 'resume', session_id: sid, from_session_id: d.from_session_id ?? '' };
+  logOne(deps, persona, text, dec);
+  return { status: 200, body: { ok: true, decision: { ...dec, from_session_id: dec.from_session_id }, detail: r.detail } };
+}
+
+/** A fresh chat for the agent. With `handoff`, the first prompt carries the old chat's summary and the two are linked. */
+async function startNewChat(
+  deps: PersonaDeps,
+  persona: Persona,
+  text: string,
+  d: { rule: DecisionInput['rule']; reason: string },
+  opts: { focus?: boolean; project?: string; handoff?: RouteChat } = {},
+): Promise<PersonaSendResult> {
+  const f = (status: number, msg: string): PersonaSendResult => ({ status, body: { ok: false, error: msg, detail: msg } });
+  const dir = persona.project_dir || str(opts.project) || (() => {
+    const db = deps.openDb();
+    try {
+      return getLastProject(db) ?? '';
+    } finally {
+      db.close();
+    }
+  })();
+  if (!dir || !deps.dirExists(dir)) return f(400, `@${persona.handle} has no project folder; set one on its page`);
+  const from = opts.handoff;
+  const prompt = from ? buildHandoff(from, deps.lastAssistant(from.jsonl_path ?? ''), text) : text;
+  const sid = deps.newSessionId();
+  const r = await deps.startThread({ prompt, projectDir: dir, agent: 'claude', focus: !!opts.focus, sessionId: sid, systemPromptFile: writePrompt(deps, persona) });
+  if (!r.ok) return f(409, r.detail || 'launch failed');
+  const db = deps.openDb();
+  try {
+    recordPersonaChat(db, persona.id, 'claude', sid, { origin: from ? 'handoff' : 'new', from: from?.session_id, now: deps.now() });
+    if (from) recordParent(db, { agent: 'claude', session_id: sid }, { agent: from.agent, session_id: from.session_id }, deps.now());
+  } finally {
+    db.close();
+  }
+  const dec: Decided = { decision: from ? 'handoff' : 'new', rule: d.rule, reason: d.reason, session_id: sid, from_session_id: from?.session_id ?? '' };
+  logOne(deps, persona, text, dec);
+  return { status: 200, body: { ok: true, decision: dec, detail: `started in ${r.where || r.pane_id || 'a new pane'}`, pane_id: r.pane_id ?? '' } };
+}
+
 /**
  * `@name text`: relay into a running chat by pane name, or continue / start one of an agent's chats and log why.
  * `project` is the folder a new chat uses when the agent has none of its own.
@@ -114,19 +206,23 @@ export async function sendPersonaText(deps: PersonaDeps, input: string, opts: { 
   const prep = (() => {
     const db = deps.openDb();
     try {
+      const views = deps.views();
       const persona = getPersonaByHandle(db, parsed.name);
-      const chats = persona ? personaChats(db, persona.id, deps.views(), deps.live()) : [];
+      const chats = persona ? routeChats(personaChats(db, persona.id, views, deps.live()), views) : [];
       const handles = listPersonas(db).map((p) => p.handle);
-      return { persona, chats, handles };
+      // Only a chat of this agent can own the thread for rule 2, so the lookup is limited to them.
+      const ref = persona ? parseSlackThread(parsed.rest) : null;
+      const owner = ref ? (db.prepare(`SELECT session_id FROM slack_threads WHERE thread_key = ?`).get(ref.key) as { session_id: string } | undefined)?.session_id : undefined;
+      return { persona, chats, handles, threadOwner: owner || undefined };
     } finally {
       db.close();
     }
   })();
-  const route = decideRoute(parsed, {
-    handles: prep.handles,
-    paneNames: panes.map((p) => p.name),
-    chats: prep.chats.map((c) => ({ agent: c.agent, session_id: c.session_id, last_active_at: c.last_active_at })),
-  });
+  const route = await decideRouteAsync(
+    parsed,
+    { handles: prep.handles, paneNames: panes.map((p) => p.name), chats: prep.chats, threadOwner: prep.threadOwner },
+    { now: deps.now(), ask: (prompt) => deps.runner(prompt, { model: 'haiku' }), contextFraction: (c) => deps.contextFraction(c.jsonl_path ?? '') },
+  );
   if (route.kind === 'unknown') return { ...f(404, route.error), unmatched: true };
   if (route.kind === 'empty') return f(400, route.error);
 
@@ -144,54 +240,38 @@ export async function sendPersonaText(deps: PersonaDeps, input: string, opts: { 
   }
 
   const persona = prep.persona!;
-  const decision = (d: { decision: 'new' | 'resume'; rule: typeof route.rule; reason: string; session_id: string }) => ({ ...d, from_session_id: '' });
-  const log = (d: ReturnType<typeof decision>) => {
+  if (route.kind === 'resume') return resumeInto(deps, persona, route.session_id, route.text, { rule: route.rule, reason: route.reason });
+  if (route.kind === 'handoff') return startNewChat(deps, persona, route.text, route, { ...opts, handoff: route.from });
+  return startNewChat(deps, persona, route.text, route, opts);
+}
+
+/**
+ * Redo the newest decision that named `sid` the other way, with the same stored message: a resume becomes a plain
+ * new chat; a new or handoff chat sends the message into the previous chat instead (no refusal: the user asked).
+ */
+export async function switchPersonaChat(deps: PersonaDeps, sid: string): Promise<PersonaSendResult> {
+  const f = (status: number, msg: string): PersonaSendResult => ({ status, body: { ok: false, error: msg, detail: msg } });
+  if (!sid) return f(400, 'session_id is required');
+  const prep = (() => {
     const db = deps.openDb();
     try {
-      logDecision(db, persona.id, route.text, d, deps.now());
-    } finally {
-      db.close();
-    }
-  };
-  // The identity file is rewritten at every launch, so memory changes reach resumed chats too.
-  const promptFile = (() => {
-    const db = deps.openDb();
-    try {
-      return writeSystemPrompt(db, getPersona(db, persona.id)!, deps.views(), deps.live(), deps.home);
+      const row = latestDecisionRow(db, sid);
+      const persona = row ? getPersona(db, row.persona_id) : null;
+      const chats = persona ? personaChats(db, persona.id, deps.views(), deps.live()) : [];
+      return { row, persona, chats };
     } finally {
       db.close();
     }
   })();
-
-  if (route.kind === 'resume') {
-    const r = await deps.deliverToChat(route.session_id, route.text, null, promptFile);
-    if (!r.ok) return f(409, r.detail);
-    const d = decision({ decision: 'resume', rule: route.rule, reason: route.reason, session_id: route.session_id });
-    log(d);
-    return { status: 200, body: { ok: true, decision: d, detail: r.detail } };
+  const { row, persona } = prep;
+  if (!row || !persona) return f(404, 'no decision was logged for that chat');
+  if (row.decision === 'resume') {
+    return startNewChat(deps, persona, row.message, { rule: 'switch', reason: 'You switched: it started a new chat with the same message instead of continuing the earlier one.' });
   }
-
-  const dir = persona.project_dir || str(opts.project) || (() => {
-    const db = deps.openDb();
-    try {
-      return getLastProject(db) ?? '';
-    } finally {
-      db.close();
-    }
-  })();
-  if (!dir || !deps.dirExists(dir)) return f(400, `@${persona.handle} has no project folder; set one on its page`);
-  const sid = deps.newSessionId();
-  const r = await deps.startThread({ prompt: route.text, projectDir: dir, agent: 'claude', focus: !!opts.focus, sessionId: sid, systemPromptFile: promptFile });
-  if (!r.ok) return f(409, r.detail || 'launch failed');
-  const db = deps.openDb();
-  try {
-    recordPersonaChat(db, persona.id, 'claude', sid, { origin: 'new', now: deps.now() });
-  } finally {
-    db.close();
-  }
-  const d = decision({ decision: 'new', rule: route.rule, reason: route.reason, session_id: sid });
-  log(d);
-  return { status: 200, body: { ok: true, decision: d, detail: `started in ${r.where || r.pane_id || 'a new pane'}`, pane_id: r.pane_id ?? '' } };
+  if (row.decision !== 'new' && row.decision !== 'handoff') return f(409, 'that decision cannot be switched');
+  const prev = (row.from_session_id && row.from_session_id !== sid ? row.from_session_id : '') || prep.chats.find((c) => c.session_id !== sid)?.session_id || '';
+  if (!prev) return f(409, `@${persona.handle} has no other chat to continue`);
+  return resumeInto(deps, persona, prev, row.message, { rule: 'switch', reason: 'You switched: it sent the message into the earlier chat instead of starting a new one.' });
 }
 
 export function makePersonaRoutes(over: Partial<PersonaDeps> = {}): RouteDef[] {
@@ -270,14 +350,25 @@ export function makePersonaRoutes(over: Partial<PersonaDeps> = {}): RouteDef[] {
     ctx.json(200, { ok: true });
   };
 
+  const memReview: RouteDef['handler'] = async (ctx) => {
+    const b = (await ctx.body()) ?? {};
+    const r = await withDb((db, d) => reviewMemory(db, str(b.id), { runner: d.runner, now: d.now }));
+    if (!r.ok) return fail(ctx, r.error === 'no such agent' ? 404 : 502, r.error);
+    ctx.json(200, { ok: true, before: r.before, after: r.after });
+  };
+
   const send: RouteDef['handler'] = async (ctx) => {
     const b = (await ctx.body()) ?? {};
     const r = await sendPersonaText(deps(), str(b.text), { focus: b.focus === true });
     ctx.json(r.status, r.body);
   };
 
-  // Redo the last decision for a chat the other way: task D.
-  const switchChat: RouteDef['handler'] = (ctx) => ctx.json(501, { ok: false, error: 'not implemented', detail: 'not implemented' });
+  // Redo the last decision for a chat the other way.
+  const switchChat: RouteDef['handler'] = async (ctx) => {
+    const b = (await ctx.body()) ?? {};
+    const r = await switchPersonaChat(deps(), str(b.session_id));
+    ctx.json(r.status, r.body);
+  };
 
   const shelf: RouteDef['handler'] = async (ctx) => {
     const b = (await ctx.body()) ?? {};
@@ -293,6 +384,15 @@ export function makePersonaRoutes(over: Partial<PersonaDeps> = {}): RouteDef[] {
     ctx.json(200, { ok: true, persona_id: r.persona_id, added: r.added });
   };
 
+  const whoami: RouteDef['handler'] = async (ctx) => {
+    const sid = ctx.url.searchParams.get('session_id') ?? '';
+    const p = await withDb((db) => {
+      const own = sid ? personaForChat(db, 'claude', sid) : null;
+      return own ? getPersona(db, own.persona_id) : null;
+    });
+    ctx.json(200, { ok: true, persona: p ? { handle: p.handle, name: p.name, area: p.area } : null });
+  };
+
   return [
     { method: 'GET', path: '/api/personas', kind: 'read', handler: getList },
     { method: 'POST', path: '/api/personas/create', kind: 'browser', handler: create },
@@ -302,10 +402,12 @@ export function makePersonaRoutes(over: Partial<PersonaDeps> = {}): RouteDef[] {
     { method: 'POST', path: '/api/personas/memory/add', kind: 'browser', handler: memAdd },
     { method: 'POST', path: '/api/personas/memory/edit', kind: 'browser', handler: memEdit },
     { method: 'POST', path: '/api/personas/memory/forget', kind: 'browser', handler: memForget },
+    { method: 'POST', path: '/api/personas/memory/review', kind: 'browser', handler: memReview },
     { method: 'POST', path: '/api/personas/send', kind: 'browser+cli', handler: send },
     { method: 'POST', path: '/api/personas/switch', kind: 'browser', handler: switchChat },
     { method: 'POST', path: '/api/personas/shelf', kind: 'browser', handler: shelf },
     { method: 'POST', path: '/api/cli/persona/lessons', kind: 'cli', handler: lessons },
+    { method: 'GET', path: '/api/cli/persona/whoami', kind: 'cli', handler: whoami },
   ];
 }
 

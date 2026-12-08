@@ -150,6 +150,20 @@ html.dragging, html.dragging body { overscroll-behavior: none; }
 .gleft .iconbtn { width: 42px; }
 .flabel { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--text2); pointer-events: none; }
 .flabel .ltext { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.face { flex: none; display: inline-flex; border-radius: 50%; overflow: hidden; }
+.face svg { width: 100%; height: 100%; display: block; }
+.face.fsm { width: 18px; height: 18px; }
+.face.fmd { width: 32px; height: 32px; }
+.apill { display: inline-flex; align-items: center; gap: 5px; font-family: inherit; max-width: 60%; }
+.apill .aname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flabel .lagent { flex: none; color: var(--text); }
+.agentpick { display: flex; flex-direction: column; margin-bottom: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
+.agentopt { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 12px; border: 0; background: transparent; text-align: left; color: var(--text); }
+.agentopt + .agentopt { border-top: 1px solid var(--border); }
+.agentopt:active { background: var(--surface2); }
+.aohandle { font-family: var(--mono); font-size: 15px; font-weight: 600; }
+.aoarea { flex: 1; min-width: 0; text-align: right; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agenthint { padding: 6px 12px 8px; font-size: 12px; }
 .ldot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 .iconbtn { width: 44px; height: 44px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; color: var(--accent); flex: none; }
 .stagechip { flex: none; font-size: 11px; font-weight: 600; padding: 4px 8px; border-radius: 8px; }

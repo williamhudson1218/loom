@@ -4,14 +4,15 @@ import { pageBindings } from '../src/keymap.ts';
 
 type It = { label: string; hay?: string; id?: string; ts?: number; keep?: boolean };
 type Sec = { id: string; title: string; items: It[]; loading?: boolean };
-const api = new Function(`${JUMP_PURE_JS}; return {jumpScore,jumpFilter,jumpSections,jumpFlat,jumpAge,jumpPenalty,jumpActions};`)() as {
+const api = new Function(`${JUMP_PURE_JS}; return {jumpScore,jumpFilter,jumpSections,jumpFlat,jumpAge,jumpPenalty,jumpActions,jumpAgentItems};`)() as {
   jumpPenalty: (ts: number, now?: number) => number;
   jumpScore: (l: string, h: string, q: string) => number;
   jumpFilter: (i: It[], q: string, n?: number, now?: number) => It[];
-  jumpSections: (c: It[], m: It[], a: It[], q: string, o?: { archWanted?: boolean; archLoading?: boolean; now?: number }) => Sec[];
+  jumpSections: (c: It[], m: It[], a: It[], q: string, o?: { archWanted?: boolean; archLoading?: boolean; now?: number; agents?: It[] }) => Sec[];
   jumpFlat: (s: Sec[]) => It[];
   jumpAge: (ts: number, now?: number) => string;
-  jumpActions: (it: { kind: string; live?: boolean } | null, meta?: boolean) => { act: string; hint: string } | null;
+  jumpActions: (it: { kind: string; live?: boolean; text?: string } | null, meta?: boolean) => { act: string; hint: string } | null;
+  jumpAgentItems: (p: unknown[], q: string) => { kind: string; label: string; text?: string; id: string; handle: string }[];
 };
 
 describe('jump box ranking', () => {
@@ -57,6 +58,42 @@ describe('jump box ended chats', () => {
   it('previews a known chat that is not live on Enter, resumes on Cmd+Enter', () => {
     expect(api.jumpActions({ kind: 'chat', live: false })).toEqual({ act: 'preview', hint: 'Preview' });
     expect(api.jumpActions({ kind: 'chat', live: false }, true)).toEqual({ act: 'resume', hint: 'Resume' });
+  });
+});
+
+describe('jump box agents', () => {
+  const kit = { id: 'p1', handle: 'kit', name: 'Kit', area: 'Releases and CI', avatar_svg: '<svg/>' };
+  const juno = { id: 'p2', handle: 'juno', name: 'Juno', area: 'Billing', avatar_svg: '<svg/>' };
+  it('offers a message item for @handle text and an open item for a bare handle', () => {
+    const m = api.jumpAgentItems([kit, juno], '@kit fix the build');
+    expect(m).toHaveLength(1);
+    expect(m[0]).toMatchObject({ kind: 'agent', label: 'Message Kit: fix the build', text: '@kit fix the build', id: 'p1' });
+    const o = api.jumpAgentItems([kit, juno], '@kit');
+    expect(o).toHaveLength(1);
+    expect(o[0].label).toBe('Kit');
+    expect(o[0].text).toBeUndefined();
+    expect(api.jumpAgentItems([kit, juno], '@kit ')[0].text).toBeUndefined();
+  });
+  it('lists agents by prefix while the handle is still being typed', () => {
+    expect(api.jumpAgentItems([kit, juno], '@').map((i) => i.handle)).toEqual(['kit', 'juno']);
+    expect(api.jumpAgentItems([kit, juno], '@ju').map((i) => i.handle)).toEqual(['juno']);
+    expect(api.jumpAgentItems([kit, juno], '@zz')).toEqual([]);
+  });
+  it('ignores queries that do not start with @ or name no agent', () => {
+    expect(api.jumpAgentItems([kit], 'kit fix')).toEqual([]);
+    expect(api.jumpAgentItems([kit], '@juno fix')).toEqual([]);
+    expect(api.jumpAgentItems([], '@kit fix')).toEqual([]);
+  });
+  it('puts the agent section first, unfiltered, and maps actions', () => {
+    const items = api.jumpAgentItems([kit], '@kit fix');
+    const s = api.jumpSections([{ label: 'billing chat' }], [{ label: 'Settings' }], [], '@kit fix', { agents: items });
+    expect(s[0].id).toBe('agents');
+    expect(s[0].items).toHaveLength(1);
+    expect(api.jumpActions(items[0])).toEqual({ act: 'send', hint: 'Send' });
+    expect(api.jumpActions(api.jumpAgentItems([kit], '@kit')[0])).toEqual({ act: 'open', hint: 'Open' });
+  });
+  it('lists the Agents tab among the go-to commands', () => {
+    expect(JUMP_VIEW_JS).toContain("['agents','Agents']");
   });
 });
 

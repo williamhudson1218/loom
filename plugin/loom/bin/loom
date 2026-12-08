@@ -28,6 +28,9 @@
   loom route list | send <name> <text...>
   loom route new [--project <dir>] [--lane <lane>] (--prompt-file <p> | <text...>)   start a new chat (a fresh
                                                      agent) the way the composer's New thread does; prints its pane
+  loom persona lessons "<lesson>" ["<lesson>" ...]   (an agent's chat) keep up to 3 durable lessons (300 chars each) in
+                                                     the agent's memory; for the end of a chat, nothing when nothing is worth keeping
+  loom persona whoami                                the agent this chat belongs to, or that it is an ordinary chat
   loom test-links add <url> [--label "<what to check>"] | list [--json] | clear [<url>]
   loom action add --title "<step>" --when <trigger> --then <action> [--ask-first]   append a step to this chat's chain
   loom action done <id> | fail <id> --why "<reason>" | remove <id> | close-when-done on|off | list [--json]
@@ -62,6 +65,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "hooks"))
@@ -1043,6 +1047,40 @@ def cmd_route(args):
         die("usage: loom route list | send <name> <text...> | new [--project <dir>] [--lane <lane>] (--prompt-file <p> | <text...>)", 2)
 
 
+def cmd_persona(args):
+    sub = args[0] if args else ""
+    sid = c.session_id()
+    if sub == "lessons":
+        lessons = [a.strip() for a in args[1:]]
+        if not lessons or not all(lessons):
+            die('usage: loom persona lessons "<lesson>" ["<lesson>" ...]  (up to 3, none empty)', 2)
+        if len(lessons) > 3:
+            die("at most 3 lessons at a time (got %d); keep the ones that will matter in every future chat" % len(lessons), 2)
+        for l in lessons:
+            if len(l) > 300:
+                die("a lesson is at most 300 characters (got %d): %s..." % (len(l), l[:40]), 2)
+        if not sid:
+            die("no session id in this environment (CLAUDE_CODE_SESSION_ID is unset)", 2)
+        try:
+            r = c.http("POST", "/api/cli/persona/lessons", {"session_id": sid, "lessons": lessons}, timeout=10.0)
+        except c.LoomUnavailable as e:
+            die("Loom is not reachable (%s). Is it running?" % e, 3)
+        except c.LoomError as e:
+            if e.status == 404:
+                die("this chat does not belong to an agent, so there is no memory to add to", 4)
+            die(str(e), 4)
+        print("kept %d lesson%s" % (r.get("added", 0), "" if r.get("added") == 1 else "s"))
+    elif sub == "whoami":
+        if not sid:
+            print("an ordinary chat (no session id)")
+            return
+        r = get("/api/cli/persona/whoami?session_id=" + urllib.parse.quote(sid))
+        p = r.get("persona")
+        print("@%s (%s)%s" % (p["handle"], p["name"], ": " + p["area"] if p.get("area") else "") if p else "an ordinary chat, not an agent's")
+    else:
+        die('usage: loom persona lessons "<lesson>" ["<lesson>" ...] | whoami', 2)
+
+
 def _git_root(d):
     try:
         out = subprocess.run(["git", "-C", d, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=5)
@@ -1219,7 +1257,7 @@ def cmd_whoami(_args):
 
 COMMANDS = {
     "outbox": cmd_outbox, "thread": cmd_thread, "ship-label": cmd_ship_label, "ship-lock": cmd_ship_lock,
-    "route": cmd_route, "whoami": cmd_whoami, "test-links": cmd_test_links, "action": cmd_action, "trees": cmd_trees,
+    "route": cmd_route, "persona": cmd_persona, "whoami": cmd_whoami, "test-links": cmd_test_links, "action": cmd_action, "trees": cmd_trees,
     "watcher": cmd_watcher, "slack": cmd_slack, "settings": cmd_settings,
 }
 

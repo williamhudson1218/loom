@@ -36,6 +36,7 @@ function jumpFilter(items,q,limit,now){
 // match is dropped; archived hits are already filtered by the archive search itself.
 function jumpSections(chats,cmds,arch,q,opts){
   opts=opts||{};var out=[];
+  if(opts.agents&&opts.agents.length)out.push({id:'agents',title:'Agents',items:opts.agents});
   var c=jumpFilter(chats,q,q?8:6,opts.now);if(c.length)out.push({id:'chats',title:q?'Chats':'Open chats',items:c});
   var m=jumpFilter(cmds,q,q?8:20);if(m.length)out.push({id:'cmds',title:'Commands',items:m});
   if(opts.archWanted){var a=jumpFilter(arch||[],q,8,opts.now);
@@ -56,7 +57,20 @@ function jumpActions(it,meta){
   if(!it)return null;
   if(it.kind==='arch'||(it.kind==='chat'&&it.live===false))return meta?{act:'resume',hint:'Resume'}:{act:'preview',hint:'Preview'};
   if(it.kind==='cmd')return {act:'run',hint:'Run'};
+  if(it.kind==='agent')return it.text?{act:'send',hint:'Send'}:{act:'open',hint:'Open'};
   return {act:'open',hint:'Open'};
+}
+// A query that starts with @ reaches an agent. "@kit fix the build" offers "Message Kit: fix the build" (sent through
+// /api/personas/send); "@kit" or a prefix like "@ki" offers each matching agent to open. personas is DATA.personas.
+// These rows skip the text filter: the query is the message, not a search for a label.
+function jumpAgentItems(personas,q){
+  var s=String(q||'').trim();if(s.charAt(0)!=='@')return [];
+  var sp=s.indexOf(' '),name=(sp<0?s.slice(1):s.slice(1,sp)).toLowerCase(),rest=sp<0?'':s.slice(sp+1).trim(),out=[];
+  (personas||[]).forEach(function(p){var h=String(p.handle||'').toLowerCase();
+    var base={kind:'agent',id:p.id,handle:p.handle,svg:p.avatar_svg||'',sub:'@'+p.handle+(p.area?' · '+p.area:''),hay:''};
+    if(sp<0){if(h.indexOf(name)===0)out.push(Object.assign({label:p.name},base));}
+    else if(h===name){out.push(rest?Object.assign({label:'Message '+p.name+': '+rest,text:'@'+p.handle+' '+rest},base):Object.assign({label:p.name},base));}});
+  return out;
 }
 // Flat list of the selectable items, for arrow keys.
 function jumpFlat(sections){var f=[];sections.forEach(function(s){s.items.forEach(function(it){f.push(it);});});return f;}
@@ -129,7 +143,7 @@ function jumpTab(t){if(t==='columns'||t==='list'){if(tab==='board'&&boardView===
 function jumpToBoard(){if(boardColumns()){leaveColumns();return;}if(tab==='board'||tab==='saved')return;jumpTab('board');}
 function openSettingsAt(sec){try{SX.sec=sec;SX.ghLoaded=0;SX.gmLoaded=0;lsSet('loom.settingsSec',sec);}catch(e){}if(tab==='settings'){if(typeof renderSettings==='function')renderSettings();}else openSettings();}
 function jumpCommands(){
-  var tabs=[['home','Home'],['board','Board'],['columns','Board columns'],['saved','Saved'],['watch','Watchers'],['sched','Scheduled'],['trees','Trees']];
+  var tabs=[['home','Home'],['board','Board'],['columns','Board columns'],['saved','Saved'],['watch','Watchers'],['agents','Agents'],['sched','Scheduled'],['trees','Trees']];
   var c=[
     {kind:'cmd',id:'new',label:'New thread',hay:'start launch chat',icon:'＋',run:function(){if(!composerOpen)openComposer();}},
     {kind:'cmd',id:'restore',label:'Restore sessions',hay:'rebuild tmux workspace snapshot',icon:'⟲',run:function(){restoreWorkspace();}},
@@ -155,14 +169,14 @@ function jumpArchItems(){
 function jumpBuild(){
   var q=JUMP.q.trim();var want=archiveWanted(q)&&DATA.archiveSearch!==false;
   var loading=want&&(JUMP.archState==='searching'||JUMP.archQ!==q);
-  JUMP.sections=jumpSections(jumpChatItems(),jumpCommands(),want&&JUMP.archQ===q?jumpArchItems():[],q,{archWanted:want,archLoading:loading});
+  JUMP.sections=jumpSections(jumpChatItems(),jumpCommands(),want&&JUMP.archQ===q?jumpArchItems():[],q,{archWanted:want,archLoading:loading,agents:jumpAgentItems(DATA.personas||[],q)});
   JUMP.flat=jumpFlat(JUMP.sections);
   if(JUMP.sel>=JUMP.flat.length)JUMP.sel=Math.max(0,JUMP.flat.length-1);
 }
 function jumpRender(){
   jumpBuild();var box=$('#jlist');if(!box)return;var h='',idx=0;
   JUMP.sections.forEach(function(s){h+='<div class="jh">'+esc(s.title)+'</div>';
-    s.items.forEach(function(it){var lead=it.kind==='chat'?'<span class="sdot '+esc(it.dot||'')+'" style="margin-top:0"></span>':'<span class="ji">'+(it.kind==='arch'?'❖':esc(it.icon||''))+'</span>';
+    s.items.forEach(function(it){var lead=it.kind==='chat'?'<span class="sdot '+esc(it.dot||'')+'" style="margin-top:0"></span>':it.kind==='agent'?'<span class="ag-face sm" aria-hidden="true">'+(it.svg||'')+'</span>':'<span class="ji">'+(it.kind==='arch'?'❖':esc(it.icon||''))+'</span>';
       h+='<div class="jrow'+(idx===JUMP.sel?' sel':'')+'" role="option" data-i="'+idx+'">'+lead+'<span class="jt">'+esc(it.label)+'</span>'+(it.sub?'<span class="js">'+esc(it.sub)+'</span>':'')+(it.kind==='arch'&&jumpAge(it.ts)?'<span class="jage" title="last updated '+esc(new Date(it.ts<1e11?it.ts*1000:it.ts).toLocaleString())+'">'+esc(jumpAge(it.ts))+'</span>':'')+(it.kind==='arch'||(it.kind==='chat'&&it.live===false)?'<span class="jhint">Preview<kbd>⏎</kbd> · Resume<kbd>⌘⏎</kbd></span>':'')+'</div>';idx++;});
     if(s.loading)h+='<div class="jload">Searching archived chats…</div>';});
   if(!JUMP.flat.length&&!JUMP.sections.some(function(s){return s.loading;}))h+='<div class="jempty">Nothing matches “'+esc(JUMP.q.trim())+'”.</div>';
@@ -187,6 +201,7 @@ function jumpGo(it,meta){
   if(!it)return;var a=jumpActions(it,meta);jumpClose(false);
   setTimeout(function(){
     if(it.kind==='cmd'){it.run();return;}
+    if(it.kind==='agent'){if(it.text)agSendText(it.text,{open:true});else agOpenTab(it.id);return;}
     if(it.kind==='chat'&&a.act==='resume'){var c=it.chat;openInBoard(c.session_id,c.agent);if(parkedOf(c)&&parkedOf(c).state==='replied')doParkResume(c);else if(typeof startLaunch==='function')startLaunch(c,'resume');return;}
     if(it.kind==='chat'){openInBoard(it.chat.session_id,it.chat.agent);var r=document.querySelector('#sidelist .srow.sel');if(r&&r.scrollIntoView)r.scrollIntoView({block:'nearest'});return;}
     if(it.kind==='arch'){jumpToBoard();var ac=archChat(it.hit);
