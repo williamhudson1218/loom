@@ -243,6 +243,26 @@ describe('launch confirmation', () => {
     expect(seen).toEqual(['claude:abc-1', undefined]);
   });
 
+  it('startThread passes a pre-chosen session id and an identity file to the launcher, for Claude only', async () => {
+    const { startThread } = await import('../src/newthread.ts');
+    const seen: { sessionId: string; systemPromptFile?: string }[] = [];
+    const run = world('zsh').run;
+    const launch = (o: { sessionId: string; systemPromptFile?: string }) => (seen.push({ sessionId: o.sessionId, systemPromptFile: o.systemPromptFile }), { ok: true, detail: 'started' });
+    startThread(mk({ prompt: 'a', sessionId: 'sid-1', systemPromptFile: '/h/system.md' }), run, { launch, ready: () => true });
+    startThread(mk({ prompt: 'b' }), run, { launch, ready: () => true });
+    startThread(mk({ prompt: 'c', agent: 'codex', sessionId: 'sid-2', systemPromptFile: '/h/system.md' }), run, { launch, ready: () => true });
+    expect(seen).toEqual([{ sessionId: 'sid-1', systemPromptFile: '/h/system.md' }, { sessionId: '', systemPromptFile: undefined }, { sessionId: '', systemPromptFile: undefined }]);
+  });
+
+  it('a fresh launch command carries the session id and the identity file', () => {
+    const cmd = buildLaunchCommand({ projectDir: '/p', sessionId: 'sid-1', sourceAgent: 'claude', selectedAgent: 'claude', fresh: true, prompt: 'hi', systemPromptFile: '/h/system.md' }, LEGACY);
+    expect(cmd).toContain(`--session-id 'sid-1'`);
+    expect(cmd).toContain(`--append-system-prompt "$(cat '/h/system.md')"`);
+    const resume = buildLaunchCommand({ projectDir: '/p', sessionId: 'sid-1', sourceAgent: 'claude', selectedAgent: 'claude', prompt: 'hi', systemPromptFile: '/h/system.md' }, LEGACY);
+    expect(resume).toContain(`--resume 'sid-1'`);
+    expect(resume).toContain(`--append-system-prompt "$(cat '/h/system.md')"`);
+  });
+
   it('startThreadAsync waits for the shell without blocking, and types nothing into a shell that never came up', async () => {
     const { startThreadAsync } = await import('../src/newthread.ts');
     const w = world('zsh');

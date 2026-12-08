@@ -158,9 +158,9 @@ describe('routes open to both the page and the CLI (browser+cli)', () => {
   const both = ROUTES.filter((r) => r.kind === 'browser+cli');
   const cli = () => ({ 'x-loom-cli-token': ensureCliToken() });
 
-  it('are exactly the watcher writes `loom watcher` drives', () => {
+  it('are exactly the watcher writes `loom watcher` drives, and `@agent` sends', () => {
     expect(both.map((r) => r.path).sort()).toEqual(
-      ['/api/watchers/create', '/api/watchers/delete', '/api/watchers/run-mode', '/api/watchers/test', '/api/watchers/test-ask', '/api/watchers/toggle', '/api/watchers/update'],
+      ['/api/personas/send', '/api/watchers/create', '/api/watchers/delete', '/api/watchers/run-mode', '/api/watchers/test', '/api/watchers/test-ask', '/api/watchers/toggle', '/api/watchers/update'],
     );
     for (const p of ['/api/watchers/from-template', '/api/watchers/duplicate', '/api/watchers/review', '/api/watchers/from-permalink', '/api/watchers/goto']) {
       expect(ROUTES.find((r) => r.path === p)?.kind, p).toBe('browser');

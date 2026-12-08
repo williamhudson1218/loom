@@ -138,6 +138,8 @@ describe('CLI round trip (python CLI -> event file -> ingest -> /api/cli/test-li
 
     const data = await (await fetch(`http://127.0.0.1:${port}/api/data`, { headers: { host: 'localhost:4317' } })).json();
     expect(data.testLinks).toBeDefined();
+    // The agents keys ride the same payload.
+    expect(data).toMatchObject({ personas: [], persona_chats: {}, agents_shelf: 'open' });
 
     expect(cli('test-links', 'clear', 'http://localhost:3000/orders').status).toBe(0);
     expect(ingest().applied).toBe(1);

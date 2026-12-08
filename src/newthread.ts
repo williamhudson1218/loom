@@ -46,6 +46,8 @@ export interface NewThreadInput {
   images?: ImageIn[];
   exclude?: string[]; // pane ids not to pick (a retry avoids the pane that just failed)
   parent?: string; // '<agent>:<session id>' of the chat that started this one (`loom route new`); exported to it as LOOM_PARENT
+  sessionId?: string; // Claude only: a pre-chosen --session-id, so the caller knows the transcript up front
+  systemPromptFile?: string; // Claude only: a file whose contents ride as --append-system-prompt (a Loom agent's identity)
   trust?: boolean; // the composer's "trust this folder" box: pre-accept Claude's trust dialog for projectDir
 }
 
@@ -538,7 +540,8 @@ function finishThread(
   const r = (deps.launch ?? launchInPane)({
     paneId,
     projectDir: input.projectDir,
-    sessionId: '',
+    sessionId: input.agent === 'claude' ? input.sessionId ?? '' : '',
+    systemPromptFile: input.agent === 'claude' ? input.systemPromptFile : undefined,
     sourceAgent: input.agent,
     selectedAgent: input.agent,
     fresh: true,

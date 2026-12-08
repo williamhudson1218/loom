@@ -38,6 +38,7 @@ import { EMOJI_MAP } from '../emojimap.ts';
 import { STAY_AWAKE_CHOICES, restoreLidSleep, startStayAwake, stayAwakeStatus, stopStayAwake } from '../stayawake.ts';
 import { ARCHIVE_KEY, boardRowsFrom, modelOpts, resolveArchived, runSearch } from './search.ts';
 import { famFlatten, nestFamilies, type Families } from '../chattree.ts';
+import { personaTags, listPersonas, renderAvatarSvg, type PersonaTag } from '../personas.ts';
 import { listGroups, reorderGroups, setChatGroup, type GroupResult } from '../chatgroups.ts';
 
 // The phone's API (/m/api/*). The gate (src/routes/index.ts) has already checked
@@ -131,6 +132,8 @@ export interface MobileDeps {
   start(input: { project: string; prompt: string; images: { type: string; data: string; name?: string }[] }): Promise<{ ok: boolean; detail: string; pane_id?: string }>;
   /** Launches the board has not yet seen a chat for (newthread.ts recentLaunches, as launchView). */
   launches(): LaunchInfo[];
+  /** `@name text` in the new-chat box: the agents' send path (routes/personas.ts sendPersonaText). `unmatched` means the name is no agent and no running chat. */
+  personaSend?(text: string, project: string): Promise<{ status: number; body: Record<string, unknown>; unmatched?: boolean }>;
   /** The desktop's Retry / Dismiss on a failed launch. status is the HTTP status to answer with. */
   retryLaunch(id: string): Promise<{ status: number; ok: boolean; detail: string }>;
   dismissLaunch(id: string): { status: number; ok: boolean; detail: string };
@@ -363,7 +366,7 @@ export function paneTopics(tmux: (args: string[]) => string): Map<string, string
   return out;
 }
 
-export function sessionRow(c: MobileChat, tail: string, topics: Map<string, string> = new Map(), drafts = 0) {
+export function sessionRow(c: MobileChat, tail: string, topics: Map<string, string> = new Map(), drafts = 0, persona: PersonaTag | null = null) {
   const g = statusOf(c);
   return {
     key: sessionKey(c),
@@ -376,6 +379,8 @@ export function sessionRow(c: MobileChat, tail: string, topics: Map<string, stri
     tail: g === 'working' ? '' : tail,
     pane: paneRef(c.live),
     drafts,
+    // The agent this chat belongs to (src/personas.ts), for the face on its row.
+    persona,
   };
 }
 
@@ -428,6 +433,7 @@ export function sessionsPayload(
   topics: Map<string, string> = new Map(),
   groups: SidebarGroup[] = [],
   now: number = Date.now(),
+  personas: Map<string, PersonaTag> = new Map(),
 ) {
   const nDrafts = draftCounts(drafts);
   const rows = chats.map((c) => ({ c, st: statusOf(c), key: sessionKey(c) }));
@@ -438,7 +444,7 @@ export function sessionsPayload(
   const recent: SessionRow[] = [];
   const stale: SessionRow[] = [];
   type Item = { c: MobileChat; st: Status; key: string; row: SessionRow };
-  const items: Item[] = rows.map((r) => ({ ...r, row: { ...sessionRow(r.c, r.st === 'working' ? '' : tail(r.c), topics, nDrafts.get(r.c.session_id) ?? 0), stale: isStaleAge(fresh(r.c), now) } }));
+  const items: Item[] = rows.map((r) => ({ ...r, row: { ...sessionRow(r.c, r.st === 'working' ? '' : tail(r.c), topics, nDrafts.get(r.c.session_id) ?? 0, personas.get(`${r.c.agent}:${r.c.session_id}`) ?? null), stale: isStaleAge(fresh(r.c), now) } }));
   // Chats a chat started nest under it, within one section (a user group is the user's own choice, so a
   // family can span them); an ungrouped family goes to Recent unless every member is stale.
   const nest = (list: Item[]): { out: Item[]; fam: Families<Item> } => {
@@ -897,12 +903,21 @@ async function awakePost(ctx: RouteCtx): Promise<void> {
   await awakeReply(ctx);
 }
 
+/** The agents' faces by `agent:session`; an empty map when the table cannot be read. */
+function personaTagsSafe(): Map<string, PersonaTag> {
+  try {
+    return deps.withDb((db) => personaTags(db));
+  } catch {
+    return new Map();
+  }
+}
+
 function getSessions(ctx: RouteCtx): void {
   me(ctx);
   // version: the running Loom, so a phone page loaded before an update can offer a reload.
   const chats = deps.chats();
   applyPendingGroups(chats);
-  ctx.json(200, { ...sessionsPayload(chats, deps.tail, deps.drafts(), paneTopics(deps.tmux), deps.groups()), launches: launchRows(chats), launch_pending: launchCount(deps.launch.boards()), orchestrator: orchestratorCard(deps.orchestrator()), version: buildInfo().version });
+  ctx.json(200, { ...sessionsPayload(chats, deps.tail, deps.drafts(), paneTopics(deps.tmux), deps.groups(), Date.now(), personaTagsSafe()), launches: launchRows(chats), launch_pending: launchCount(deps.launch.boards()), orchestrator: orchestratorCard(deps.orchestrator()), version: buildInfo().version });
 }
 
 /* ------------------------------------------------------------------ new chat */
@@ -942,6 +957,16 @@ function newOptions(ctx: RouteCtx): void {
   ctx.json(200, { projects, default: def && projects.some((p) => p.path === def) ? def : (projects[0]?.path ?? ''), groups: deps.groups() });
 }
 
+/** GET /m/api/personas: the agents the new-chat box can address with `@handle`. */
+function getPersonas(ctx: RouteCtx): void {
+  me(ctx);
+  try {
+    ctx.json(200, deps.withDb((db) => listPersonas(db).map((p) => ({ handle: p.handle, name: p.name, area: p.area, avatar_svg: renderAvatarSvg(p.avatar) }))));
+  } catch {
+    ctx.json(200, []);
+  }
+}
+
 /** POST /m/api/new {project, prompt, images?, group_id?}: the desktop's New thread. The project must be one Loom lists. */
 async function newChat(ctx: RouteCtx): Promise<void> {
   me(ctx);
@@ -952,6 +977,11 @@ async function newChat(ctx: RouteCtx): Promise<void> {
   const ids = b.images === undefined ? [] : b.images;
   if (!Array.isArray(ids) || ids.length > 10) return ctx.json(400, { ok: false, detail: 'images must be a list of up to 10 ids' });
   if (prompt.length > 20000) return ctx.json(400, { ok: false, detail: 'prompt is too long' });
+  // `@kit ...` or `@blue-vanilla ...` goes through the agents' send path; a name that is neither falls through to an ordinary chat.
+  if (prompt.startsWith('@') && !ids.length && deps.personaSend) {
+    const r = await deps.personaSend(prompt, project);
+    if (!r.unmatched) return ctx.json(r.status, r.body);
+  }
   const images: { type: string; data: string; name?: string }[] = [];
   for (const id of ids) {
     const fp = uploadPath(id);
@@ -1011,7 +1041,7 @@ async function getSession(ctx: RouteCtx): Promise<void> {
     links = chatLinks({ drafts }); // no database: what the drafts answer is still known
   }
   const live_status = can ? paneLiveStatus(deps.tmux, c.live.pane_id) : null;
-  const row = sessionRow(c, deps.tail(c), paneTopics(deps.tmux), mine.length);
+  const row = sessionRow(c, deps.tail(c), paneTopics(deps.tmux), mine.length, personaTagsSafe().get(`${c.agent}:${c.session_id}`) ?? null);
   const session = live_status && row.group !== 'working' && !c.parked && !c.saved ? { ...row, group: 'working' as const, tail: '' } : row;
   const fromQ = ctx.url.searchParams.get('from');
   const page = transcriptPage(c.agent, c.jsonl_path, fromQ !== null && /^\d+$/.test(fromQ) ? { from: Number(fromQ) } : {});
@@ -1465,6 +1495,7 @@ export const MOBILE_ROUTES: RouteDef[] = [
   dv('POST', '/m/api/interrupt', interrupt),
   dv('POST', '/m/api/close', closeChat),
   dv('GET', '/m/api/new', newOptions),
+  dv('GET', '/m/api/personas', getPersonas),
   dv('POST', '/m/api/new', newChat),
   dv('POST', '/m/api/new/retry', (ctx) => launchAction(ctx, true)),
   dv('POST', '/m/api/new/dismiss', (ctx) => launchAction(ctx, false)),

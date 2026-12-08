@@ -3,6 +3,7 @@ import { PARKED_SCHEMA_SQL, ensureParkedColumns } from './parked.ts';
 import { TEST_LINKS_SCHEMA_SQL, ensureTestLinkColumns } from './testlinks.ts';
 import { ACTIONS_SCHEMA_SQL, ensureActionColumns } from './actions.ts';
 import { PRUNE_SCHEMA_SQL } from './prunesql.ts';
+import { PERSONAS_SCHEMA_SQL } from './personas.ts';
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS chats (
@@ -531,4 +532,5 @@ export function applySchema(db: Database.Database): void {
   ensureActionColumns(db);
   ensureTestLinkColumns(db);
   db.exec(PRUNE_SCHEMA_SQL);
+  db.exec(PERSONAS_SCHEMA_SQL);
 }

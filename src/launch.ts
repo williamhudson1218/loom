@@ -190,6 +190,7 @@ export interface ClaudeCommandInput {
   /** orch only. */
   resume?: boolean;
   mcpConfig?: string;
+  /** orch, chat and resume: a file whose contents ride as --append-system-prompt. */
   systemPromptFile?: string;
 }
 
@@ -216,14 +217,16 @@ export function claudeCommand(input: ClaudeCommandInput, settings: LaunchSetting
   switch (input.kind) {
     case 'chat': {
       const sid = input.sid ? ` --session-id ${shq(input.sid)}` : '';
+      const sys = input.systemPromptFile ? ` --append-system-prompt "$(cat ${shq(input.systemPromptFile)})"` : '';
       const prompt = input.prompt?.trim() ? promptTail(input.prompt) : '';
-      return cd + `${claude}${settings.skipChats ? skip : ''}${sid}${prompt}`;
+      return cd + `${claude}${settings.skipChats ? skip : ''}${sid}${sys}${prompt}`;
     }
     case 'resume':
     case 'branch': {
       const fork = input.kind === 'branch' ? ' --fork-session' : '';
       const prompt = !input.prompt?.trim() ? '' : input.kind === 'branch' ? promptTail(input.prompt, shq) : promptTail(input.prompt);
-      return cd + `${RESUME_FULL_ENV} ${claude} --resume ${shq(input.sid ?? '')}${fork}${settings.skipChats ? skip : ''}${prompt}`;
+      const sys = input.systemPromptFile && input.kind === 'resume' ? ` --append-system-prompt "$(cat ${shq(input.systemPromptFile)})"` : '';
+      return cd + `${RESUME_FULL_ENV} ${claude} --resume ${shq(input.sid ?? '')}${fork}${settings.skipChats ? skip : ''}${sys}${prompt}`;
     }
     case 'watcher': {
       // The name must be passed: `--remote-control [name]` would otherwise eat the brief.

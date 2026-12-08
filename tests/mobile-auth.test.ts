@@ -18,6 +18,7 @@ import { parseJsonlFile } from '../src/parser.ts';
 import { upsertChat } from '../src/indexer.ts';
 import { chatGroupMap, createGroup, listGroups } from '../src/chatgroups.ts';
 import type Database from 'better-sqlite3';
+import { createPersona, deletePersona, recordPersonaChat } from '../src/personas.ts';
 
 // The phone's door. Every /m/api route except the two pairing calls refuses a
 // missing, revoked or forged device cookie; every phone write refuses a foreign
@@ -700,6 +701,46 @@ describe('what a paired phone can do', () => {
         setMobileDeps({ groups: prev.groups });
         gdb.prepare(`DELETE FROM chat_group_members WHERE group_id = ?`).run(gid);
       }
+    });
+
+    describe('agents', () => {
+      let pid = '';
+      const personaCalls: string[] = [];
+      beforeAll(() => {
+        pid = (createPersona(gdb, { name: 'Kit', handle: 'kit', area: 'web' }) as { persona: { id: string } }).persona.id;
+        recordPersonaChat(gdb, pid, 'claude', 's2');
+      });
+      afterAll(() => deletePersona(gdb, pid));
+
+      it('lists the agents with their faces, for the @ picker', async () => {
+        const r = await raw('GET', '/m/api/personas', ph());
+        expect(r.status).toBe(200);
+        expect(r.body).toEqual([{ handle: 'kit', name: 'Kit', area: 'web', avatar_svg: expect.stringContaining('<svg') }]);
+        expect((await raw('GET', '/m/api/personas', { ...tail })).status).toBe(401);
+      });
+
+      it("tags an agent's chat rows with its face, and the others with null", async () => {
+        const rows = ((await raw('GET', '/m/api/sessions', ph())).body.sections as { sessions: { key: string; persona: unknown }[] }[]).flatMap((s) => s.sessions);
+        expect(rows.find((x) => x.key === 'claude:s2')?.persona).toMatchObject({ handle: 'kit', name: 'Kit', avatar_svg: expect.stringContaining('<svg') });
+        expect(rows.find((x) => x.key === 'claude:s1')?.persona).toBeNull();
+      });
+
+      it('an @handle prompt goes through the agents send path, not an ordinary start', async () => {
+        const prev = setMobileDeps({
+          personaSend: async (text, project) => (personaCalls.push(`${text}|${project}`), text.startsWith('@kit') ? { status: 200, body: { ok: true, decision: { decision: 'new' } } } : { status: 404, body: { ok: false }, unmatched: true }),
+        });
+        try {
+          const r = await post('/m/api/new', { project: '/work/alpha', prompt: '@kit fix the footer' });
+          expect(r.body).toMatchObject({ ok: true, decision: { decision: 'new' } });
+          expect(started).toEqual([]);
+          // A name that is no agent and no running chat is an ordinary prompt.
+          expect((await post('/m/api/new', { project: '/work/alpha', prompt: '@someone look at this' })).status).toBe(200);
+          expect(started).toHaveLength(1);
+          expect(personaCalls).toEqual(['@kit fix the footer|/work/alpha', '@someone look at this|/work/alpha']);
+        } finally {
+          setMobileDeps({ personaSend: prev.personaSend });
+        }
+      });
     });
 
     it('retry and dismiss go to the desktop launch functions', async () => {

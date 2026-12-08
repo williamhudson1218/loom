@@ -605,6 +605,10 @@ export const SETTINGS = [
     key: 'last_project_dir', section: 'general', label: 'Last project folder', help: 'The folder New thread used last.',
     defaultNew: '', legacyUnset: '', restart: false, internal: true,
   }),
+  enumDef(['open', 'collapsed', 'hidden'] as const, {
+    key: 'agents_shelf', section: 'general', label: 'Agents shelf', help: 'How the sidebar shows your agents: open, collapsed to one row, or hidden.',
+    defaultNew: 'open', legacyUnset: 'open', restart: false, internal: true,
+  }),
 
   // ---- Setup / help (internal)
   intDef(0, 1000, {

@@ -54,6 +54,7 @@ const DESIGN_KEYS = [
   'watchers_enabled', 'watcher_brief_prune_days', 'watchers_ignore_self', 'watcher_default_target',
   'plugin_state', 'codex_hook',
   'last_project_dir', // kept beside new_thread_dir=last
+  'agents_shelf', // the sidebar's agents shelf: open | collapsed | hidden
   'tmux_socket', 'session_prefix', 'tmux_tmpdir', 'reap_idle_min', 'min_free_mb', 'max_load_per_cpu', 'port', 'find_chat_bin',
   'settings_schema', 'setup_state', 'setup_completed_at', 'setup_origin', 'welcome_seen_at', 'tour_completed_at', 'tour_skipped_at',
   'trees_prune_after_ship',
@@ -140,6 +141,7 @@ const TODAY: Record<string, unknown> = {
   port: 4317, // server.SERVER_PORT
   find_chat_bin: path.join(CLAUDE_HOME, 'tools', 'find-chat', 'bin', 'find-chat'), // paths.FIND_CHAT_BIN default
   last_project_dir: '',
+  agents_shelf: 'open',
   settings_schema: 1,
   setup_state: {},
   setup_completed_at: 0,

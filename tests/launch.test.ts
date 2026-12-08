@@ -131,6 +131,20 @@ describe('watcher launches', () => {
   });
 });
 
+describe('an agent identity file', () => {
+  it('rides chat and resume as --append-system-prompt, before the prompt', () => {
+    expect(claudeCommand({ kind: 'chat', dir: '/p', sid: 's1', systemPromptFile: '/h/system.md', prompt: 'hi' }, SAFE_LAUNCH_SETTINGS)).toBe(
+      `cd '/p' && claude --session-id 's1' --append-system-prompt "$(cat '/h/system.md')" $'hi'`,
+    );
+    expect(claudeCommand({ kind: 'resume', dir: '/p', sid: 's1', systemPromptFile: '/h/system.md' }, SAFE_LAUNCH_SETTINGS)).toContain(` --resume 's1' --append-system-prompt "$(cat '/h/system.md')"`);
+  });
+  it('is absent without one, and a branch never carries it', () => {
+    expect(claudeCommand({ kind: 'chat', dir: '/p' }, SAFE_LAUNCH_SETTINGS)).not.toContain('--append-system-prompt');
+    expect(claudeCommand({ kind: 'resume', dir: '/p', sid: 's' }, SAFE_LAUNCH_SETTINGS)).not.toContain('--append-system-prompt');
+    expect(claudeCommand({ kind: 'branch', dir: '/p', sid: 's', systemPromptFile: '/h/x' }, SAFE_LAUNCH_SETTINGS)).not.toContain('--append-system-prompt');
+  });
+});
+
 describe('each kind follows its own setting', () => {
   it('perm_chats does not touch watchers or the orchestrator, and the reverse', () => {
     const chatsOnly = { ...SAFE_LAUNCH_SETTINGS, skipChats: true };

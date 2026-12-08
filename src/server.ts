@@ -41,7 +41,9 @@ import { discardDraft, setSeen, LEGACY_OUTBOX_PATH, setLegacyWriteBack, legacySt
 import { learnFromEdit } from './voicelearn.ts';
 import { startEventIngest } from './events.ts';
 import { allTestLinks } from './testlinks.ts';
-import { handleCliPath, setChatEventListener, setCliDeps, tickPendingLinks } from './routes/cli.ts';
+import { handleCliPath, setChatEventListener, setCliDeps, tickPendingLinks, tmuxDeliver, tmuxNamedPanes } from './routes/cli.ts';
+import { getPersonaDeps, sendPersonaText, setPersonaDeps, shelfState } from './routes/personas.ts';
+import { boardPersonas } from './personas.ts';
 import { firstPaint } from './routes/wizard.ts';
 import { connectionsSafe } from './connections.ts';
 import { slackFeatureOn, slackMode, slackOffDetail, SLACK_OFF } from './slackmode.ts';
@@ -817,7 +819,7 @@ function firstLineOf(text: string, names: Record<string, string>): string {
  * (Claude Code queues typed input while it works), else the chat is resumed with the prompt
  * as its first turn (the parked-chat path: a long prompt rides in a file, see launch.ts promptArg).
  */
-async function deliverToChat(sid: string, prompt: string, proj: string | null = null): Promise<{ ok: boolean; detail: string; how?: 'sent' | 'resumed' }> {
+async function deliverToChat(sid: string, prompt: string, proj: string | null = null, systemPromptFile?: string): Promise<{ ok: boolean; detail: string; how?: 'sent' | 'resumed' }> {
   const { views, live } = snapshot();
   for (const agent of ['claude', 'codex'] as Agent[]) {
     const info = live[agentSessionKey(agent, sid)];
@@ -853,6 +855,7 @@ async function deliverToChat(sid: string, prompt: string, proj: string | null = 
       fork: false,
       prompt,
       focus: false,
+      systemPromptFile,
     });
     return { ok: out.ok, detail: out.ok ? 'resumed the chat with the request' : out.detail, how: 'resumed' };
   } finally {
@@ -1655,6 +1658,20 @@ function groupList() {
   }
 }
 
+/** The board's agents: who they are, what state they are in, which chats are theirs and why (src/personas.ts). */
+function personasForBoard(views: ChatView[], live: Record<string, LiveLoc>) {
+  try {
+    const db = openDb();
+    try {
+      return { ...boardPersonas(db, views, live), agents_shelf: shelfState(db) };
+    } finally {
+      db.close();
+    }
+  } catch {
+    return { personas: [], persona_chats: {}, agents_shelf: 'open' as const };
+  }
+}
+
 function tagList() {
   const db = openDb();
   try {
@@ -1774,6 +1791,7 @@ function wireMobile(): void {
     projects: () => projectList().map((p) => ({ path: p.path, name: p.name })),
     defaultProject: defaultProjectSafe,
     start: (i) => startNewThread({ prompt: i.prompt, projectDir: i.project, agent: 'claude', images: i.images }),
+    personaSend: (text, project) => sendPersonaText(getPersonaDeps(), text, { project }),
     launches: () => recentLaunches().map(launchView),
     retryLaunch: async (id) => {
       const r = await retryFailedLaunch(id);
@@ -1842,6 +1860,14 @@ export function createServer(): http.Server {
     if (c.key === 'setup_origin') syncSetupOrigin();
   });
   wireMobile();
+  setPersonaDeps({
+    views: () => snapshot().views,
+    live: () => snapshot().live,
+    panes: () => tmuxNamedPanes(),
+    deliverPane: (paneId, text) => tmuxDeliver(paneId, text),
+    deliverToChat: (sid, prompt, proj, file) => deliverToChat(sid, prompt, proj, file),
+    startThread: (input) => startNewThread(input),
+  });
   setCliDeps({
     chats: () => snapshot().views.filter((v) => v.agent === 'claude').map((v) => ({ session_id: v.session_id, title: v.title, jsonl_path: v.jsonl_path, project_dir: v.project_dir })),
     live: () => Object.values(snapshot().live).map((l) => ({ session_id: l.session_id, pane_id: l.pane_id, cwd: l.cwd })),
@@ -1924,7 +1950,7 @@ export function createServer(): http.Server {
       // Standing watcher chats ride separately, for the Watchers tab, never as board rows.
       const { board, standing, refs } = boardSplit(views, live);
       const chats = [...board, ...provisionalForLive(views, live, refs)];
-      return sendBoardData(req, res, JSON.stringify({ defaultAgent, slackMode: slackModeSafe(), connections: connectionsSafe(), archiveSearch: findChatBin !== null, port: { actual: serverPort(), base: preferredPort() }, codexVisible: codexVisibleSafe(), chats, standing, live, slackOwners: threadOwners(), slackCounts: slackCountsFor(), testLinks: testLinksForBoard(), slackStarts: recentStarts(), drafts: pendingDrafts(), actions: actionsForBoard(), parked: parkedForBoard(), launches, pipes, chatPr, ships: shipBoards(), gitMarks: gitMarks(), projects: projectList(), defaultProject: defaultProjectSafe(), orch: orchSummary(live), watchersUnreviewed: watchersUnreviewedSafe(), autoRestore: lastAutoRestore, tags: tagList(), groups: groupList(), terminal: { kind: currentTerminal(), label: terminalLabel(currentTerminal()) }, focus: insideFocusState() }));
+      return sendBoardData(req, res, JSON.stringify({ defaultAgent, slackMode: slackModeSafe(), connections: connectionsSafe(), archiveSearch: findChatBin !== null, port: { actual: serverPort(), base: preferredPort() }, codexVisible: codexVisibleSafe(), chats, standing, live, slackOwners: threadOwners(), slackCounts: slackCountsFor(), testLinks: testLinksForBoard(), slackStarts: recentStarts(), drafts: pendingDrafts(), actions: actionsForBoard(), parked: parkedForBoard(), launches, pipes, chatPr, ships: shipBoards(), gitMarks: gitMarks(), projects: projectList(), defaultProject: defaultProjectSafe(), orch: orchSummary(live), watchersUnreviewed: watchersUnreviewedSafe(), autoRestore: lastAutoRestore, tags: tagList(), groups: groupList(), terminal: { kind: currentTerminal(), label: terminalLabel(currentTerminal()) }, focus: insideFocusState(), ...personasForBoard(views, live) }));
     }
 
     // The detail panel: git, gh and a transcript scan for ONE chat. Deliberately

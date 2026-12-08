@@ -21,6 +21,7 @@ import { routes as diagnosticsRoutes } from './diagnostics.ts';
 import { routes as actionsRoutes } from './actions.ts';
 import { routes as groupsRoutes } from './groups.ts';
 import { routes as devicesRoutes } from './devices.ts';
+import { routes as personasRoutes } from './personas.ts';
 import { MOBILE_ROUTES, tailnetHostNow } from '../mobile/api.ts';
 import { deviceCookie, deviceStore, type Device } from '../mobile/devices.ts';
 
@@ -175,6 +176,7 @@ export const MODULE_ROUTES: RouteDef[] = [
   ...actionsRoutes,
   ...groupsRoutes,
   ...devicesRoutes,
+  ...personasRoutes,
 ];
 
 export const ROUTES: RouteDef[] = [...CORE_ROUTES, ...MODULE_ROUTES];

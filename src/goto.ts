@@ -150,6 +150,8 @@ export interface LaunchInput {
   // '<agent>:<session id>' of the chat that started this one: typed as LOOM_PARENT=... before the agent so
   // the placement hook can file the new chat under it. Re-validated here, since it lands in a shell command.
   parent?: string;
+  // A file whose contents ride as --append-system-prompt (a Loom agent's identity); Claude only.
+  systemPromptFile?: string;
 }
 
 export interface LaunchInPaneInput extends LaunchInput {
@@ -170,7 +172,7 @@ export function buildLaunchCommand(input: LaunchInput, settings?: LaunchSettings
     }
     // A fresh Claude chat can be given its session id up front (--session-id), so
     // whoever starts it knows which transcript is theirs before it exists.
-    const cmd = claudeCommand({ kind: 'chat', dir: input.projectDir, sid: input.sessionId, prompt: input.prompt }, settings);
+    const cmd = claudeCommand({ kind: 'chat', dir: input.projectDir, sid: input.sessionId, prompt: input.prompt, systemPromptFile: input.systemPromptFile }, settings);
     return env && cmd.startsWith(cd) ? cd + env + cmd.slice(cd.length) : cmd;
   }
   // Native session ids are agent-specific. Cross-agent handoff starts a clean
@@ -185,7 +187,7 @@ export function buildLaunchCommand(input: LaunchInput, settings?: LaunchSettings
     const seedArg = input.fork ? ' ' + promptArg(seed!, shq) : seed?.trim() ? ' ' + promptArg(seed) : '';
     return cd + `codex ${verb} ${shq(input.sessionId)}${seedArg}`;
   }
-  return claudeCommand({ kind: input.fork ? 'branch' : 'resume', dir: input.projectDir, sid: input.sessionId, prompt: seed }, settings);
+  return claudeCommand({ kind: input.fork ? 'branch' : 'resume', dir: input.projectDir, sid: input.sessionId, prompt: seed, systemPromptFile: input.systemPromptFile }, settings);
 }
 
 // Launch an agent into an idle (shell) pane, then focus it. A fork starts a new
