@@ -275,7 +275,7 @@ describe('voice routes', () => {
   it('reports the turn: working, the prompt, what was said since the user', async () => {
     working = true;
     let r = await call('GET', '/m/api/voice/turn?key=claude:s1');
-    expect(r.body).toEqual({ working: true, at_prompt: false, since_user: 1, last_user: 'fix the bug', can_reply: true, live_status: null });
+    expect(r.body).toEqual({ working: true, at_prompt: false, since_user: 1, last_user: 'fix the bug', can_reply: true, live_status: null, say: [] });
     working = false;
     pending = true;
     r = await call('GET', '/m/api/voice/turn?key=claude:s1');
@@ -299,6 +299,28 @@ describe('voice routes', () => {
     const r = await post('/m/api/voice/summary', { key: 'claude:s1' });
     expect(r.body.text).toBe('Tests are green. Should I merge?');
     expect(asks).toHaveLength(0);
+  });
+
+  it('reports mid-turn notes to speak, never the last message, and the user words without the tag', async () => {
+    messages = [
+      { role: 'user', text: '[mobile] [voice] pull my items' },
+      { role: 'assistant', text: 'Pulling your open items now. Checking Slack too.' },
+      { role: 'tool', text: 'Bash: loom items' },
+      { role: 'assistant', text: 'Three items need you.' },
+    ];
+    working = true;
+    const r = await call('GET', '/m/api/voice/turn?key=claude:s1');
+    expect(r.body.last_user).toBe('pull my items');
+    expect(r.body.say).toEqual([{ i: 0, text: 'Pulling your open items now. Checking Slack too.' }]);
+  });
+
+  it('after notes were spoken the summary covers only what came after, or nothing', async () => {
+    messages = [{ role: 'user', text: 'go' }, { role: 'assistant', text: 'Starting the check now.' }, { role: 'tool', text: 'Bash: x' }];
+    const none = await post('/m/api/voice/summary', { key: 'claude:s1', spoken: 2 });
+    expect(none.body).toEqual({ ok: true, text: '', audio: null });
+    messages = [...messages, { role: 'assistant', text: 'All green.' }];
+    const rest = await post('/m/api/voice/summary', { key: 'claude:s1', spoken: 2 });
+    expect(rest.body.text).toBe('All green.');
   });
 
   it('summarizes the turn once, speaks it, and reuses it for the same turn', async () => {

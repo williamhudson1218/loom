@@ -1243,9 +1243,11 @@ async function uploadImage(ctx: RouteCtx): Promise<void> {
  * through untouched, because a prefix would stop it being one.
  */
 export const MOBILE_TAG = '[mobile]';
-export function tagFromPhone(text: string): string {
+export const VOICE_TAG = '[voice]';
+export function tagFromPhone(text: string, voice = false): string {
   if (text.startsWith('/') || text.startsWith('!')) return text;
-  return text ? `${MOBILE_TAG} ${text}` : MOBILE_TAG;
+  const tag = voice ? `${MOBILE_TAG} ${VOICE_TAG}` : MOBILE_TAG;
+  return text ? `${tag} ${text}` : tag;
 }
 
 /** The text and photos of a reply from the phone, as the one line typed into Claude; null once a 400 has been sent. */
@@ -1268,7 +1270,7 @@ async function replyText(ctx: RouteCtx): Promise<{ key: unknown; text: string } 
   if (text.length > 8000) return bad('text is too long');
   const command = text.startsWith('/') || text.startsWith('!');
   if (paths.length) text = (paths.map(shellEscapePath).join(' ') + ' ' + text).trim();
-  if (!command) text = tagFromPhone(text);
+  if (!command) text = tagFromPhone(text, b?.voice === true);
   return { key: b?.key, text };
 }
 

@@ -1381,8 +1381,8 @@ function detailScreen(r) {
     if (m.role === 'user' && m.src) return h('div', { class: 'm-agent k-' + m.src.kind + (m.src.kind === 'agent' ? ' md' : '') }, h('div', { class: 'm-from', text: m.src.kind === 'agent' ? 'from ' + m.src.label : m.src.label }), m.src.kind === 'agent' ? mdView(m.text) : linked(m.text));
     if (m.role === 'user') {
       // A message sent from this app carries a leading [mobile] for the agent; here it is a small tag.
-      var tagged = /^\[mobile\](\s+|$)/.exec(m.text);
-      return h('div', { class: 'm-user' }, tagged ? h('span', { class: 'mtag', text: 'mobile' }) : null, linked(tagged ? m.text.slice(tagged[0].length) : m.text));
+      var tagged = /^\[mobile\](\s+\[voice\])?(\s+|$)/.exec(m.text);
+      return h('div', { class: 'm-user' }, tagged ? h('span', { class: 'mtag', text: tagged[1] ? 'voice' : 'mobile' }) : null, linked(tagged ? m.text.slice(tagged[0].length) : m.text));
     }
     if (m.role === 'thinking') return thinkingRow(m.text);
     if (m.role === 'event') return h('div', { class: 'm-event', role: 'separator' }, h('span', { text: m.text }));

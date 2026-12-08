@@ -21,8 +21,8 @@ import { voicePaths, voiceStatus, whisperBin, WHISPER_MODEL, KOKORO_FILES, type 
 //
 //   GET  /m/api/voice/status            { ready, tts }
 //   POST /m/api/voice/transcribe        WAV bytes (10 MB max) -> { text }
-//   GET  /m/api/voice/turn?key=         { working, at_prompt, since_user, last_user, can_reply, live_status }
-//   POST /m/api/voice/summary {key}     { text, audio: id | null }
+//   GET  /m/api/voice/turn?key=         { working, at_prompt, since_user, last_user, can_reply, live_status, say: [{ i, text }] }
+//   POST /m/api/voice/summary {key, spoken?}  { text, audio: id | null }
 //   POST /m/api/voice/say {text, part}  { audio: id, part, parts }   (hold a message on the phone to hear it, a few sentences at a time)
 //   GET  /m/api/voice/audio?id=         the audio (device auth, pruned after 15 min)
 
@@ -278,6 +278,29 @@ export function turnSince(msgs: MobileMsg[]): { lastUser: string; turn: MobileMs
   return { lastUser: i >= 0 ? msgs[i].text : '', turn: msgs.slice(i + 1) };
 }
 
+/** The user's words as the transcript holds them: the phone's leading [mobile] (and [voice]) tag is not part of what was said. */
+export function untagged(s: string): string {
+  return s.replace(/^\[mobile\](\s+\[voice\])?\s*/, '');
+}
+
+/**
+ * What the agent said mid-turn, for the ear while it keeps working: each assistant text that something
+ * follows (a tool call, more text) is a progress note, not the final answer, so it is spoken now and the
+ * end-of-turn summary leaves it out. Kept to two short sentences; notes with nothing worth hearing are dropped.
+ * `i` is the message's index in the turn, which only grows while the turn runs.
+ */
+export function interimNotes(turn: MobileMsg[]): { i: number; text: string }[] {
+  const out: { i: number; text: string }[] = [];
+  for (let i = 0; i < turn.length - 1; i++) {
+    if (turn[i].role !== 'assistant') continue;
+    const body = speakable(turn[i].text);
+    const two = flat(body.match(/[^.!?]+[.!?]+/g)?.slice(0, 2).join(' ') ?? '') || body;
+    const text = two.length > 240 ? two.slice(0, 240).replace(/\s+\S*$/, '') : two;
+    if (text.length >= 12) out.push({ i, text });
+  }
+  return out;
+}
+
 /** The turn as the model reads it: newest kept when it is long, code blocks shortened. */
 export function turnText(turn: MobileMsg[], max = VOICE.turnChars): string {
   const lines = turn.map((m) => (m.role === 'tool' ? `[tool] ${flat(m.text)}` : m.text.replace(/```[\s\S]*?```/g, (b) => (b.length > 400 ? '[code block]' : b)).trim()));
@@ -516,23 +539,29 @@ function getTurn(ctx: RouteCtx): void {
     working,
     at_prompt: !working && deps.pendingTool(c.jsonl_path),
     since_user: turn.length,
-    last_user: lastUser.slice(0, 300),
+    last_user: untagged(lastUser).slice(0, 300),
     can_reply: can,
     live_status,
+    say: interimNotes(turn),
   });
 }
 
 // One summary per turn: a retried or doubled call reuses the first one's text and audio.
 const summaries = new Map<string, Promise<{ text: string; audio: string | null }>>();
 
-async function summarize(c: MobileChat): Promise<{ text: string; audio: string | null }> {
-  const { lastUser, turn } = turnSince(deps.messages(c));
+async function summarize(c: MobileChat, spoken = 0): Promise<{ text: string; audio: string | null }> {
+  const all = turnSince(deps.messages(c));
+  const lastUser = all.lastUser;
+  // The first `spoken` messages of the turn were read out as they landed; say only what came after.
+  const turn = all.turn.slice(spoken);
   const atPrompt = !c.live.working && deps.pendingTool(c.jsonl_path);
   const screen = atPrompt ? paneScreen(deps.tmux, c.live.pane_id) : '';
   const body = turnText(turn);
   const sig = createHash('sha1').update(sessionKey(c) + '\0' + body + '\0' + screen).digest('hex');
   const hit = summaries.get(sig);
   if (hit) return hit;
+  // Everything the agent wrote was already spoken as it went: nothing new to say.
+  if (spoken > 0 && !atPrompt && !turn.some((m) => m.role === 'assistant')) return { text: '', audio: null };
   const p = (async () => {
     // A short plain reply skips the model (~5 s): it is already what we would say. A prompt always asks, to describe it.
     let text = atPrompt ? '' : alreadySpeakable(turn);
@@ -564,7 +593,8 @@ async function summary(ctx: RouteCtx): Promise<void> {
   const c = findChat(b?.key);
   if (!c) return ctx.json(404, { ok: false, detail: 'no such live chat' });
   pruneAudio(deps.audioDir());
-  ctx.json(200, { ok: true, ...(await summarize(c)) });
+  const spoken = Number.isInteger(b?.spoken) && b.spoken > 0 ? b.spoken : 0;
+  ctx.json(200, { ok: true, ...(await summarize(c, spoken)) });
 }
 
 /** Read one part of a message aloud: the text the phone already shows, cleaned for the ear and split by readParts. */

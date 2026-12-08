@@ -106,7 +106,7 @@ function open(opts) {
   if (T) close();
   stopReading();
   unlockAudio();
-  var t = T = { key: opts.key, name: opts.name || 'session', state: '', alive: true, log: [], poll: 0, timers: [], mic: null, ctx: null, node: null, lock: null, sent: '', seenWorking: false, idleStreak: 0, sentAt: 0, onClose: opts.onClose, muted: false, ptt: pttPref(), held: false };
+  var t = T = { key: opts.key, name: opts.name || 'session', state: '', alive: true, log: [], poll: 0, timers: [], mic: null, ctx: null, node: null, lock: null, sent: '', seenWorking: false, idleStreak: 0, sentAt: 0, said: 0, q: [], playing: false, drain: null, onClose: opts.onClose, muted: false, ptt: pttPref(), held: false };
   try { var AC = window.AudioContext || window.webkitAudioContext; t.ctx = new AC(); if (t.ctx.resume) t.ctx.resume(); } catch (e) { t.ctx = null; }
   t.ov = el('div', 'talk'); t.ov.setAttribute('role', 'dialog'); t.ov.setAttribute('aria-label', 'Conversation with ' + t.name);
   var top = el('div', 'talktop');
@@ -326,15 +326,15 @@ function sending(t, text) {
   t.live.textContent = '“' + text + '”';
   later(t, function () {
     if (t.state !== 'sending') return;
-    req('/m/api/reply', { json: { key: t.key, text: text } }).then(function (r) {
+    req('/m/api/reply', { json: { key: t.key, text: text, voice: true } }).then(function (r) {
       if (!t.alive) return;
       t.live.textContent = '';
       if (!r.ok) { set(t, 'error', r.status === 409 ? 'That session isn’t live anymore' : r.status === 403 ? 'That pane isn’t running Claude' : why(r, 'Could not send')); return; }
       say(t, 'you', text);
-      t.sent = flat(text).slice(0, 40); t.seenWorking = false; t.sentAt = Date.now();
+      t.sent = flat(text).slice(0, 40); t.said = 0; t.q = []; t.seenWorking = false; t.sentAt = Date.now();
       working(t);
     });
-  }, 1500);
+  }, 800);
 }
 
 function working(t) {
@@ -350,23 +350,61 @@ function working(t) {
       var j = r.json;
       var mine = !t.sent || flat(j.last_user).indexOf(t.sent) === 0;
       t.status.textContent = j.live_status && j.live_status.text ? j.live_status.text : '';
+      // What the agent says between its tool calls is spoken as it lands, not saved for the end.
+      if (mine && j.say && j.say.length) {
+        for (var k = 0; k < j.say.length; k++) if (j.say[k].i >= t.said) { t.said = j.say[k].i + 1; t.q.push(j.say[k].text); }
+        pump(t);
+      }
       if (j.working) { t.seenWorking = true; t.idleStreak = 0; return; }
       // Idle: the turn is over once our words are in the transcript (or the agent was seen working)
       // and it has said or done something since, or it is stopped at a prompt. Two idle reads in a row.
       var began = t.seenWorking || mine || Date.now() - t.sentAt > 20000;
       if (began && mine && (j.since_user > 0 || j.at_prompt)) t.idleStreak++;
       else t.idleStreak = 0;
-      if (t.idleStreak >= 2) { clearInterval(t.poll); earcon(t.ctx); summarize(t); }
+      if (t.idleStreak >= 2) { clearInterval(t.poll); afterNotes(t, function () { earcon(t.ctx); summarize(t, t.said); }); }
     });
-  }, 1500);
+  }, 700);
 }
 
-function summarize(t) {
+// Progress notes: one at a time through the one audio element, each a few sentences' parts at most.
+function pump(t) {
+  if (t.playing || !t.q.length || !t.alive || !AUD) return;
+  t.playing = true;
+  var text = t.q.shift();
+  say(t, 'agent', text);
+  notePart(t, text, 0);
+}
+function noteDone(t) {
+  t.playing = false;
+  if (!t.alive) return;
+  if (t.q.length) return pump(t);
+  if (t.drain) { var f = t.drain; t.drain = null; f(); }
+}
+function notePart(t, text, i) {
+  req('/m/api/voice/say', { json: { text: text, part: i } }).then(function (x) {
+    if (!t.alive) return;
+    if (!x.ok || !x.json.audio) return noteDone(t);
+    AUD.onended = function () { if (i + 1 < (x.json.parts || 1)) notePart(t, text, i + 1); else noteDone(t); };
+    AUD.onerror = function () { noteDone(t); };
+    AUD.muted = false;
+    AUD.src = '/m/api/voice/audio?id=' + encodeURIComponent(x.json.audio);
+    var p = AUD.play();
+    if (p && p.catch) p.catch(function () { noteDone(t); });
+  });
+}
+// Runs fn once the notes already queued have been heard.
+function afterNotes(t, fn) {
+  if (!t.playing && !t.q.length) return fn();
+  t.drain = fn;
+}
+
+function summarize(t, spoken) {
   set(t, 'summarizing');
-  req('/m/api/voice/summary', { json: { key: t.key } }).then(function (r) {
+  req('/m/api/voice/summary', { json: { key: t.key, spoken: spoken || 0 } }).then(function (r) {
     if (!t.alive) return;
     if (!r.ok) { t.live.textContent = why(r, 'Could not summarize'); return later(t, function () { t.live.textContent = ''; listen(t); }, 1500); }
     var text = String(r.json.text || '');
+    if (!text && !r.json.audio) return listen(t);
     if (text) say(t, 'agent', text);
     speak(t, r.json.audio, text);
   });

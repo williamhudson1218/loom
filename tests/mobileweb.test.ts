@@ -114,7 +114,7 @@ describe('phone shell', () => {
     expect(APP_JS).not.toContain("'aria-label': 'New chat'");
     expect(APP_JS).toContain("gbtn('Search chats'");
     // A message sent from the phone shows its [mobile] prefix as a tag, not as text.
-    expect(APP_JS).toContain("tagged ? h('span', { class: 'mtag', text: 'mobile' }) : null");
+    expect(APP_JS).toContain("tagged ? h('span', { class: 'mtag', text: tagged[1] ? 'voice' : 'mobile' }) : null");
     expect(APP_CSS).toContain('.mtag {');
     // Quick replies are written for the chat and step aside for typing.
     expect(APP_JS).toContain("api('/m/api/suggest?key=' + encodeURIComponent(key))");
