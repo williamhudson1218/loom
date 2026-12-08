@@ -13,7 +13,7 @@ import { TOOL_DIR } from '../paths.ts';
 import type { NewThreadInput } from '../newthread.ts';
 import {
   addLessons, addMemory, reviewMemory, personaForChat, buildHandoff, createPersona, decideRouteAsync, deletePersona, latestDecisionRow, editMemory, forgetMemory, getPersona, getPersonaByHandle,
-  listPersonas, logDecision, parseAtMessage, updatePersona, personaChats, personaViews, pickAvatar, recordPersonaChat, renderAvatarSvg, setAvatar,
+  listPersonas, logDecision, parseAtMessage, updatePersona, personaChats, personaViews, pickAvatar, drawAvatar, faceLabel, recordPersonaChat, renderAvatarSvg, setAvatar,
   writeSystemPrompt, checkHandle, type ChatLite, type DecisionInput, type LiveLite, type Persona, type RouteChat,
 } from '../personas.ts';
 import type { NamedPane } from './cli.ts';
@@ -303,7 +303,22 @@ export function makePersonaRoutes(over: Partial<PersonaDeps> = {}): RouteDef[] {
     const avatar = await pickAvatar({ handle: h.handle, name: str(b.name).trim(), area: str(b.area), brief: str(b.brief) }, d.runner, { taken: others });
     const r = await withDb((db) => createPersona(db, { name: b.name, handle: h.handle, area: b.area, brief: b.brief, project_dir: b.project_dir, avatar }, d.now()));
     if (!r.ok) return fail(ctx, 400, r.error);
+    // The agent's own drawing takes a minute or so: it lands on its own, and the picked face shows until then.
+    void drawFace(r.persona.id).catch(() => {});
     ctx.json(200, { ok: true, persona: { ...r.persona, avatar_svg: renderAvatarSvg(r.persona.avatar) } });
+  };
+
+  /** Has the agent draw its own face and saves it. False when the drawing failed or the agent is gone. */
+  const drawFace = async (id: string): Promise<boolean> => {
+    const d = deps();
+    const got = await withDb((db) => ({ p: getPersona(db, id), others: listPersonas(db).filter((x) => x.id !== id).map((x) => faceLabel(x.avatar)) }));
+    if (!got.p) return false;
+    const art = await drawAvatar(got.p, d.runner, { taken: got.others });
+    if (!art) return false;
+    return withDb((db) => {
+      const cur = getPersona(db, id);
+      return cur ? setAvatar(db, id, { ...cur.avatar, ...art }, d.now()) : false;
+    });
   };
 
   const update: RouteDef['handler'] = async (ctx) => {
@@ -325,6 +340,11 @@ export function makePersonaRoutes(over: Partial<PersonaDeps> = {}): RouteDef[] {
     const d = deps();
     const p = await withDb((db) => getPersona(db, str(b.id)));
     if (!p) return fail(ctx, 404, 'no such agent');
+    // A new drawing first. When that fails, a face that was drawn before is kept, and one that never was gets a new picked face.
+    if (await drawFace(p.id).catch(() => false) || p.avatar.art) {
+      const cur = (await withDb((db) => getPersona(db, p.id))) ?? p;
+      return ctx.json(200, { ok: true, avatar: cur.avatar, avatar_svg: renderAvatarSvg(cur.avatar) });
+    }
     const others = await withDb((db) => listPersonas(db).filter((x) => x.id !== p.id).map((x) => x.avatar));
     const avatar = await pickAvatar(p, d.runner, { attempt: d.now(), taken: others });
     await withDb((db) => setAvatar(db, p.id, avatar, d.now()));

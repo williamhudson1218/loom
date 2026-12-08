@@ -256,7 +256,7 @@ function agFormOpen(p){AG.form={id:p?p.id:'',busy:false,touched:!!p,svg:p?p.avat
   el.hidden=false;setTimeout(function(){var i=$('#ag-f-name');if(i)i.focus();},0);}
 function agFormFace(){var f=AG.form,p=f&&f.id?AG.list.find(function(x){return x.id===f.id;}):null;
   if(!f.id)return '<span class="ag-face md" aria-hidden="true"></span><div class="m"><b>The agent picks its own face</b><span>It reads its brief and chooses its look when you create it. You can ask it to try again afterwards.</span></div>';
-  return agFace(f.svg,'lg')+'<div class="m"><b>'+esc(p?p.name:'It')+' picked this face</b><span>The agent reads its own brief and chooses its look. You can ask it to try again.</span></div><button type="button" class="agbtn" data-ag="formface" id="ag-f-try">Try again</button>';}
+  return agFace(f.svg,'lg')+'<div class="m"><b>'+esc(p?p.name:'It')+' draws its own face</b><span>The agent reads its brief and draws a logo for itself. It takes about a minute to appear, and Try again draws a new one.</span></div><button type="button" class="agbtn" data-ag="formface" id="ag-f-try">Try again</button>';}
 function agFormClose(){AG.form=null;var el=$('#ag-form');if(el){el.hidden=true;el.innerHTML='';}}
 function agFormVal(id){var e=$('#'+id);return e?e.value:'';}
 function agFormSave(){var f=AG.form;if(!f||f.busy)return;var name=agFormVal('ag-f-name').trim(),area=agFormVal('ag-f-area').trim(),brief=agFormVal('ag-f-brief'),dir=agFormVal('ag-f-dir').trim();
@@ -313,7 +313,7 @@ document.addEventListener('click',function(e){var bt=e.target.closest&&e.target.
   if(a==='formsave'){agFormSave();return;}
   if(a==='formface'){agFormTry();return;}
   if(a==='msg'){var m=AG.list.find(function(x){return x.id===id;});if(m){if(composerOpen)closeComposer();openComposer({prompt:'@'+m.handle+' '});setTimeout(function(){var t=$('#cprompt');if(t){t.focus();t.setSelectionRange(t.value.length,t.value.length);}},30);}return;}
-  if(a==='redraw'){bt.disabled=true;postJ('/api/personas/avatar',{id:id}).then(function(j){bt.disabled=false;if(!j.ok)toast(j.detail||'could not redraw','#8a2b2e');else agAfter();}).catch(function(){bt.disabled=false;});return;}
+  if(a==='redraw'){bt.disabled=true;bt.textContent='Drawing, about a minute';postJ('/api/personas/avatar',{id:id}).then(function(j){bt.disabled=false;bt.textContent='Redraw face';if(!j.ok)toast(j.detail||'could not redraw','#8a2b2e');else agAfter();}).catch(function(){bt.disabled=false;bt.textContent='Redraw face';});return;}
   if(a==='del'){AG.confirmDel=true;renderAgents();return;}
   if(a==='delno'){AG.confirmDel=false;renderAgents();return;}
   if(a==='delyes'&&p){bt.disabled=true;AG.confirmDel=false;agPost('/api/personas/delete',{id:p.id},p.name+' deleted. Its chats stay as ordinary chats.');return;}

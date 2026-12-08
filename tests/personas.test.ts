@@ -7,7 +7,7 @@ import { openDb } from '../src/db.ts';
 import {
   MEMORY_CAP, addLessons, addMemory, allAvatarCombos, boardPersonas, buildSystemPrompt, checkHandle, createPersona, decideRoute, decisionForChat,
   deletePersona, editMemory, forgetMemory, getPersona, listMemory, listPersonaChats, logDecision, normalizeAvatar, parseAtMessage, personaViews,
-  pickAvatar, facesTooClose, AVATAR_HAIR_COLOR, recentDecisions, recordPersonaChat, renderAvatarSvg, seededAvatar, updatePersona, writeSystemPrompt, type ChatLite,
+  pickAvatar, facesTooClose, cleanArt, drawAvatar, faceLabel, AVATAR_HAIR_COLOR, recentDecisions, recordPersonaChat, renderAvatarSvg, seededAvatar, updatePersona, writeSystemPrompt, type ChatLite,
 } from '../src/personas.ts';
 import { getSetting, setSetting } from '../src/settingsSchema.ts';
 
@@ -22,6 +22,7 @@ const mk = (handle = 'kit', over: Record<string, unknown> = {}) => {
   return r.persona;
 };
 
+const who = { handle: 'kit', name: 'Kit', area: 'web' };
 describe('handles', () => {
   it('accepts one lowercase word and strips an @', () => {
     expect(checkHandle('@Kit')).toEqual({ ok: true, handle: 'kit' });
@@ -259,11 +260,54 @@ describe('the face', () => {
     expect(normalizeAvatar({ kind: 'cat', color: '#a78bfa', bg: '#8b5cf6' }).bg).toBe('#3aa0e8');
     expect(normalizeAvatar({ kind: 'human', hair: 'bald', color: '#a78bfa', bg: '#8b5cf6' }).bg).toBe('#8b5cf6');
   });
+  it('cleanArt keeps plain shapes and drops everything else', () => {
+    const good = '<rect width="64" height="64" fill="#223"/><g transform="rotate(5 32 32)"><circle cx="32" cy="32" r="20" fill="#fc0"/></g>';
+    expect(cleanArt('<svg viewBox="0 0 64 64" onload="x()">' + good + '</svg>')).toBe(good);
+    expect(cleanArt(good)).toBe(good);
+    const dirty = cleanArt(
+      '<svg><script>alert(1)</script><style>*{}</style><defs><linearGradient id="g"/></defs><text>hi</text><image href="http://x"/>' +
+        '<a href="javascript:x"><circle id="c" class="k" style="fill:red" onclick="x()" cx="1" cy="1" r="1" fill="url(#g)" stroke="javascript:1"/></a>' +
+        "<path d='M0 0L1 1' fill='#fff'/></svg>",
+    );
+    expect(dirty).toBe('<circle cx="1" cy="1" r="1"/><path d="M0 0L1 1" fill="#fff"/>');
+    expect(cleanArt('<g><circle r="1"/>')).toBe('');
+    expect(cleanArt('<circle r="1"/></g>')).toBe('');
+    expect(cleanArt('<g></g>')).toBe('');
+    expect(cleanArt('<svg>just words</svg>')).toBe('');
+    expect(cleanArt('<circle r="1"/>'.repeat(2000))).toBe('');
+    expect(cleanArt(42)).toBe('');
+  });
+  it('a drawn face is what gets rendered, and survives a save', () => {
+    const art = '<rect width="64" height="64" fill="#223"/><circle cx="32" cy="32" r="20" fill="#fc0"/>';
+    const t = normalizeAvatar({ ...seededAvatar('kit'), art: '<svg>' + art + '<script>x</script></svg>', what: 'a <b>sun</b> on navy!' });
+    expect(t.art).toBe(art);
+    expect(t.what).toBe('a bsunb on navy');
+    const svg = renderAvatarSvg(t);
+    expect(svg).toContain('viewBox="0 0 64 64"');
+    expect(svg).toContain(art);
+    expect(svg).not.toMatch(/id=|<script|href|url\(|javascript|\\|`|on\w+=/i);
+    expect(normalizeAvatar({ ...seededAvatar('kit'), art: '<script>x</script>', what: 'x' })).toEqual(seededAvatar('kit'));
+    expect(faceLabel(t)).toBe('a bsunb on navy');
+    expect(faceLabel({ ...seededAvatar('kit'), kind: 'fox' })).toBe('a cartoon fox');
+  });
+  it('drawAvatar takes the drawing from the answer, tells the model what is taken, and gives null for anything unusable', async () => {
+    let seen = '';
+    const got = await drawAvatar(who, async (prompt, o) => { seen = prompt + '|' + o?.model; return 'WHAT: a tiny lighthouse\n<svg viewBox="0 0 64 64"><rect width="64" height="64" fill="#123"/><circle cx="32" cy="20" r="6" fill="#fe8"/></svg>\nHope you like it'; }, { taken: ['a cartoon fox'] });
+    expect(got).toEqual({ what: 'a tiny lighthouse', art: '<rect width="64" height="64" fill="#123"/><circle cx="32" cy="20" r="6" fill="#fe8"/>' });
+    expect(seen).toContain('- a cartoon fox');
+    expect(seen.endsWith('|opus')).toBe(true);
+    expect(await drawAvatar(who, async () => 'no drawing')).toBeNull();
+    expect(await drawAvatar(who, async () => { throw new Error('boom'); })).toBeNull();
+    expect(await drawAvatar(who, () => new Promise(() => {}), { timeoutMs: 20 })).toBeNull();
+  });
+  it('a non-human picked face has no shoulders', () => {
+    expect(renderAvatarSvg({ ...seededAvatar('kit'), kind: 'human' })).toContain('#f4f5fa');
+    expect(renderAvatarSvg({ ...seededAvatar('kit'), kind: 'robot', color: '#7bc96f' })).not.toContain('M6.2 34.5');
+  });
   it('a seeded pick is stable per seed and varies across seeds', () => {
     expect(seededAvatar('kit')).toEqual(seededAvatar('kit'));
     expect(new Set(Array.from({ length: 30 }, (_, i) => JSON.stringify(seededAvatar('h' + i)))).size).toBeGreaterThan(20);
   });
-  const who = { handle: 'kit', name: 'Kit', area: 'web' };
   it('pickAvatar takes the model JSON, filling gaps from the seeded pick', async () => {
     const got = await pickAvatar(who, async () => 'Sure!\n{"hair":"curly","eyes":"smile","bg":"#e0558a","mouth":"nope"}');
     expect(got).toMatchObject({ hair: 'curly', eyes: 'smile', bg: '#e0558a', mouth: seededAvatar('kit').mouth });

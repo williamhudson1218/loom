@@ -812,6 +812,10 @@ export interface AvatarTraits {
   eyes: 'dot' | 'smile' | 'wide';
   mouth: 'smile' | 'grin' | 'flat' | 'open';
   accessory: 'none' | 'glasses' | 'headphones' | 'cap' | 'earring' | 'mustache' | 'beard';
+  /** The agent's own drawing: cleaned SVG shapes on a 64 by 64 canvas. When set, it is the face and the traits are only the fallback. */
+  art?: string;
+  /** What the drawing is, in the agent's words ("a lighthouse with a warm beam"). */
+  what?: string;
 }
 
 export const AVATAR_KIND = ['human', 'robot', 'alien', 'cat', 'dog', 'fox', 'bear', 'rabbit'] as const;
@@ -873,7 +877,11 @@ export function normalizeAvatar(x: unknown, fallback: AvatarTraits = seededAvata
   };
   // Faces saved before there were kinds have hair and no kind: they stay human.
   const kindDflt = AVATAR_HAIR.some((h) => h === o.hair) ? 'human' : fallback.kind;
+  const art = cleanArt(o.art);
+  const what = art && typeof o.what === 'string' ? o.what.replace(/[^A-Za-z0-9 ,.'-]/g, '').trim().slice(0, 80) : '';
   return fitKind({
+    ...(art ? { art } : {}),
+    ...(what ? { what } : {}),
     kind: one(AVATAR_KIND, o.kind, kindDflt),
     bg: one(AVATAR_BG, o.bg, fallback.bg),
     color: one(AVATAR_COLOR, o.color, fallback.color),
@@ -884,6 +892,59 @@ export function normalizeAvatar(x: unknown, fallback: AvatarTraits = seededAvata
     mouth: one(AVATAR_MOUTH, o.mouth, fallback.mouth),
     accessory: one(AVATAR_ACCESSORY, o.accessory, fallback.accessory),
   });
+}
+
+/* An agent may draw its own face. What it sends is model output, so only plain shapes with plain values get through. */
+const ART_TAGS = new Set(['g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polygon', 'polyline']);
+const ART_ATTRS = new Set([
+  'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'width', 'height', 'points', 'fill', 'stroke', 'stroke-width', 'stroke-linecap',
+  'stroke-linejoin', 'stroke-dasharray', 'fill-opacity', 'stroke-opacity', 'opacity', 'transform', 'fill-rule', 'clip-rule',
+]);
+export const ART_MAX = 9000;
+const ART_OPEN = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="40" height="40" role="img" aria-hidden="true">';
+
+/**
+ * The shapes of an agent's drawing, rebuilt from scratch: only the tags and attributes above, values made of
+ * plain characters, properly nested, no text. Anything else is dropped. '' when nothing drawable is left, the
+ * nesting is broken or it is too long. Cleaning a cleaned drawing gives the same drawing.
+ */
+export function cleanArt(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw) return '';
+  const outer = /<svg[^>]*>([\s\S]*)<\/svg>/i.exec(raw);
+  const body = outer ? outer[1] : raw;
+  const tag = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s+[a-zA-Z][a-zA-Z0-9:-]*\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/g;
+  const attr = /([a-zA-Z][a-zA-Z0-9:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  const stack: string[] = [];
+  let out = '';
+  let shapes = 0;
+  for (let m = tag.exec(body); m; m = tag.exec(body)) {
+    const [, close, name, attrs, selfClose] = m;
+    if (!ART_TAGS.has(name)) continue;
+    if (close) {
+      if (stack.pop() !== name) return '';
+      out += '</' + name + '>';
+      continue;
+    }
+    let kept = '';
+    for (let a = attr.exec(attrs); a; a = attr.exec(attrs)) {
+      const v = (a[2] ?? a[3] ?? '').replace(/\s+/g, ' ').trim();
+      if (!ART_ATTRS.has(a[1]) || v.length > 3000 || !/^[#a-zA-Z0-9 .,()%+-]*$/.test(v) || /url|script|expression/i.test(v)) continue;
+      kept += ' ' + a[1] + '="' + v + '"';
+    }
+    if (name !== 'g') shapes++;
+    if (selfClose) out += '<' + name + kept + '/>';
+    else {
+      stack.push(name);
+      out += '<' + name + kept + '>';
+    }
+  }
+  if (stack.length || !shapes || out.length > ART_MAX) return '';
+  return out;
+}
+
+/** What a face is, in a few words, for telling other agents what is taken. */
+export function faceLabel(t: AvatarTraits): string {
+  return t.what || (t.kind === 'human' ? 'a cartoon person' : 'a cartoon ' + t.kind);
 }
 
 const INK = '#2b2230';
@@ -1038,17 +1099,22 @@ function accessorySvg(t: AvatarTraits): string {
  */
 export function renderAvatarSvg(traits: AvatarTraits): string {
   const t = normalizeAvatar(traits);
+  if (t.art) return ART_OPEN + t.art + '</svg>';
   const skinShade = '#00000022';
   const human = t.kind === 'human';
   const body = human ? t.skin : t.color;
   return (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40" role="img" aria-hidden="true">' +
     `<circle cx="20" cy="20" r="20" fill="${t.bg}"/>` +
+    // Only a person has shoulders. Every other kind is a head that fills the disc.
+    (human ? '' : '<g transform="translate(20 21.4) scale(1.22) translate(-20 -18.2)">') +
     hairBack(t) +
-    // Shoulders: the bottom of the disc, so nothing needs a clip.
-    '<path d="M6.2 34.5C8 29.4 14 27.2 20 27.2S32 29.4 33.8 34.5A20 20 0 0 1 6.2 34.5Z" fill="#f4f5fa"/>' +
-    `<rect x="17" y="23.6" width="6" height="5" rx="2" fill="${body}"/><rect x="17" y="26" width="6" height="2.6" fill="${skinShade}"/>` +
-    `<path d="M16.6 27.6L20 31L23.4 27.6Z" fill="${body}"/>` +
+    (human
+      ? // Shoulders: the bottom of the disc, so nothing needs a clip.
+        '<path d="M6.2 34.5C8 29.4 14 27.2 20 27.2S32 29.4 33.8 34.5A20 20 0 0 1 6.2 34.5Z" fill="#f4f5fa"/>' +
+        `<rect x="17" y="23.6" width="6" height="5" rx="2" fill="${body}"/><rect x="17" y="26" width="6" height="2.6" fill="${skinShade}"/>` +
+        `<path d="M16.6 27.6L20 31L23.4 27.6Z" fill="${body}"/>`
+      : '') +
     (human
       ? `<circle cx="11.7" cy="19.6" r="1.7" fill="${t.skin}"/><circle cx="28.3" cy="19.6" r="1.7" fill="${t.skin}"/>` +
         `<ellipse cx="20" cy="18.2" rx="8.6" ry="9.6" fill="${t.skin}"/>`
@@ -1059,6 +1125,7 @@ export function renderAvatarSvg(traits: AvatarTraits): string {
     eyesSvg(t) +
     mouthSvg(t) +
     accessorySvg(t) +
+    (human ? '' : '</g>') +
     '</svg>'
   );
 }
@@ -1075,6 +1142,47 @@ export function allAvatarCombos(): AvatarTraits[] {
             out.push({ ...seededAvatar('combo'), kind, hair, eyes, mouth, accessory });
           }
   return out;
+}
+
+/**
+ * The agent draws its own face: one model call that answers with a line saying what it drew and an SVG.
+ * Null on a failure, a timeout, or a drawing that does not survive cleanArt. Never throws.
+ */
+export async function drawAvatar(
+  p: { name: string; area?: string; brief?: string },
+  runner: ClaudeRunner,
+  opts: { taken?: string[]; timeoutMs?: number; model?: string } = {},
+): Promise<{ art: string; what: string } | null> {
+  const taken = (opts.taken ?? []).filter(Boolean).slice(0, 20);
+  const prompt =
+    `You are ${p.name}, an AI agent whose area is: ${p.area || 'general work'}.\n` +
+    (p.brief ? `Your brief: ${p.brief.slice(0, 600)}\n` : '') +
+    '\nDesign your own avatar: a small logo that is unmistakably you. It can be anything at all: a creature, a robot, an object, a symbol, a mascot, a character, something abstract. ' +
+    'There are no rules about what it is. Use your artistic license and make it cute, charming and original, the kind of mascot a good designer would be proud of. Let your name and your job inspire it.\n' +
+    '\nHow it is shown: a 64 by 64 canvas cropped to a circle, usually about 30 pixels wide and sometimes 18. So use bold, simple, rounded shapes, a few strong colors, and a subject that fills the circle. ' +
+    'Cover the whole canvas with a background color first. Do not draw a person from the shoulders up.\n' +
+    '\nThe format is the only rule: answer with one line starting "WHAT: " that names what you drew in under ten words, then one <svg viewBox="0 0 64 64"> element and nothing else. ' +
+    'Inside it use only g, path, circle, ellipse, rect, line, polygon and polyline, with plain hex colors. No text, gradients, filters, ids, classes, styles, images or scripts. Keep it under 6000 characters.' +
+    (taken.length ? '\n\nOther agents already have these, so yours must be clearly different from every one of them:\n' + taken.map((t) => '- ' + t).join('\n') : '');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const out = await Promise.race([
+      runner(prompt, { model: opts.model ?? 'opus' }),
+      new Promise<never>((_, rej) => {
+        timer = setTimeout(() => rej(new Error('timed out')), opts.timeoutMs ?? 115_000);
+        timer.unref?.();
+      }),
+    ]);
+    const svg = /<svg[\s\S]*<\/svg>/i.exec(out);
+    const art = svg ? cleanArt(svg[0]) : '';
+    if (!art) return null;
+    const what = (/WHAT:\s*(.+)/i.exec(out)?.[1] ?? '').replace(/[^A-Za-z0-9 ,.'-]/g, '').trim().slice(0, 80);
+    return { art, what };
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 /**
