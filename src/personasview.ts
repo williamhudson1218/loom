@@ -79,7 +79,9 @@ export const PERSONAS_VIEW_CSS = String.raw`
   .ag-shelf .ag-ar .st { flex:none; font-size:12px; }
   .ag-shelf.col { flex-direction:row; align-items:center; flex-wrap:wrap; gap:8px; padding:6px 10px; }
   .ag-shelf.col .ag-fb { background:transparent; border:0; padding:0; border-radius:50%; cursor:pointer; line-height:0; }
-  .ag-shelf.col .ag-sp { flex:1; }
+  .ag-shelf.col .ag-sp, .ag-shelf.hid .ag-sp { flex:1; }
+  .ag-shelf.hid { flex-direction:row; align-items:center; gap:8px; padding:2px 10px; margin:4px 8px 2px; border-color:transparent; background:transparent; }
+  .ag-shelf.hid .ag-n { font-size:12px; color:#6c7489; }
   .ag-chip { display:inline-flex; align-items:center; gap:6px; flex-shrink:0; font-size:11px; padding:2px 8px; border-radius:6px; background:#26304a; color:#9cc0ff; border:0; cursor:pointer; }
   .ag-chip:hover { background:#2e3b5c; }
   .ag-dec { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:6px; padding:6px 10px; border:1px solid #34406a; border-radius:8px; background:#141826; font-size:12.5px; color:#c4ccdc; }
@@ -195,9 +197,10 @@ function agOpenAgent(id){var run=agRunning(id,DATA.persona_chats,DATA.live,DATA.
 function agFollow(j){var d=j&&j.decision;if(d&&d.session_id)window.loomOpenChat('claude',d.session_id);}
 // ---- the sidebar shelf ----
 function agShelfDot(s){return s==='asleep'?'':'<i style="background:'+agStateColor(s)+'"></i>';}
-function agShelfHtml(){var ps=DATA.personas||[],sh=DATA.agents_shelf||'open';if(!ps.length||sh==='hidden')return '';
+function agShelfHtml(){var ps=DATA.personas||[],sh=DATA.agents_shelf||'open';if(!ps.length)return '';
+  if(sh==='hidden')return '<div class="ag-shelf hid"><b class="ag-sl" style="font-size:11px;letter-spacing:.08em;color:#8b93a7">AGENTS</b><span class="ag-n">'+ps.length+' hidden</span><span class="ag-sp"></span><button type="button" class="agbtn" data-ag="shelf" data-state="open" title="Show your agents here again">Show</button></div>';
   if(sh==='collapsed')return '<div class="ag-shelf col"><b class="ag-sl" style="font-size:11px;letter-spacing:.08em;color:#8b93a7">AGENTS</b>'+ps.map(function(p){return '<button type="button" class="ag-fb" data-ag="shelfagent" data-id="'+esc(p.id)+'" title="'+esc(p.name+' · '+agStateLabel(p.state))+'" aria-label="'+esc(p.name+', '+agStateLabel(p.state))+'"><span class="ag-fdot">'+agFace(p.avatar_svg,'md')+agShelfDot(p.state)+'</span></button>';}).join('')+'<span class="ag-sp"></span><button type="button" class="agbtn" data-ag="shelf" data-state="open">Show</button></div>';
-  return '<div class="ag-shelf"><div class="ag-sh"><b>AGENTS</b><button type="button" class="agbtn" data-ag="new" aria-label="New agent" title="New agent">+</button><button type="button" class="agbtn" data-ag="shelf" data-state="collapsed" title="Shrink to one row of faces">Collapse</button><button type="button" class="agbtn" data-ag="shelf" data-state="hidden" title="Hide the shelf. The Agents tab brings it back.">Hide</button></div>'+
+  return '<div class="ag-shelf"><div class="ag-sh"><b>AGENTS</b><button type="button" class="agbtn" data-ag="new" aria-label="New agent" title="New agent">+</button><button type="button" class="agbtn" data-ag="shelf" data-state="collapsed" title="Shrink to one row of faces">Collapse</button><button type="button" class="agbtn" data-ag="shelf" data-state="hidden" title="Shrink to one thin line. Show brings it back.">Hide</button></div>'+
     ps.map(function(p){return '<button type="button" class="ag-ar" data-ag="shelfagent" data-id="'+esc(p.id)+'">'+agFace(p.avatar_svg,'md')+'<span class="m"><b>'+esc(p.name)+'</b><span class="s">'+esc(p.area)+'</span></span><span class="st" style="color:'+agStateColor(p.state)+'">'+agStateLabel(p.state)+'</span></button>';}).join('')+'</div>';}
 function renderAgentShelf(){var el=$('#agentpin');if(!el)return;var h=agShelfHtml();if(el.dataset.h!==h){el.dataset.h=h;el.innerHTML=h;}}
 function agSetShelf(state){var was=DATA.agents_shelf;DATA.agents_shelf=state;renderAgentShelf();if(tab==='agents')renderAgents();

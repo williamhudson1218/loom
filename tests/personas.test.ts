@@ -224,7 +224,7 @@ describe('decideRoute', () => {
 describe('the face', () => {
   const combos = allAvatarCombos();
   it('draws every combination of traits as clean inline SVG', () => {
-    expect(combos).toHaveLength(6 * 3 * 4 * 5);
+    expect(combos).toHaveLength(6 * 3 * 4 * 7 + 7 * 3 * 4 * 6);
     const seen = new Set<string>();
     for (const t of combos) {
       const svg = renderAvatarSvg(t);
@@ -246,6 +246,19 @@ describe('the face', () => {
     expect(normalizeAvatar({ hair: 'mohawk', bg: 'red', eyes: 'WIDE', accessory: 'cap' }, fb)).toEqual({ ...fb, eyes: 'wide', accessory: 'cap' });
     expect(normalizeAvatar([1], fb)).toEqual(fb);
   });
+  it('faces come in every kind, and a face saved before kinds stays human', () => {
+    const kinds = new Set(Array.from({ length: 200 }, (_, i) => seededAvatar('k' + i).kind));
+    expect(kinds.size).toBe(8);
+    const old = { bg: '#5b6cff', skin: '#e0a878', hair_color: '#2b2230', hair: 'curly', eyes: 'smile', mouth: 'grin', accessory: 'glasses' };
+    expect(normalizeAvatar(old).kind).toBe('human');
+    expect(normalizeAvatar({ kind: 'Robot', accessory: 'beard' })).toMatchObject({ kind: 'robot', accessory: 'none' });
+    const robot = { ...seededAvatar('r'), kind: 'robot' as const, color: '#aab2c0' };
+    expect(facesTooClose(robot, { ...robot, accessory: 'cap' })).toBe(true);
+    expect(facesTooClose(robot, { ...robot, kind: 'cat' })).toBe(false);
+    expect(facesTooClose(robot, { ...robot, color: '#7bc96f' })).toBe(false);
+    expect(normalizeAvatar({ kind: 'cat', color: '#a78bfa', bg: '#8b5cf6' }).bg).toBe('#3aa0e8');
+    expect(normalizeAvatar({ kind: 'human', hair: 'bald', color: '#a78bfa', bg: '#8b5cf6' }).bg).toBe('#8b5cf6');
+  });
   it('a seeded pick is stable per seed and varies across seeds', () => {
     expect(seededAvatar('kit')).toEqual(seededAvatar('kit'));
     expect(new Set(Array.from({ length: 30 }, (_, i) => JSON.stringify(seededAvatar('h' + i)))).size).toBeGreaterThan(20);
@@ -256,7 +269,7 @@ describe('the face', () => {
     expect(got).toMatchObject({ hair: 'curly', eyes: 'smile', bg: '#e0558a', mouth: seededAvatar('kit').mouth });
   });
   it('pickAvatar shows the model the faces already taken and never returns one too close to them', async () => {
-    const taken = [{ ...seededAvatar('x'), hair: 'curly' as const, hair_color: AVATAR_HAIR_COLOR[0], accessory: 'glasses' as const }];
+    const taken = [{ ...seededAvatar('x'), kind: 'human' as const, hair: 'curly' as const, hair_color: AVATAR_HAIR_COLOR[0], accessory: 'glasses' as const }];
     let seen = '';
     const same = JSON.stringify(taken[0]);
     const got = await pickAvatar(who, async (prompt) => { seen = prompt; return same; }, { taken });

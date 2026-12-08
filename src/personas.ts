@@ -801,22 +801,28 @@ export function buildHandoff(old: { title?: string; overview?: string }, lastAss
 /* ------------------------------------------------------------ the face */
 
 export interface AvatarTraits {
+  /** What the agent is. Only a human has skin, hair and a beard; every other kind is drawn in `color`. */
+  kind: 'human' | 'robot' | 'alien' | 'cat' | 'dog' | 'fox' | 'bear' | 'rabbit';
   bg: string;
+  /** Body color of every kind but human. */
+  color: string;
   skin: string;
   hair_color: string;
   hair: 'short' | 'long' | 'curly' | 'bun' | 'bald' | 'spiky';
   eyes: 'dot' | 'smile' | 'wide';
   mouth: 'smile' | 'grin' | 'flat' | 'open';
-  accessory: 'none' | 'glasses' | 'headphones' | 'cap' | 'earring';
+  accessory: 'none' | 'glasses' | 'headphones' | 'cap' | 'earring' | 'mustache' | 'beard';
 }
 
+export const AVATAR_KIND = ['human', 'robot', 'alien', 'cat', 'dog', 'fox', 'bear', 'rabbit'] as const;
+export const AVATAR_COLOR = ['#aab2c0', '#7bc96f', '#f0a24a', '#a78bfa', '#5fb4f0', '#ef7d76', '#f2cf5b', '#a9744f', '#eef0f6', '#6b7180', '#ff9ec4', '#4cc7b3'] as const;
 export const AVATAR_BG = ['#5b6cff', '#e0558a', '#2fb5a0', '#f0993a', '#8b5cf6', '#3aa0e8', '#c9a227', '#e5645c'] as const;
 export const AVATAR_SKIN = ['#fddbc0', '#f5c6a0', '#e0a878', '#c68b5c', '#9a6440', '#6b4430'] as const;
 export const AVATAR_HAIR_COLOR = ['#2b2230', '#5a3a28', '#8a5a34', '#c9892f', '#e8c36a', '#b5412f', '#9aa3b2'] as const;
 export const AVATAR_HAIR = ['short', 'long', 'curly', 'bun', 'bald', 'spiky'] as const;
 export const AVATAR_EYES = ['dot', 'smile', 'wide'] as const;
 export const AVATAR_MOUTH = ['smile', 'grin', 'flat', 'open'] as const;
-export const AVATAR_ACCESSORY = ['none', 'glasses', 'headphones', 'cap', 'earring'] as const;
+export const AVATAR_ACCESSORY = ['none', 'glasses', 'headphones', 'cap', 'earring', 'mustache', 'beard'] as const;
 
 function fnv(s: string): number {
   let h = 2166136261;
@@ -830,15 +836,32 @@ function fnv(s: string): number {
 /** A face picked from the seed alone: the same seed is always the same face. */
 export function seededAvatar(seed: string): AvatarTraits {
   const pick = <T>(list: readonly T[], salt: string): T => list[fnv(seed + '|' + salt) % list.length];
-  return {
+  return fitKind({
+    kind: pick(AVATAR_KIND, 'kind'),
     bg: pick(AVATAR_BG, 'bg'),
+    color: pick(AVATAR_COLOR, 'color'),
     skin: pick(AVATAR_SKIN, 'skin'),
     hair_color: pick(AVATAR_HAIR_COLOR, 'hc'),
     hair: pick(AVATAR_HAIR, 'hair'),
     eyes: pick(AVATAR_EYES, 'eyes'),
     mouth: pick(AVATAR_MOUTH, 'mouth'),
     accessory: pick(AVATAR_ACCESSORY, 'acc'),
-  };
+  });
+}
+
+/** Backgrounds a body color would vanish into. */
+const BG_CLASH: Record<string, string[]> = {
+  '#a78bfa': ['#8b5cf6', '#5b6cff'], '#5fb4f0': ['#3aa0e8', '#5b6cff'], '#f0a24a': ['#f0993a', '#c9a227'], '#f2cf5b': ['#c9a227', '#f0993a'],
+  '#ef7d76': ['#e5645c', '#e0558a'], '#4cc7b3': ['#2fb5a0'], '#ff9ec4': ['#e0558a'], '#7bc96f': ['#2fb5a0'],
+};
+
+/** Only a human grows a beard, and no other kind sits on a background of its own color. */
+function fitKind(t: AvatarTraits): AvatarTraits {
+  if (t.kind === 'human') return t;
+  const clash = BG_CLASH[t.color] ?? [];
+  const at = AVATAR_BG.findIndex((b) => b === t.bg);
+  const bg = clash.includes(t.bg) ? (AVATAR_BG.slice(at + 1).concat(AVATAR_BG.slice(0, at)).find((b) => !clash.includes(b)) ?? t.bg) : t.bg;
+  return { ...t, bg, accessory: t.accessory === 'beard' ? 'none' : t.accessory };
 }
 
 /** Always a valid traits object: every field that is missing or not in its palette comes from `fallback`. */
@@ -848,21 +871,93 @@ export function normalizeAvatar(x: unknown, fallback: AvatarTraits = seededAvata
     const s = typeof v === 'string' ? v.trim().toLowerCase() : '';
     return list.find((i) => i.toLowerCase() === s) ?? dflt;
   };
-  return {
+  // Faces saved before there were kinds have hair and no kind: they stay human.
+  const kindDflt = AVATAR_HAIR.some((h) => h === o.hair) ? 'human' : fallback.kind;
+  return fitKind({
+    kind: one(AVATAR_KIND, o.kind, kindDflt),
     bg: one(AVATAR_BG, o.bg, fallback.bg),
+    color: one(AVATAR_COLOR, o.color, fallback.color),
     skin: one(AVATAR_SKIN, o.skin, fallback.skin),
     hair_color: one(AVATAR_HAIR_COLOR, o.hair_color, fallback.hair_color),
     hair: one(AVATAR_HAIR, o.hair, fallback.hair),
     eyes: one(AVATAR_EYES, o.eyes, fallback.eyes),
     mouth: one(AVATAR_MOUTH, o.mouth, fallback.mouth),
     accessory: one(AVATAR_ACCESSORY, o.accessory, fallback.accessory),
-  };
+  });
 }
 
 const INK = '#2b2230';
 const LIP = '#7a3040';
 
+const OUTLINE = 'stroke="#2b2230" stroke-opacity="0.2" stroke-width="0.6"';
+const SHADE = '#00000026';
+const PINK = '#ff9ec4';
+
+/** What sits behind the head of a kind that is not human: ears and antennae. */
+function kindBack(t: AvatarTraits): string {
+  const c = t.color;
+  switch (t.kind) {
+    case 'robot':
+      return (
+        '<path d="M20 8.6V4.6" stroke="#2d3142" stroke-width="1.2" stroke-linecap="round"/><circle cx="20" cy="3.9" r="1.7" fill="#f5c542"/>' +
+        [8.2, 28.8].map((x) => `<rect x="${x}" y="15.6" width="3" height="6" rx="1.2" fill="${c}"/><rect x="${x}" y="15.6" width="3" height="6" rx="1.2" fill="${SHADE}"/>`).join('')
+      );
+    case 'alien':
+      return `<path d="M15.6 8.6L12.6 3.8M24.4 8.6L27.4 3.8" stroke="${c}" stroke-width="1.2" stroke-linecap="round"/><circle cx="12.4" cy="3.5" r="1.5" fill="${c}"/><circle cx="27.6" cy="3.5" r="1.5" fill="${c}"/>`;
+    case 'cat':
+      return `<path d="M11.2 14.6L10.6 5.4L17.6 10Z" fill="${c}" ${OUTLINE}/><path d="M28.8 14.6L29.4 5.4L22.4 10Z" fill="${c}" ${OUTLINE}/><path d="M12.4 12.4L12.1 7.8L15.6 10.2Z" fill="${PINK}"/><path d="M27.6 12.4L27.9 7.8L24.4 10.2Z" fill="${PINK}"/>`;
+    case 'fox':
+      return `<path d="M10.4 15L9.4 4.4L17.4 9.6Z" fill="${c}" ${OUTLINE}/><path d="M29.6 15L30.6 4.4L22.6 9.6Z" fill="${c}" ${OUTLINE}/><path d="M11.8 12L11.4 7.4L15 9.8Z" fill="${INK}" fill-opacity="0.7"/><path d="M28.2 12L28.6 7.4L25 9.8Z" fill="${INK}" fill-opacity="0.7"/>`;
+    case 'bear':
+      return [12.2, 27.8].map((x) => `<circle cx="${x}" cy="10.6" r="3.6" fill="${c}" ${OUTLINE}/><circle cx="${x}" cy="10.6" r="1.8" fill="${SHADE}"/>`).join('');
+    case 'rabbit':
+      return [-1, 1].map((dir) => {
+        const ex = 20 + dir * 4.6;
+        return `<ellipse cx="${ex}" cy="7.6" rx="2.7" ry="6.2" transform="rotate(${dir * 8} ${ex} 7.6)" fill="${c}" ${OUTLINE}/><ellipse cx="${ex}" cy="7.8" rx="1.2" ry="4.2" transform="rotate(${dir * 8} ${ex} 7.8)" fill="${PINK}"/>`;
+      }).join('');
+    default:
+      return '';
+  }
+}
+
+/** The head itself, with whatever is part of the face (a muzzle, a nose, a screen). */
+function kindHead(t: AvatarTraits): string {
+  const c = t.color;
+  const nose = (y: number) => `<ellipse cx="20" cy="${y}" rx="1.6" ry="1.15" fill="${INK}"/>`;
+  const pinkNose = '<path d="M19 21.4H21L20 22.6Z" fill="#e0708a"/>';
+  const muzzle = (ry: number) => `<ellipse cx="20" cy="23.8" rx="${ry + 1.2}" ry="${ry}" fill="#ffffff" fill-opacity="0.6"/>`;
+  switch (t.kind) {
+    case 'robot':
+      return `<rect x="10.6" y="8.4" width="18.8" height="19.8" rx="4.6" fill="${c}" ${OUTLINE}/><path d="M14 11.4H26" stroke="${SHADE}" stroke-width="1.2" stroke-linecap="round"/><rect x="12.6" y="14.2" width="14.8" height="13" rx="3.2" fill="#ffffff" fill-opacity="0.62"/>`;
+    case 'alien':
+      return `<path d="M20 6.4C28.6 6.4 31.4 13 30.4 18.6C29.4 24.4 24.6 28.4 20 28.4S10.6 24.4 9.6 18.6C8.6 13 11.4 6.4 20 6.4Z" fill="${c}" ${OUTLINE}/>`;
+    case 'cat':
+      return `<ellipse cx="20" cy="18.6" rx="9.4" ry="8.8" fill="${c}" ${OUTLINE}/>${pinkNose}<path d="M9.4 21.2L13 21.8M9.6 23.8L13 23.2M30.6 21.2L27 21.8M30.4 23.8L27 23.2" stroke="${INK}" stroke-opacity="0.5" stroke-width="0.6" stroke-linecap="round"/>`;
+    case 'dog':
+      return (
+        `<ellipse cx="20" cy="18.4" rx="8.8" ry="9.4" fill="${c}" ${OUTLINE}/>` +
+        [[10.9, 10], [29.1, -10]].map(([x, r]) => `<ellipse cx="${x}" cy="16.6" rx="3" ry="6.2" transform="rotate(${r} ${x} 16.6)" fill="${c}"/><ellipse cx="${x}" cy="16.6" rx="3" ry="6.2" transform="rotate(${r} ${x} 16.6)" fill="${SHADE}"/>`).join('') +
+        muzzle(4) + nose(21.5)
+      );
+    case 'fox':
+      return `<path d="M20 8.4C26 8.4 30 12 30 17C30 22 25 28.4 20 28.4S10 22 10 17C10 12 14 8.4 20 8.4Z" fill="${c}" ${OUTLINE}/><path d="M10.6 19C13 21 16 22 20 22S27 21 29.4 19C28.6 24 24.4 28.4 20 28.4S11.4 24 10.6 19Z" fill="#ffffff" fill-opacity="0.8"/>${nose(22)}`;
+    case 'bear':
+      return `<circle cx="20" cy="18.6" r="9.6" fill="${c}" ${OUTLINE}/>${muzzle(3.6)}${nose(21.4)}`;
+    case 'rabbit':
+      return `<ellipse cx="20" cy="19" rx="9" ry="8.6" fill="${c}" ${OUTLINE}/>${muzzle(3.2)}${pinkNose}`;
+    default:
+      return '';
+  }
+}
+
+/** A beard sits under the mouth, so it is drawn before it. */
+function beardSvg(t: AvatarTraits): string {
+  if (t.kind !== 'human' || t.accessory !== 'beard') return '';
+  return `<path d="M11.6 19.6C12 26 15.6 28.4 20 28.4S28 26 28.4 19.6C26.8 22.4 25 22.2 23.8 22C22 21.6 18 21.6 16.2 22C15 22.2 13.2 22.4 11.6 19.6Z" fill="${t.hair_color}"/>`;
+}
+
 function hairBack(t: AvatarTraits): string {
+  if (t.kind !== 'human') return kindBack(t);
   const c = t.hair_color;
   switch (t.hair) {
     case 'long':
@@ -877,6 +972,7 @@ function hairBack(t: AvatarTraits): string {
 }
 
 function hairFront(t: AvatarTraits): string {
+  if (t.kind !== 'human') return '';
   const c = t.hair_color;
   switch (t.hair) {
     case 'short':
@@ -927,6 +1023,8 @@ function accessorySvg(t: AvatarTraits): string {
       return `<path d="M10.6 15.4C10.4 6.8 15 5.2 20 5.2S29.6 6.8 29.4 15.4Z" fill="#e5484d"/><path d="M19 14.2H32Q32.4 16.8 29.4 16.8H19Z" fill="#c23a40"/><circle cx="20" cy="5.4" r="1" fill="#c23a40"/>`;
     case 'earring':
       return `<circle cx="11.5" cy="23" r="1.05" fill="#f5c542" stroke="#c99a1a" stroke-width="0.4"/>`;
+    case 'mustache':
+      return `<path d="M15.4 22.7Q17.8 20.4 20 22.1Q22.2 20.4 24.6 22.7Q22.2 24 20 22.9Q17.8 24 15.4 22.7Z" fill="${t.kind === 'human' ? t.hair_color : INK}"/>`;
     default:
       return '';
   }
@@ -941,18 +1039,23 @@ function accessorySvg(t: AvatarTraits): string {
 export function renderAvatarSvg(traits: AvatarTraits): string {
   const t = normalizeAvatar(traits);
   const skinShade = '#00000022';
+  const human = t.kind === 'human';
+  const body = human ? t.skin : t.color;
   return (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40" role="img" aria-hidden="true">' +
     `<circle cx="20" cy="20" r="20" fill="${t.bg}"/>` +
     hairBack(t) +
     // Shoulders: the bottom of the disc, so nothing needs a clip.
     '<path d="M6.2 34.5C8 29.4 14 27.2 20 27.2S32 29.4 33.8 34.5A20 20 0 0 1 6.2 34.5Z" fill="#f4f5fa"/>' +
-    `<rect x="17" y="23.6" width="6" height="5" rx="2" fill="${t.skin}"/><rect x="17" y="26" width="6" height="2.6" fill="${skinShade}"/>` +
-    `<path d="M16.6 27.6L20 31L23.4 27.6Z" fill="${t.skin}"/>` +
-    `<circle cx="11.7" cy="19.6" r="1.7" fill="${t.skin}"/><circle cx="28.3" cy="19.6" r="1.7" fill="${t.skin}"/>` +
-    `<ellipse cx="20" cy="18.2" rx="8.6" ry="9.6" fill="${t.skin}"/>` +
+    `<rect x="17" y="23.6" width="6" height="5" rx="2" fill="${body}"/><rect x="17" y="26" width="6" height="2.6" fill="${skinShade}"/>` +
+    `<path d="M16.6 27.6L20 31L23.4 27.6Z" fill="${body}"/>` +
+    (human
+      ? `<circle cx="11.7" cy="19.6" r="1.7" fill="${t.skin}"/><circle cx="28.3" cy="19.6" r="1.7" fill="${t.skin}"/>` +
+        `<ellipse cx="20" cy="18.2" rx="8.6" ry="9.6" fill="${t.skin}"/>`
+      : kindHead(t)) +
     hairFront(t) +
-    '<circle cx="13.9" cy="22.4" r="1.7" fill="#ff7a90" fill-opacity="0.3"/><circle cx="26.1" cy="22.4" r="1.7" fill="#ff7a90" fill-opacity="0.3"/>' +
+    (t.kind === 'robot' ? '' : '<circle cx="13.9" cy="22.4" r="1.7" fill="#ff7a90" fill-opacity="0.3"/><circle cx="26.1" cy="22.4" r="1.7" fill="#ff7a90" fill-opacity="0.3"/>') +
+    beardSvg(t) +
     eyesSvg(t) +
     mouthSvg(t) +
     accessorySvg(t) +
@@ -963,28 +1066,37 @@ export function renderAvatarSvg(traits: AvatarTraits): string {
 /** Every combination of traits, for tests and for a preview sheet. */
 export function allAvatarCombos(): AvatarTraits[] {
   const out: AvatarTraits[] = [];
-  for (const hair of AVATAR_HAIR)
-    for (const eyes of AVATAR_EYES)
-      for (const mouth of AVATAR_MOUTH)
-        for (const accessory of AVATAR_ACCESSORY) out.push({ ...seededAvatar('combo'), hair, eyes, mouth, accessory });
+  for (const kind of AVATAR_KIND)
+    for (const hair of kind === 'human' ? AVATAR_HAIR : AVATAR_HAIR.slice(0, 1))
+      for (const eyes of AVATAR_EYES)
+        for (const mouth of AVATAR_MOUTH)
+          for (const accessory of AVATAR_ACCESSORY) {
+            if (kind !== 'human' && accessory === 'beard') continue;
+            out.push({ ...seededAvatar('combo'), kind, hair, eyes, mouth, accessory });
+          }
   return out;
 }
 
-/** Two faces read as the same person at tab size when hair, hair color and accessory all match. */
+/**
+ * Two faces read as the same one at tab size: the same kind, and for humans the same hair, hair color and
+ * accessory, for every other kind the same body color.
+ */
 export function facesTooClose(a: AvatarTraits, b: AvatarTraits): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind !== 'human') return a.color === b.color;
   return a.hair === b.hair && a.hair_color === b.hair_color && a.accessory === b.accessory;
 }
 
 /**
- * `face`, changed only as far as needed to stand apart from every face in `taken`: the hair, hair color,
- * accessory and background are swapped for seeded ones until none is too close. Unchanged when it already
+ * `face`, changed only as far as needed to stand apart from every face in `taken`: it keeps its kind, and
+ * the body color, hair, hair color, accessory and background are swapped for seeded ones until none is too close. Unchanged when it already
  * stands apart, or when no seeded pick does.
  */
 export function apartFrom(face: AvatarTraits, taken: AvatarTraits[], seed: string): AvatarTraits {
   if (!taken.some((t) => facesTooClose(face, t))) return face;
   for (let k = 1; k <= 40; k++) {
     const s = seededAvatar(seed + '#' + k);
-    const next = { ...face, hair: s.hair, hair_color: s.hair_color, accessory: s.accessory, bg: s.bg };
+    const next = fitKind({ ...face, color: s.color, hair: s.hair, hair_color: s.hair_color, accessory: s.accessory, bg: s.bg });
     if (!taken.some((t) => facesTooClose(next, t))) return next;
   }
   return face;
@@ -1006,12 +1118,14 @@ export async function pickAvatar(
   const prompt =
     `You are ${p.name}, an assistant whose area is: ${p.area || 'general work'}.\n` +
     (p.brief ? `Your brief: ${p.brief.slice(0, 600)}\n` : '') +
-    'Pick your own friendly cartoon face. Answer with one JSON object and nothing else, using only these values:\n' +
-    `{"bg": one of ${JSON.stringify(AVATAR_BG)}, "skin": one of ${JSON.stringify(AVATAR_SKIN)}, "hair_color": one of ${JSON.stringify(AVATAR_HAIR_COLOR)}, ` +
+    'Pick your own friendly cartoon face. You decide what you are: a person, a robot, an alien or an animal, whichever suits your name and your job best. ' +
+    'Answer with one JSON object and nothing else, using only these values:\n' +
+    `{"kind": one of ${JSON.stringify(AVATAR_KIND)}, "color": (your body color unless you are human) one of ${JSON.stringify(AVATAR_COLOR)}, "bg": one of ${JSON.stringify(AVATAR_BG)}, "skin": one of ${JSON.stringify(AVATAR_SKIN)}, "hair_color": one of ${JSON.stringify(AVATAR_HAIR_COLOR)}, ` +
     `"hair": one of ${JSON.stringify(AVATAR_HAIR)}, "eyes": one of ${JSON.stringify(AVATAR_EYES)}, "mouth": one of ${JSON.stringify(AVATAR_MOUTH)}, "accessory": one of ${JSON.stringify(AVATAR_ACCESSORY)}}\n` +
-    'Let the face suit your name and your job. Most faces wear no accessory.' +
+    'Skin, hair and a beard only show on a human. When you are human and your name reads as a man or a woman, or points at a known character, let the hair and any mustache or beard show it. ' +
+    'Most faces wear no accessory. Pick a background that contrasts with your body color.' +
     (taken.length
-      ? '\nThese faces belong to other assistants. Yours must be easy to tell apart from each of them at a glance (different hair, hair color, background or accessory):\n' +
+      ? '\nThese faces belong to other assistants. Yours must be easy to tell apart from each of them at a glance, so prefer a kind few of them have, and never share both kind and color with one:\n' +
         taken.slice(0, 12).map((t) => JSON.stringify(t)).join('\n')
       : '');
   let timer: ReturnType<typeof setTimeout> | undefined;
