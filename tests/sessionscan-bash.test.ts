@@ -18,6 +18,17 @@ describe('bashWrittenFiles: files a shell command writes or stages', () => {
     expect(bashWrittenFiles("python3 - <<'EOF'\np='apps/[id]/a.ts'\ns=open(p).read()\nopen(p,'w').write(s)\np='apps/[id]/b.ts'\nopen(p,'w').write(s)\nEOF", R).sort()).toEqual(['/repo/apps/[id]/a.ts', '/repo/apps/[id]/b.ts']);
     expect(bashWrittenFiles('git add .', R)).toEqual([]);
   });
+  it('paths built from a variable: python joins and shell variables set in the same command', () => {
+    // d + 'file' in a python heredoc, through a second variable or inline in open().
+    expect(bashWrittenFiles("python3 - <<'EOF'\nd='apps/[id]/Modal/'\np=d+'types.ts'\ns=open(p).read()\nopen(p,'w').write(s)\nopen(d + 'index.tsx', 'w').write(s)\nEOF", R).sort()).toEqual(['/repo/apps/[id]/Modal/index.tsx', '/repo/apps/[id]/Modal/types.ts']);
+    // An unknown part of the join is no signal.
+    expect(bashWrittenFiles("python3 - <<'EOF'\np=base+'types.ts'\nopen(p,'w').write('x')\nEOF", R)).toEqual([]);
+    // A shell variable assigned earlier in the command.
+    expect(bashWrittenFiles("D=apps/components/Field && mkdir -p $D && cat > $D/types.ts <<'EOF'\nexport type A = 1;\nEOF\ncat > ${D}/index.tsx <<'EOF'\nx\nEOF", R).sort()).toEqual(['/repo/apps/components/Field/index.tsx', '/repo/apps/components/Field/types.ts']);
+    // Set from a command substitution, or never set: still not a path.
+    expect(bashWrittenFiles('D=$(mktemp -d) && cat > $D/a.ts', R)).toEqual([]);
+    expect(bashWrittenFiles('cat > $OUT/a.ts', R)).toEqual([]);
+  });
   it('a leading cd moves the base', () => {
     expect(bashWrittenFiles('cd apps/client && git add src/x.ts', R)).toEqual(['/repo/apps/client/src/x.ts']);
   });

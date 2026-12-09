@@ -101,13 +101,31 @@ export function bashWrittenFiles(cmd: string, cwd: string): string[] {
     // A variable may be reassigned between writes (p = 'a' … write … p = 'b' … write),
     // so each write takes the variable's last assignment before it.
     const assigns = [...code.matchAll(/\b([A-Za-z_]\w*)\s*=\s*(['"])([^'"\n]+)\2/g)].map((m) => ({ name: m[1], val: m[3], at: m.index ?? 0 }));
+    const TERM = `(?:'[^'\\n]*'|"[^"\\n]*"|[A-Za-z_]\\w*)`;
+    const EXPR = `${TERM}(?:\\s*\\+\\s*${TERM})*`;
+    // A literal, a variable, or a `+` join of them (d + 'types.ts'); undefined when any part is unknown.
     const lit = (t: string, at: number) => {
-      if (/^['"]/.test(t)) return t.slice(1, -1);
-      let v: string | undefined;
-      for (const a of assigns) if (a.name === t && a.at < at) v = a.val;
-      return v;
+      let out = '';
+      for (const part of t.match(new RegExp(TERM, 'g')) ?? []) {
+        if (/^['"]/.test(part)) {
+          out += part.slice(1, -1);
+          continue;
+        }
+        let v: string | undefined;
+        for (const a of assigns) if (a.name === part && a.at < at) v = a.val;
+        if (v === undefined) return undefined;
+        out += v;
+      }
+      return out || undefined;
     };
-    for (const m of code.matchAll(/\bopen\(\s*('[^']+'|"[^"]+"|[A-Za-z_]\w*)\s*,\s*['"][wa]b?\+?['"]/g)) {
+    // Paths built by joining (d = 'dir/'; p = d + 'file.ts') become assignments too, in source order.
+    for (const m of code.matchAll(new RegExp(`\\b([A-Za-z_]\\w*)\\s*=\\s*(${TERM}(?:\\s*\\+\\s*${TERM})+)(?=\\s*(?:#|;|\\n|$))`, 'g'))) {
+      const at = m.index ?? 0;
+      const v = lit(m[2], at);
+      if (v) assigns.push({ name: m[1], val: v, at });
+      assigns.sort((a, b) => a.at - b.at);
+    }
+    for (const m of code.matchAll(new RegExp(`\\bopen\\(\\s*(${EXPR})\\s*,\\s*['"][wa]b?\\+?['"]`, 'g'))) {
       const v = lit(m[1], m.index ?? 0);
       if (v) add(v);
     }
@@ -118,7 +136,18 @@ export function bashWrittenFiles(cmd: string, cwd: string): string[] {
   };
   // Walk the command step by step so each `cd` moves the base for what follows it.
   // Join backslash-newline continuations first: `git add -- \⏎ "a" "b"` is one step.
-  for (const seg of shell.replace(/\\\n/g, ' ').split(/&&|\|\||;|\n/)) {
+  // Shell variables set earlier in the same command (D=apps/x && cat > $D/a.ts): a path
+  // through one is as literal as the assignment. Unknown variables still disqualify it.
+  const vars = new Map<string, string>();
+  for (const raw of shell.replace(/\\\n/g, ' ').split(/&&|\|\||;|\n/)) {
+    const asg = raw.match(/^\s*(?:export\s+)?([A-Za-z_]\w*)=("[^"]*"|'[^']*'|\S+)\s*$/);
+    if (asg) {
+      const v = clean(asg[2]);
+      if (v && !/[$`*?{}<>|&()]/.test(v)) vars.set(asg[1], v);
+      else vars.delete(asg[1]);
+      continue;
+    }
+    const seg = raw.replace(/\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/g, (m0, a: string | undefined, b: string | undefined) => vars.get(a ?? b ?? '') ?? m0);
     const cd = seg.match(/^\s*cd\s+("[^"]+"|'[^']+'|\S+)\s*$/);
     if (cd) {
       base = path.resolve(base, clean(cd[1]));
