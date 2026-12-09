@@ -14,6 +14,16 @@ export const PERSONAS_VIEW_CSS = String.raw`
   .tab.agtab.on { background:#2a3a3a; color:#bfe8dc; }
   .tab.agtab.on:hover { background:#324646; }
   #agents-section { display:none; padding:0 20px 24px; --ag-card:#161a24; --ag-line:#232634; --ag-ctl:#1b1f2a; --ag-ctl-line:#2b3040; --ag-text:#e6e6e6; --ag-text2:#c4ccdc; --ag-muted:#8b93a7; --ag-on:#26304a; --ag-accent:#6ea2ff; --ag-amber:#e8b04a; --ag-green:#56d364; --ag-red:#ff9a9e; }
+  .tab .agsugdot { display:inline-block; width:6px; height:6px; margin-left:6px; border-radius:50%; background:#e8b04a; vertical-align:middle; }
+  #agents-section .agsugs { margin-top:14px; display:flex; flex-direction:column; gap:8px; }
+  #agents-section .agsugs h3 { margin:0; font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--ag-muted); }
+  #agents-section .agsug { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:10px 14px; border:1px solid #4a4020; border-radius:10px; background:#1c1a12; }
+  #agents-section .agsug .m { flex:1 1 320px; min-width:0; }
+  #agents-section .agsug .t { color:var(--ag-text); font-size:13.5px; }
+  #agents-section .agsug .t span { color:var(--ag-muted); }
+  #agents-section .agsug .w { color:var(--ag-text2); font-size:13px; margin-top:2px; }
+  #agents-section .agsug .d { color:var(--ag-muted); font-size:12px; margin-top:2px; }
+  #agents-section .agsug .bs { display:flex; gap:6px; flex:none; }
   .ag-face { display:inline-block; flex:none; width:36px; height:36px; border-radius:50%; overflow:hidden; line-height:0; background:#1b1f2a; }
   .ag-face svg { display:block; width:100%; height:100%; }
   .ag-face.rs { width:20px; height:20px; margin-top:-1px; }
@@ -108,13 +118,14 @@ export const PERSONAS_VIEW_CSS = String.raw`
   .ag-modal .agface .m { flex:1; min-width:0; }
   .ag-modal .agface .m b { display:block; font-weight:600; color:#e6e6e6; }
   .ag-modal .agface .m span { font-size:12.5px; color:#8b93a7; }
+  .ag-modal .agnote { font-size:12.5px; color:#c4ccdc; padding:8px 12px; border:1px solid #4a4020; border-radius:8px; background:#1c1a12; }
   .ag-modal .agerr { color:#ff9a9e; font-size:12.5px; min-height:16px; }
   .ag-modal .agbts { display:flex; justify-content:flex-end; gap:10px; }
 `;
 
 export const PERSONAS_VIEW_HTML = `
 <section id="agents-section" aria-label="Agents">
-  <div class="agtop"><h2>Agents</h2><span id="ag-shelfctl"></span><button type="button" class="agbtn pri" data-ag="new">+ New agent</button></div>
+  <div class="agtop"><h2>Agents</h2><span id="ag-shelfctl"></span><button type="button" class="agbtn" id="ag-look" data-ag="suglook" title="Loom reads your recent chats and your agents, and says if a new agent or a split would help">Look for suggestions</button><button type="button" class="agbtn pri" data-ag="new">+ New agent</button></div>
   <div id="ag-body"><div class="aghint">Loading.</div></div>
 </section>
 <div id="ag-form" class="loverlay" hidden></div>
@@ -169,6 +180,16 @@ function agDecisionLine(info,titleOf,hasOther){if(!info)return null;var d=info.d
   if(d.decision==='resume'||d.decision==='relay')return {pre:link?'Continued from ':d.decision==='relay'?'Sent into this running chat.':'Continued this chat.',link:link,post:link?'.'+why:why,btn:'Start new instead'};
   return {pre:'New chat.'+why,link:null,post:'',btn:hasOther?'Continue the previous chat instead':''};}
 function agDecisionWhat(kind){return kind==='resume'?{t:'Resumed',c:'#6ea2ff'}:kind==='relay'?{t:'Sent to a running chat',c:'#6ea2ff'}:kind==='handoff'?{t:'New chat, with handoff',c:'#e8b04a'}:{t:'New chat',c:'#56d364'};}
+function agPlural(n,one,many){return n+' '+(n===1?one:many);}
+// The toast after "Look for suggestions": j is the run route's answer.
+function agSugToast(j){if(!j||!j.ok)return 'Could not look for suggestions';if(j.added>0)return agPlural(j.added,'new suggestion','new suggestions');
+  if(j.skipped==='open')return 'Three suggestions are already waiting. Use or dismiss one first.';return 'Nothing to suggest right now';}
+function agSugBased(s){return 'Based on '+agPlural(((s.payload||{}).chats||[]).length,'chat','chats');}
+function agSugMoves(s){var n=((s.payload||{}).move||[]).length;return n?'Moves '+agPlural(n,'memory line','memory lines'):'';}
+// What the New agent form starts with for a suggestion. note is the line above the buttons for a split.
+function agSugPrefill(s){var p=s.payload||{},split=s.kind==='split',b=split?(p.new||{}):p;
+  var note=split?s.agent_name+' keeps: '+((p.keep||{}).area||'its area')+'. '+(agSugMoves(s)||'No memory lines move')+' to the new agent. Its chats stay with '+s.agent_name+'.':'';
+  return {name:b.name||'',handle:b.handle||'',area:b.area||'',brief:b.brief||'',note:note,split:split};}
 function agMemFrom(m,titleOf,relFn){var when=m.created_at?' · '+relFn(m.created_at):'';
   if(m.source==='user')return 'From you'+when;if(m.source==='review')return 'From the nightly review'+when;
   var t=m.source_session_id?titleOf(m.source_session_id):'';return (t?'From '+t:'From a chat')+when;}
@@ -176,7 +197,7 @@ function agMemFrom(m,titleOf,relFn){var when=m.created_at?' · '+relFn(m.created
 
 // The page script proper. Kept apart from PERSONAS_PURE_JS so the pure part can be evaluated alone in tests.
 const PERSONAS_PAGE_JS = String.raw`
-var AG={list:[],loaded:false,at:0,busy:false,err:'',sel:'',confirmDel:false,memAdd:false,memEdit:0,form:null,pick:{open:false,ta:null,items:[],sel:0}};
+var AG={list:[],sugs:[],looking:false,loaded:false,at:0,busy:false,err:'',sel:'',confirmDel:false,memAdd:false,memEdit:0,form:null,pick:{open:false,ta:null,items:[],sel:0}};
 function agFace(svg,cls){return '<span class="ag-face '+(cls||'')+'" aria-hidden="true">'+(svg||'')+'</span>';}
 function agPersonaById(id){return (DATA.personas||[]).find(function(p){return p.id===id;})||null;}
 function agInfo(c){return (DATA.persona_chats||{})[c.agent+':'+c.session_id]||null;}
@@ -212,12 +233,22 @@ function agSetShelf(state){var was=DATA.agents_shelf;DATA.agents_shelf=state;ren
   postJ('/api/personas/shelf',{state:state}).then(function(j){if(!j.ok)throw new Error(j.detail||'failed');}).catch(function(){DATA.agents_shelf=was;renderAgentShelf();if(tab==='agents')renderAgents();toast('Could not change the shelf','#8a2b2e');});}
 // ---- the Agents tab ----
 function agLoad(force){if(AG.busy)return;if(!force&&Date.now()-AG.at<5000)return;AG.busy=true;
-  fetch('/api/personas').then(function(r){return r.json();}).then(function(j){AG.busy=false;AG.at=Date.now();if(!j||!j.ok){AG.err='could not load';}else{AG.err='';AG.list=j.personas||[];AG.loaded=true;if(!AG.list.some(function(p){return p.id===AG.sel;}))AG.sel=AG.list[0]?AG.list[0].id:'';}if(tab==='agents')renderAgents();})
+  fetch('/api/personas').then(function(r){return r.json();}).then(function(j){AG.busy=false;AG.at=Date.now();if(!j||!j.ok){AG.err='could not load';}else{AG.err='';AG.list=j.personas||[];AG.sugs=j.suggestions||[];AG.loaded=true;if(!AG.list.some(function(p){return p.id===AG.sel;}))AG.sel=AG.list[0]?AG.list[0].id:'';}if(tab==='agents')renderAgents();})
   .catch(function(){AG.busy=false;AG.err='Loom server not reachable';if(tab==='agents')renderAgents();});}
 function agAfter(){agLoad(true);if(typeof refresh==='function')refresh();}
 function agBusyEdit(){return !!(AG.form||AG.memAdd||AG.memEdit||AG.confirmDel);}
 function agListHtml(){return AG.list.map(function(p){var n=(p.chats||[]).length,m=(p.memory||[]).length;
   return '<button type="button" class="agli'+(p.id===AG.sel?' sel':'')+'" data-ag="pick" data-id="'+esc(p.id)+'"><span class="ag-fdot">'+agFace(p.avatar_svg,'md')+agShelfDot(p.state)+'</span><span class="m"><b>'+esc(p.name)+' <span>@'+esc(p.handle)+'</span></b><span class="s">'+esc(p.area)+'</span><span class="s">'+n+' chat'+(n===1?'':'s')+' · '+m+' memory line'+(m===1?'':'s')+' · '+agStateLabel(p.state)+'</span></span></button>';}).join('');}
+// ---- suggestions: Loom noticed something and asks; nothing changes until you press the button ----
+function agSugById(id){return AG.sugs.find(function(x){return x.id===id;})||null;}
+function agSugDrop(id){AG.sugs=AG.sugs.filter(function(x){return x.id!==id;});DATA.agent_suggestions=(DATA.agent_suggestions||[]).filter(function(x){return x.id!==id;});renderTabs();}
+function agSugCard(s){var p=s.payload||{},who,more;
+  if(s.kind==='split'){var n=p.new||{},mv=agSugMoves(s);
+    who='Split <b>'+esc(s.agent_name)+'</b>: keep '+esc((p.keep||{}).area||'its area')+', new <b>'+esc(n.name)+'</b> <span>@'+esc(n.handle)+' for '+esc(n.area)+'</span>';more=mv;}
+  else{who='New agent: <b>'+esc(p.name)+'</b> <span>@'+esc(p.handle)+' · '+esc(p.area)+'</span>';more=agSugBased(s);}
+  return '<div class="agsug"><div class="m"><div class="t">'+who+'</div>'+(s.why?'<div class="w">'+esc(s.why)+'</div>':'')+(more?'<div class="d">'+esc(more)+'</div>':'')+'</div>'+
+    '<div class="bs"><button type="button" class="agbtn pri" data-ag="sugyes" data-id="'+s.id+'">'+(s.kind==='split'?'Split':'Create')+'</button><button type="button" class="agbtn" data-ag="sugno" data-id="'+s.id+'">Dismiss</button></div></div>';}
+function agSugHtml(){if(!AG.sugs.length)return '';return '<div class="agsugs"><h3>Suggestions</h3>'+AG.sugs.map(agSugCard).join('')+'</div>';}
 function agChatRow(p,c){var run=c.state!=='not_running',ch=chatAny(c.agent,c.session_id);
   var meta=(run?(c.state==='working'?'Running now, working':'Running now, your turn'):'Not running')+(c.last_active_at?' · '+rel(c.last_active_at):'')+(c.origin==='handoff'?' · started with a handoff':'');
   return '<div class="agrow"><div class="m"><div class="t">'+esc(c.title||'Untitled')+'</div><div class="d">'+esc(meta)+'</div></div><div class="bs"><button type="button" class="agbtn sm" data-ag="chat" data-sid="'+esc(c.session_id)+'" data-agent="'+esc(c.agent)+'" data-run="'+(run?'1':'')+'"'+(ch||run?'':' disabled title="This chat is not on the board"')+'>'+(run?'Open':'Resume')+'</button></div></div>';}
@@ -241,23 +272,26 @@ function agShelfCtl(){var el=$('#ag-shelfctl');if(!el)return;var h=DATA.agents_s
 function renderAgents(){agLoad(false);var b=$('#ag-body');if(!b)return;agShelfCtl();
   if(!AG.loaded){b.innerHTML='<div class="aghint">'+esc(AG.err||'Loading.')+'</div>';b.dataset.html='';return;}
   var html;
-  if(!AG.list.length)html='<div class="agcard" style="margin-top:14px"><div class="agempty">No agents yet. An agent is a named, long-lived helper that owns an area of work: a brief, a memory of lessons, a face, and its own list of chats. Write @name in any message box to reach it.</div></div>';
+  if(!AG.list.length)html=agSugHtml()+'<div class="agcard" style="margin-top:14px"><div class="agempty">No agents yet. An agent is a named, long-lived helper that owns an area of work: a brief, a memory of lessons, a face, and its own list of chats. Write @name in any message box to reach it.</div></div>';
   else{var p=AG.list.find(function(x){return x.id===AG.sel;})||AG.list[0];
-    html='<div class="agwrap"><div class="aglist"><div class="aghint" style="padding-top:0">An agent that is not running costs nothing. It is only its brief, its memory and its list of chats.</div>'+agListHtml()+'</div><div class="agdetail">'+agDetailHtml(p)+'</div></div>';}
+    html=agSugHtml()+'<div class="agwrap"><div class="aglist"><div class="aghint" style="padding-top:0">An agent that is not running costs nothing. It is only its brief, its memory and its list of chats.</div>'+agListHtml()+'</div><div class="agdetail">'+agDetailHtml(p)+'</div></div>';}
   if(b.dataset.html!==html){b.dataset.html=html;b.innerHTML=html;}}
 // ---- writes ----
 function agPost(url,body,okMsg){return postJ(url,body).then(function(j){if(!j.ok){toast(j.detail||j.error||'failed','#8a2b2e');return j;}if(okMsg)toast(okMsg);agAfter();return j;}).catch(function(){toast('Loom server not reachable','#8a2b2e');return {ok:false};});}
 function agSelected(){return AG.list.find(function(x){return x.id===AG.sel;})||null;}
 // ---- New / Edit form ----
-function agFormOpen(p){AG.form={id:p?p.id:'',busy:false,touched:!!p,svg:p?p.avatar_svg:''};var el=$('#ag-form');
+function agFormBtn(f){return f.id?'Save':f.split?'Split':'Create agent';}
+function agFormOpen(p,sug){var pre=sug?agSugPrefill(sug):null,par=sug&&sug.kind==='split'?AG.list.find(function(x){return x.id===(sug.payload||{}).agent_id;}):null;
+  AG.form={id:p?p.id:'',busy:false,touched:!!p||!!sug,svg:p?p.avatar_svg:'',sug:sug?sug.id:0,split:!!(pre&&pre.split)};var el=$('#ag-form');
+  var v=p?{name:p.name,handle:'@'+p.handle,area:p.area,brief:p.brief,dir:p.project_dir}:pre?{name:pre.name,handle:'@'+pre.handle,area:pre.area,brief:pre.brief,dir:par?par.project_dir:''}:{name:'',handle:'',area:'',brief:'',dir:''};
   var dirs=composerProjects().map(function(d){return '<option value="'+esc(d)+'"></option>';}).join('');
-  el.innerHTML='<div class="ag-modal" role="dialog" aria-modal="true" aria-label="'+(p?'Edit agent':'New agent')+'"><h2>'+(p?'Edit '+esc(p.name):'New agent')+'</h2>'+
-    '<div class="agr"><div class="agf"><label for="ag-f-name">Name</label><input id="ag-f-name" maxlength="40" value="'+esc(p?p.name:'')+'" placeholder="Kit"/></div><div class="agf"><label for="ag-f-handle">Handle</label><input id="ag-f-handle" maxlength="20" value="'+esc(p?'@'+p.handle:'')+'" placeholder="@kit"'+(p?' disabled':'')+'/><span class="h">'+(p?'A handle does not change.':'One word, letters and digits. You write it as @handle.')+'</span></div></div>'+
-    '<div class="agf"><label for="ag-f-area">What it owns</label><input id="ag-f-area" maxlength="120" value="'+esc(p?p.area:'')+'" placeholder="Releases and CI"/></div>'+
-    '<div class="agf"><label for="ag-f-brief">Brief: how it should work</label><textarea id="ag-f-brief" style="min-height:96px" placeholder="You own releases and CI for acme/web. When a release goes red, find the cause before retrying.">'+esc(p?p.brief:'')+'</textarea></div>'+
-    '<div class="agf"><label for="ag-f-dir">Where its chats start</label><input id="ag-f-dir" list="ag-f-dirs" value="'+esc(p?p.project_dir:'')+'" placeholder="/path/to/acme-web"/><datalist id="ag-f-dirs">'+dirs+'</datalist></div>'+
+  el.innerHTML='<div class="ag-modal" role="dialog" aria-modal="true" aria-label="'+(p?'Edit agent':'New agent')+'"><h2>'+(p?'Edit '+esc(p.name):pre&&pre.split?'Split '+esc(sug.agent_name):'New agent')+'</h2>'+(pre&&pre.note?'<div class="agnote">'+esc(pre.note)+'</div>':'')+
+    '<div class="agr"><div class="agf"><label for="ag-f-name">Name</label><input id="ag-f-name" maxlength="40" value="'+esc(v.name)+'" placeholder="Kit"/></div><div class="agf"><label for="ag-f-handle">Handle</label><input id="ag-f-handle" maxlength="20" value="'+esc(v.handle)+'" placeholder="@kit"'+(p?' disabled':'')+'/><span class="h">'+(p?'A handle does not change.':'One word, letters and digits. You write it as @handle.')+'</span></div></div>'+
+    '<div class="agf"><label for="ag-f-area">What it owns</label><input id="ag-f-area" maxlength="120" value="'+esc(v.area)+'" placeholder="Releases and CI"/></div>'+
+    '<div class="agf"><label for="ag-f-brief">Brief: how it should work</label><textarea id="ag-f-brief" style="min-height:96px" placeholder="You own releases and CI for acme/web. When a release goes red, find the cause before retrying.">'+esc(v.brief)+'</textarea></div>'+
+    '<div class="agf"><label for="ag-f-dir">Where its chats start</label><input id="ag-f-dir" list="ag-f-dirs" value="'+esc(v.dir)+'" placeholder="/path/to/acme-web"/><datalist id="ag-f-dirs">'+dirs+'</datalist></div>'+
     '<div class="agface" id="ag-f-face">'+agFormFace()+'</div><div class="agerr" id="ag-f-err" role="alert"></div>'+
-    '<div class="agbts"><button type="button" class="agbtn" data-ag="formcancel">Cancel</button><button type="button" class="agbtn pri" id="ag-f-save" data-ag="formsave">'+(p?'Save':'Create agent')+'</button></div></div>';
+    '<div class="agbts"><button type="button" class="agbtn" data-ag="formcancel">Cancel</button><button type="button" class="agbtn pri" id="ag-f-save" data-ag="formsave">'+agFormBtn(AG.form)+'</button></div></div>';
   el.hidden=false;setTimeout(function(){var i=$('#ag-f-name');if(i)i.focus();},0);}
 function agFormFace(){var f=AG.form,p=f&&f.id?AG.list.find(function(x){return x.id===f.id;}):null;
   if(!f.id)return '<span class="ag-face md" aria-hidden="true"></span><div class="m"><b>The agent picks its own face</b><span>It reads its brief and chooses its look when you create it. You can ask it to try again afterwards.</span></div>';
@@ -268,11 +302,14 @@ function agFormSave(){var f=AG.form;if(!f||f.busy)return;var name=agFormVal('ag-
   var handle=agFormVal('ag-f-handle').trim();if(handle.charAt(0)==='@')handle=handle.slice(1);handle=handle.toLowerCase();var err=$('#ag-f-err'),btn=$('#ag-f-save');
   if(!name){err.textContent='Give it a name.';return;}
   if(!f.id&&!agHandleOk(handle)){err.textContent='A handle is one word of 2 to 20 letters and digits, starting with a letter, and not new or continue.';return;}
-  f.busy=true;btn.disabled=true;btn.textContent=f.id?'Saving':'Creating';err.textContent='';
-  var req=f.id?postJ('/api/personas/update',{id:f.id,name:name,area:area,brief:brief,project_dir:dir}):postJ('/api/personas/create',{name:name,handle:handle,area:area,brief:brief,project_dir:dir});
-  req.then(function(j){f.busy=false;btn.disabled=false;btn.textContent=f.id?'Save':'Create agent';if(!j.ok){err.textContent=j.detail||j.error||'could not save';return;}
-    var made=j.persona&&j.persona.id;agFormClose();if(made)AG.sel=made;toast(f.id?'Saved':name+' is ready');agAfter();if(!f.id&&made&&tab!=='agents')agOpenTab(made);})
-  .catch(function(){f.busy=false;btn.disabled=false;btn.textContent=f.id?'Save':'Create agent';err.textContent='Loom server not reachable';});}
+  f.busy=true;btn.disabled=true;btn.textContent=f.id?'Saving':f.split?'Splitting':'Creating';err.textContent='';
+  var body={name:name,area:area,brief:brief,project_dir:dir},req;
+  if(f.id){body.id=f.id;req=postJ('/api/personas/update',body);}
+  else if(f.sug){body.id=f.sug;body.handle=handle;req=postJ('/api/personas/suggest/accept',body);}
+  else{body.handle=handle;req=postJ('/api/personas/create',body);}
+  req.then(function(j){f.busy=false;btn.disabled=false;btn.textContent=agFormBtn(f);if(!j.ok){err.textContent=j.detail||j.error||'could not save';return;}
+    var made=j.persona&&j.persona.id;agFormClose();if(made)AG.sel=made;if(f.sug)agSugDrop(f.sug);toast(f.id?'Saved':f.split?name+' is ready. '+agPlural(j.moved||0,'memory line moved','memory lines moved'):name+' is ready');agAfter();if(!f.id&&made&&tab!=='agents')agOpenTab(made);})
+  .catch(function(){f.busy=false;btn.disabled=false;btn.textContent=agFormBtn(f);err.textContent='Loom server not reachable';});}
 function agFormTry(){var f=AG.form;if(!f||!f.id)return;var b=$('#ag-f-try');if(b)b.disabled=true;
   postJ('/api/personas/avatar',{id:f.id}).then(function(j){if(AG.form!==f)return;if(j.ok){f.svg=j.avatar_svg;$('#ag-f-face').innerHTML=agFormFace();agAfter();}else{$('#ag-f-err').textContent=j.detail||'could not redraw';if(b)b.disabled=false;}}).catch(function(){if(b)b.disabled=false;});}
 // ---- sending a message that starts with @name ----
@@ -313,6 +350,11 @@ document.addEventListener('focusout',function(e){if(AG.pick.open&&e.target===AG.
 document.addEventListener('click',function(e){var bt=e.target.closest&&e.target.closest('[data-ag]');if(!bt)return;var a=bt.dataset.ag,id=bt.dataset.id,p=agSelected();
   if(a==='pick'){AG.sel=id;AG.confirmDel=false;AG.memAdd=false;AG.memEdit=0;renderAgents();return;}
   if(a==='new'){agFormOpen(null);return;}
+  if(a==='sugyes'){var sg=agSugById(+id);if(sg)agFormOpen(null,sg);return;}
+  if(a==='sugno'){bt.disabled=true;postJ('/api/personas/suggest/dismiss',{id:+id}).then(function(j){if(!j.ok){bt.disabled=false;toast(j.detail||j.error||'could not dismiss','#8a2b2e');return;}agSugDrop(+id);renderAgents();agAfter();}).catch(function(){bt.disabled=false;toast('Loom server not reachable','#8a2b2e');});return;}
+  if(a==='suglook'){if(AG.looking)return;AG.looking=true;bt.disabled=true;bt.textContent='Looking, up to two minutes';
+    postJ('/api/personas/suggest/run',{}).then(function(j){toast(agSugToast(j),j&&j.ok?undefined:'#8a2b2e');}).catch(function(){toast('Loom server not reachable','#8a2b2e');})
+    .then(function(){AG.looking=false;var b=$('#ag-look');if(b){b.disabled=false;b.textContent='Look for suggestions';}agAfter();});return;}
   if(a==='edit'){var q=AG.list.find(function(x){return x.id===id;});if(q)agFormOpen(q);return;}
   if(a==='formcancel'){agFormClose();return;}
   if(a==='formsave'){agFormSave();return;}

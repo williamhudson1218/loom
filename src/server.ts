@@ -44,6 +44,7 @@ import { allTestLinks } from './testlinks.ts';
 import { handleCliPath, setChatEventListener, setCliDeps, tickPendingLinks, tmuxDeliver, tmuxNamedPanes } from './routes/cli.ts';
 import { getPersonaDeps, sendPersonaText, setPersonaDeps, shelfState } from './routes/personas.ts';
 import { boardPersonas, memoryTick, transcriptTail } from './personas.ts';
+import { suggestTick, suggestionViews } from './personasuggest.ts';
 import { firstPaint } from './routes/wizard.ts';
 import { connectionsSafe } from './connections.ts';
 import { slackFeatureOn, slackMode, slackOffDetail, SLACK_OFF } from './slackmode.ts';
@@ -1663,12 +1664,12 @@ function personasForBoard(views: ChatView[], live: Record<string, LiveLoc>) {
   try {
     const db = openDb();
     try {
-      return { ...boardPersonas(db, views, live), agents_shelf: shelfState(db) };
+      return { ...boardPersonas(db, views, live), agents_shelf: shelfState(db), agent_suggestions: suggestionViews(db) };
     } finally {
       db.close();
     }
   } catch {
-    return { personas: [], persona_chats: {}, agents_shelf: 'open' as const };
+    return { personas: [], persona_chats: {}, agents_shelf: 'open' as const, agent_suggestions: [] };
   }
 }
 
@@ -2958,6 +2959,17 @@ export function startGhTicks(): void {
     }
   }, (e) => console.error('[loom] agent memory tick failed:', (e as Error).message));
   setInterval(() => void personaMemory(), 5 * 60_000).unref?.();
+  // Once a day, after 03:00: look for a new agent worth having, or an agent worth splitting (src/personasuggest.ts).
+  const personaSuggest = guardTick(async () => {
+    const d = getPersonaDeps();
+    const db = d.openDb();
+    try {
+      await suggestTick(db, { runner: d.runner, now: d.now, chats: () => d.views() });
+    } finally {
+      db.close();
+    }
+  }, (e) => console.error('[loom] agent suggestions tick failed:', (e as Error).message));
+  setInterval(() => void personaSuggest(), 5 * 60_000).unref?.();
   // Watchers that need you: one notification on the way in (src/watchers/attention.ts).
   setInterval(watcherAttentionTick, 15_000).unref?.();
   // The plugin's event files (drafts, claims, stages, ship labels): on change and every 2 s.

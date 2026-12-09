@@ -3,7 +3,7 @@ import { renderDashboard } from '../src/dashboard.ts';
 import { PERSONAS_PURE_JS, PERSONAS_VIEW_CSS, PERSONAS_VIEW_HTML, PERSONAS_VIEW_JS } from '../src/personasview.ts';
 
 const api = new Function(
-  `${PERSONAS_PURE_JS}; return {agStateLabel,agHandleFrom,agHandleOk,agParseAt,agKindOf,agPickQuery,agPickApply,agPickerItems,agRunning,agHasOther,agDecisionLine,agDecisionWhat,agMemFrom};`,
+  `${PERSONAS_PURE_JS}; return {agStateLabel,agHandleFrom,agHandleOk,agParseAt,agKindOf,agPickQuery,agPickApply,agPickerItems,agRunning,agHasOther,agDecisionLine,agDecisionWhat,agMemFrom,agPlural,agSugToast,agSugBased,agSugMoves,agSugPrefill};`,
 )() as Record<string, (...a: any[]) => any>;
 
 const personas = [
@@ -117,6 +117,48 @@ describe('agent chats and memory', () => {
     expect(api.agStateLabel('your_turn')).toBe('Your turn');
     expect(api.agStateLabel('asleep')).toBe('Asleep');
     expect(api.agDecisionWhat('handoff').t).toBe('New chat, with handoff');
+  });
+});
+
+describe('suggestions', () => {
+  const split = { id: 2, kind: 'split', agent_name: 'Mario', payload: { agent_id: 'p1', keep: { area: 'Releases' }, new: { name: 'Ci', handle: 'ci', area: 'CI health', brief: 'Keep it green.' }, move: [1, 2, 3] } };
+  const fresh = { id: 1, kind: 'new', payload: { name: 'Lex', handle: 'lex', area: 'Contracts', brief: 'B', chats: ['a'] } };
+  it('words the toast after looking', () => {
+    expect(api.agSugToast({ ok: true, added: 2 })).toBe('2 new suggestions');
+    expect(api.agSugToast({ ok: true, added: 1 })).toBe('1 new suggestion');
+    expect(api.agSugToast({ ok: true, added: 0, skipped: '' })).toBe('Nothing to suggest right now');
+    expect(api.agSugToast({ ok: true, added: 0, skipped: 'little' })).toBe('Nothing to suggest right now');
+    expect(api.agSugToast({ ok: true, added: 0, skipped: 'open' })).toContain('already waiting');
+    expect(api.agSugToast({ ok: false })).toBe('Could not look for suggestions');
+    expect(api.agSugToast(null)).toBe('Could not look for suggestions');
+  });
+  it('counts the chats and memory lines a card is based on', () => {
+    expect(api.agSugBased(fresh)).toBe('Based on 1 chat');
+    expect(api.agSugBased({ payload: { chats: ['a', 'b'] } })).toBe('Based on 2 chats');
+    expect(api.agSugMoves(split)).toBe('Moves 3 memory lines');
+    expect(api.agSugMoves({ payload: { move: [1] } })).toBe('Moves 1 memory line');
+    expect(api.agSugMoves({ payload: { move: [] } })).toBe('');
+    expect(api.agPlural(0, 'chat', 'chats')).toBe('0 chats');
+  });
+  it('prefills the New agent form from a suggestion', () => {
+    expect(api.agSugPrefill(fresh)).toEqual({ name: 'Lex', handle: 'lex', area: 'Contracts', brief: 'B', note: '', split: false });
+    const p = api.agSugPrefill(split);
+    expect(p).toMatchObject({ name: 'Ci', handle: 'ci', area: 'CI health', brief: 'Keep it green.', split: true });
+    expect(p.note).toBe('Mario keeps: Releases. Moves 3 memory lines to the new agent. Its chats stay with Mario.');
+  });
+  it('is wired into the Agents tab: a block above the list, a look button, a form that posts to accept, a dot on the tab', () => {
+    expect(PERSONAS_VIEW_HTML).toContain('data-ag="suglook"');
+    expect(PERSONAS_VIEW_HTML).toContain('Look for suggestions');
+    for (const bit of ['Suggestions', '/api/personas/suggest/run', '/api/personas/suggest/dismiss', '/api/personas/suggest/accept', 'data-ag="sugyes"', 'data-ag="sugno"', 'Dismiss']) expect(PERSONAS_VIEW_JS).toContain(bit);
+    expect(PERSONAS_VIEW_CSS).toContain('.agsugdot');
+    const html = renderDashboard([], Date.now(), {}, 'claude', [], [], 'tok');
+    expect(html).toContain('agsugdot');
+    expect(html).toContain('DATA.agent_suggestions=d.agent_suggestions');
+  });
+  it('never says persona to the user', () => {
+    const visible = PERSONAS_VIEW_HTML + (PERSONAS_VIEW_JS.match(/'[^']*'/g) ?? []).join(' ');
+    expect(visible.toLowerCase()).not.toContain('persona ');
+    expect(visible).not.toMatch(/[Pp]ersona\b(?!s?\/)/);
   });
 });
 

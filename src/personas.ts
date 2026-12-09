@@ -62,6 +62,17 @@ CREATE TABLE IF NOT EXISTS persona_decisions (
   from_session_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS persona_decisions_persona_idx ON persona_decisions(persona_id, id);
+CREATE TABLE IF NOT EXISTS persona_suggestions (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind       TEXT NOT NULL,
+  key        TEXT NOT NULL,
+  payload    TEXT NOT NULL,
+  why        TEXT NOT NULL DEFAULT '',
+  status     TEXT NOT NULL DEFAULT 'open',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS persona_suggestions_key_idx ON persona_suggestions(key, status);
 `;
 
 export const MEMORY_CAP = 150;
@@ -242,12 +253,13 @@ export function setAvatar(db: Database.Database, id: string, avatar: AvatarTrait
   return db.prepare(`UPDATE personas SET avatar = ?, updated_at = ? WHERE id = ?`).run(JSON.stringify(normalizeAvatar(avatar, seededAvatar(id))), now, id).changes > 0;
 }
 
-/** Removes the agent, its memory, its decisions and its chat links. The chats themselves are ordinary chats again. */
+/** Removes the agent, its memory, its decisions, its chat links and any open suggestion to split it. The chats themselves are ordinary chats again. */
 export function deletePersona(db: Database.Database, id: string): boolean {
   const tx = db.transaction(() => {
     db.prepare(`DELETE FROM persona_memory WHERE persona_id = ?`).run(id);
     db.prepare(`DELETE FROM persona_decisions WHERE persona_id = ?`).run(id);
     db.prepare(`DELETE FROM persona_chats WHERE persona_id = ?`).run(id);
+    db.prepare(`DELETE FROM persona_suggestions WHERE status = 'open' AND key = ?`).run('split:' + id);
     return db.prepare(`DELETE FROM personas WHERE id = ?`).run(id).changes > 0;
   });
   return tx();
@@ -1279,7 +1291,7 @@ export function transcriptTail(jsonlPath: string, cap: number = SWEEP_TAIL_MAX):
 }
 
 /** The first balanced JSON object in model output, or null. Prose around it and code fences are fine. */
-function firstJsonObject(out: string): Record<string, unknown> | null {
+export function firstJsonObject(out: string): Record<string, unknown> | null {
   const start = out.indexOf('{');
   if (start < 0) return null;
   let depth = 0;

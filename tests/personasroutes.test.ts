@@ -82,7 +82,7 @@ const create = (t: Record<string, RouteDef>, over: Record<string, unknown> = {})
 describe('route table', () => {
   it('every agent route is in the guarded table with the right kind', () => {
     const mine = makePersonaRoutes();
-    expect(mine).toHaveLength(14);
+    expect(mine).toHaveLength(17);
     for (const r of mine) expect(ROUTES.find((x) => x.method === r.method && x.path === r.path), `${r.method} ${r.path}`).toBeTruthy();
     const kind = (p: string) => mine.find((r) => r.path === p)!.kind;
     expect(kind('/api/personas')).toBe('read');

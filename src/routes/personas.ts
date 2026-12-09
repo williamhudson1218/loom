@@ -16,6 +16,7 @@ import {
   listPersonas, logDecision, parseAtMessage, updatePersona, personaChats, personaViews, pickAvatar, drawAvatar, faceLabel, recordPersonaChat, renderAvatarSvg, setAvatar,
   writeSystemPrompt, checkHandle, type ChatLite, type DecisionInput, type LiveLite, type Persona, type RouteChat,
 } from '../personas.ts';
+import { acceptSuggestion, dismissSuggestion, getSuggestion, resolveNewAgent, suggestRun, suggestionViews } from '../personasuggest.ts';
 import type { NamedPane } from './cli.ts';
 import type { RouteCtx, RouteDef } from './index.ts';
 
@@ -32,6 +33,9 @@ import type { RouteCtx, RouteDef } from './index.ts';
 //   POST /api/personas/send     {text, focus?}           {decision, detail}
 //   POST /api/personas/switch   {session_id}             {decision, detail}  (redo that chat's decision the other way)
 //   POST /api/personas/shelf    {state}                  open | collapsed | hidden
+//   POST /api/personas/suggest/run                       {added, skipped}  (look now: one model call, src/personasuggest.ts)
+//   POST /api/personas/suggest/dismiss {id}
+//   POST /api/personas/suggest/accept  {id, name?, handle?, area?, brief?, project_dir?}  {persona, moved}
 //   POST /api/cli/persona/lessons {session_id, lessons}  kind cli
 //   GET  /api/cli/persona/whoami?session_id=             {persona: {handle, name, area} | null}
 // Failures are {ok:false, error, detail} (both keys carry the same text).
@@ -288,7 +292,13 @@ export function makePersonaRoutes(over: Partial<PersonaDeps> = {}): RouteDef[] {
   };
 
   const getList: RouteDef['handler'] = (ctx) =>
-    withDb((db, d) => ctx.json(200, { ok: true, personas: personaViews(db, d.views(), d.live()) }));
+    withDb((db, d) => ctx.json(200, { ok: true, personas: personaViews(db, d.views(), d.live()), suggestions: suggestionViews(db) }));
+
+  /** The agent's picked face, standing apart from every face already taken. */
+  const faceFor = async (p: { handle: string; name: string; area?: string; brief?: string }) => {
+    const others = await withDb((db) => listPersonas(db).map((x) => x.avatar));
+    return pickAvatar(p, deps().runner, { taken: others });
+  };
 
   const create: RouteDef['handler'] = async (ctx) => {
     const b = (await ctx.body()) ?? {};
@@ -299,8 +309,7 @@ export function makePersonaRoutes(over: Partial<PersonaDeps> = {}): RouteDef[] {
     if (!str(b.name).trim()) return fail(ctx, 400, 'a name is required');
     const taken = await withDb((db) => !!getPersonaByHandle(db, h.handle));
     if (taken) return fail(ctx, 409, `@${h.handle} is taken`);
-    const others = await withDb((db) => listPersonas(db).map((x) => x.avatar));
-    const avatar = await pickAvatar({ handle: h.handle, name: str(b.name).trim(), area: str(b.area), brief: str(b.brief) }, d.runner, { taken: others });
+    const avatar = await faceFor({ handle: h.handle, name: str(b.name).trim(), area: str(b.area), brief: str(b.brief) });
     const r = await withDb((db) => createPersona(db, { name: b.name, handle: h.handle, area: b.area, brief: b.brief, project_dir: b.project_dir, avatar }, d.now()));
     if (!r.ok) return fail(ctx, 400, r.error);
     // The agent's own drawing takes a minute or so: it lands on its own, and the picked face shows until then.
@@ -399,6 +408,39 @@ export function makePersonaRoutes(over: Partial<PersonaDeps> = {}): RouteDef[] {
     ctx.json(200, { ok: true, state: r.value });
   };
 
+  const suggestRunNow: RouteDef['handler'] = async (ctx) => {
+    const d = deps();
+    const r = await withDb((db) => suggestRun(db, { runner: d.runner, now: d.now, chats: () => d.views() }, { force: true }));
+    ctx.json(200, { ok: true, added: r.added, skipped: r.skipped ?? '' });
+  };
+
+  const suggestDismiss: RouteDef['handler'] = async (ctx) => {
+    const b = (await ctx.body()) ?? {};
+    const ok = await withDb((db, d) => dismissSuggestion(db, Number(b.id), d.now()));
+    if (!ok) return fail(ctx, 404, 'no such suggestion');
+    ctx.json(200, { ok: true });
+  };
+
+  // Create (or split off) the agent exactly as /api/personas/create does: same checks, same picked face, same drawing afterwards.
+  const suggestAccept: RouteDef['handler'] = async (ctx) => {
+    const b = (await ctx.body()) ?? {};
+    const id = Number(b.id);
+    const f = await withDb((db) => {
+      const s = getSuggestion(db, id);
+      return s && s.status === 'open' ? resolveNewAgent(s, db, b) : null;
+    });
+    if (!f) return fail(ctx, 404, 'no such suggestion');
+    const h = checkHandle(f.handle);
+    if (!h.ok) return fail(ctx, 400, h.error);
+    if (!f.name) return fail(ctx, 400, 'a name is required');
+    if (await withDb((db) => !!getPersonaByHandle(db, h.handle))) return fail(ctx, 409, `@${h.handle} is taken`);
+    const avatar = await faceFor({ handle: h.handle, name: f.name, area: f.area, brief: f.brief });
+    const r = await withDb((db, d) => acceptSuggestion(db, id, b, avatar, d.now()));
+    if (!r.ok) return fail(ctx, r.error === 'no such suggestion' ? 404 : r.error.endsWith('is taken') ? 409 : 400, r.error);
+    void drawFace(r.persona.id).catch(() => {});
+    ctx.json(200, { ok: true, persona: { ...r.persona, avatar_svg: renderAvatarSvg(r.persona.avatar) }, moved: r.moved });
+  };
+
   const lessons: RouteDef['handler'] = async (ctx) => {
     const b = (await ctx.body()) ?? {};
     const r = await withDb((db, d) => addLessons(db, str(b.session_id), b.lessons, d.now()));
@@ -428,6 +470,9 @@ export function makePersonaRoutes(over: Partial<PersonaDeps> = {}): RouteDef[] {
     { method: 'POST', path: '/api/personas/send', kind: 'browser+cli', handler: send },
     { method: 'POST', path: '/api/personas/switch', kind: 'browser', handler: switchChat },
     { method: 'POST', path: '/api/personas/shelf', kind: 'browser', handler: shelf },
+    { method: 'POST', path: '/api/personas/suggest/run', kind: 'browser', handler: suggestRunNow },
+    { method: 'POST', path: '/api/personas/suggest/dismiss', kind: 'browser', handler: suggestDismiss },
+    { method: 'POST', path: '/api/personas/suggest/accept', kind: 'browser', handler: suggestAccept },
     { method: 'POST', path: '/api/cli/persona/lessons', kind: 'cli', handler: lessons },
     { method: 'GET', path: '/api/cli/persona/whoami', kind: 'cli', handler: whoami },
   ];
