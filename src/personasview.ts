@@ -194,7 +194,12 @@ function agSig(c){var i=agInfo(c);if(!i)return '';var p=agPersonaById(i.persona_
 // ---- open an agent: its newest running chat, else the Agents tab with it selected ----
 function agOpenTab(id){AG.sel=id;AG.confirmDel=false;AG.memAdd=false;AG.memEdit=0;tab='agents';stateFilter='all';onlyGroup=null;syncControls();liveToggle();chips();render();}
 function agOpenAgent(id){var run=agRunning(id,DATA.persona_chats,DATA.live,DATA.chats);if(run.length){openInBoard(run[0].session_id,run[0].agent);return;}agOpenTab(id);}
-function agFollow(j){var d=j&&j.decision;if(d&&d.session_id)window.loomOpenChat('claude',d.session_id);}
+// A chat that was just started is not on the board until its transcript is indexed, which takes a few
+// seconds: keep looking for up to half a minute before opening it, and say so plainly if it never shows.
+function agFollow(j){var d=j&&j.decision;if(!d||!d.session_id)return;var sid=d.session_id,n=0;
+  (function look(){if(chatAny('claude',sid)){window.loomOpenChat('claude',sid,true);return;}
+    if(++n>20){toast('The chat started. It will appear on the board in a moment.');return;}
+    if(typeof refresh==='function')refresh();setTimeout(look,1500);})();}
 // ---- the sidebar shelf ----
 function agShelfDot(s){return s==='asleep'?'':'<i style="background:'+agStateColor(s)+'"></i>';}
 function agShelfHtml(){var ps=DATA.personas||[],sh=DATA.agents_shelf||'open';if(!ps.length)return '';
