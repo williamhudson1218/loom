@@ -35,7 +35,7 @@ import type { RouteCtx, RouteDef } from './index.ts';
 //   POST /api/personas/shelf    {state}                  open | collapsed | hidden
 //   POST /api/personas/suggest/run                       {added, skipped}  (look now: one model call, src/personasuggest.ts)
 //   POST /api/personas/suggest/dismiss {id}
-//   POST /api/personas/suggest/accept  {id, name?, handle?, area?, brief?, project_dir?}  {persona, moved}
+//   POST /api/personas/suggest/accept  {id, name?, handle?, area?, brief?, project_dir?}  {persona, moved, adopted}
 //   POST /api/cli/persona/lessons {session_id, lessons}  kind cli
 //   GET  /api/cli/persona/whoami?session_id=             {persona: {handle, name, area} | null}
 // Failures are {ok:false, error, detail} (both keys carry the same text).
@@ -438,7 +438,7 @@ export function makePersonaRoutes(over: Partial<PersonaDeps> = {}): RouteDef[] {
     const r = await withDb((db, d) => acceptSuggestion(db, id, b, avatar, d.now()));
     if (!r.ok) return fail(ctx, r.error === 'no such suggestion' ? 404 : r.error.endsWith('is taken') ? 409 : 400, r.error);
     void drawFace(r.persona.id).catch(() => {});
-    ctx.json(200, { ok: true, persona: { ...r.persona, avatar_svg: renderAvatarSvg(r.persona.avatar) }, moved: r.moved });
+    ctx.json(200, { ok: true, persona: { ...r.persona, avatar_svg: renderAvatarSvg(r.persona.avatar) }, moved: r.moved, adopted: r.adopted });
   };
 
   const lessons: RouteDef['handler'] = async (ctx) => {

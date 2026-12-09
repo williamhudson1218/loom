@@ -3,7 +3,7 @@ import type Database from 'better-sqlite3';
 import { openDb } from '../src/db.ts';
 import { addMemory, createPersona, deletePersona, listMemory, logDecision, recordPersonaChat, seededAvatar, getPersona, type ChatLite } from '../src/personas.ts';
 import {
-  SUGGEST_AGENTS_BYTES, SUGGEST_CHATS_BYTES, SUGGEST_DAY_KEY, SUGGEST_MAX_CHATS, SUGGEST_TIMEOUT_MS, WHY_MAX, acceptSuggestion, buildSuggestPrompt, dismissSuggestion, dismissedLines,
+  SPLIT_DISMISS_MS, SUGGEST_AGENTS_BYTES, SUGGEST_CHATS_BYTES, SUGGEST_DAY_KEY, SUGGEST_MAX_TRIES, SUGGEST_RETRY_MS, SUGGEST_MAX_CHATS, SUGGEST_TIMEOUT_MS, WHY_MAX, acceptSuggestion, buildSuggestPrompt, dismissSuggestion, dismissedLines,
   insertSuggestion, openSuggestions, ordinaryChats, parseSuggestions, suggestRun, suggestTick, suggestionViews, agentFacts, getSuggestion,
   type NewPayload, type SplitPayload, type SuggestDeps,
 } from '../src/personasuggest.ts';
@@ -182,9 +182,21 @@ describe('storage', () => {
     expect(dismissSuggestion(db, id, 4)).toBe(false);
     expect(insertSuggestion(db, 'new', 'new:lex', payload, 'again', 5)).toBe(false);
     expect(openSuggestions(db)).toEqual([]);
-    expect(dismissedLines(db)).toEqual(['new agent @lex: Contracts']);
+    expect(dismissedLines(db, 5 + 400 * DAY)).toEqual(['new agent @lex: Contracts']);
+    expect(insertSuggestion(db, 'new', 'new:lex', payload, 'again', 5 + 400 * DAY)).toBe(false);
     db.prepare(`UPDATE persona_suggestions SET status = 'accepted'`).run();
     expect(insertSuggestion(db, 'new', 'new:lex', payload, 'again', 6)).toBe(true);
+  });
+  it('a dismissed split blocks new splits of that agent for 30 days, then no longer', () => {
+    const kit = mk('kit');
+    const split: SplitPayload = { agent_id: kit.id, keep: { area: 'a', brief: '' }, new: { name: 'Ci', handle: 'ci', area: 'CI', brief: '' }, move: [] };
+    insertSuggestion(db, 'split', `split:${kit.id}`, split, 'w', 1);
+    dismissSuggestion(db, openSuggestions(db)[0].id, 1000);
+    expect(insertSuggestion(db, 'split', `split:${kit.id}`, split, 'w', 1000 + SPLIT_DISMISS_MS)).toBe(false);
+    expect(dismissedLines(db, 1000 + SPLIT_DISMISS_MS)).toHaveLength(1);
+    expect(dismissedLines(db, 1001 + SPLIT_DISMISS_MS)).toEqual([]);
+    expect(insertSuggestion(db, 'split', `split:${kit.id}`, split, 'w', 1001 + SPLIT_DISMISS_MS)).toBe(true);
+    expect(SPLIT_DISMISS_MS).toBe(30 * DAY);
   });
   it('deleting an agent removes its open split suggestion and nothing else', () => {
     const kit = mk('kit');
@@ -271,12 +283,35 @@ describe('the daily look', () => {
     expect(await suggestRun(db, deps(), { force: true })).toEqual({ added: 0 });
     expect(calls[2].prompt).toContain('- new agent @lex: Contracts');
   });
-  it('survives a failing, hanging or garbled model and still records the day', async () => {
+  it('tries a failed daily look again after an hour, three times a day at most, and stops once the model answers', async () => {
+    views = themed();
+    answer = async () => { throw new Error('no model'); };
+    expect(await suggestRun(db, deps())).toEqual({ added: 0, skipped: 'failed' });
+    expect(day()).toBeUndefined();
+    now += SUGGEST_RETRY_MS - 1;
+    expect(await suggestRun(db, deps())).toEqual({ added: 0, skipped: 'day' });
+    expect(calls).toHaveLength(1);
+    now += 1;
+    expect(await suggestRun(db, deps())).toEqual({ added: 0, skipped: 'failed' });
+    now += SUGGEST_RETRY_MS;
+    expect(await suggestRun(db, deps())).toEqual({ added: 0, skipped: 'failed' });
+    now += SUGGEST_RETRY_MS;
+    expect(await suggestRun(db, deps())).toEqual({ added: 0, skipped: 'day' });
+    expect(calls).toHaveLength(SUGGEST_MAX_TRIES);
+    // The next day starts fresh, and an answer closes the day.
+    now += DAY;
+    answer = say(newItem());
+    expect(await suggestRun(db, deps())).toEqual({ added: 1 });
+    expect(await suggestRun(db, deps())).toEqual({ added: 0, skipped: 'day' });
+    expect(calls).toHaveLength(SUGGEST_MAX_TRIES + 1);
+  });
+  it('survives a failing, hanging or garbled model, and records the day once it answers', async () => {
     views = themed();
     answer = async () => { throw new Error('no model'); };
     expect(await suggestRun(db, deps(), { force: true })).toEqual({ added: 0, skipped: 'failed' });
     answer = () => new Promise(() => {});
     expect(await suggestRun(db, deps({ timeoutMs: 20 }), { force: true })).toEqual({ added: 0, skipped: 'failed' });
+    expect(day()).toBeUndefined();
     answer = 'garbage';
     expect(await suggestRun(db, deps(), { force: true })).toEqual({ added: 0 });
     expect(day()).toBe('2026-12-07');
@@ -296,6 +331,24 @@ describe('accepting', () => {
     expect(r.ok && r.persona).toMatchObject({ name: 'Lexi', handle: 'lexi', area: 'Legal', brief: 'Mine.', project_dir: '/work/legal' });
     expect(getSuggestion(db, id)!.status).toBe('accepted');
     expect(openSuggestions(db)).toEqual([]);
+  });
+  it('a new agent adopts the chats it was based on, except unknown ones and those another agent owns', () => {
+    const kit = mk('kit');
+    const add = (sid: string, at: number) =>
+      db.prepare(`INSERT INTO chats (agent, session_id, project_dir, jsonl_path, started_at, ended_at, last_active_at, message_count, jsonl_mtime, last_indexed_at) VALUES ('claude', ?, '/p', '/p/x.jsonl', 1, 1, ?, 9, 1, 1)`).run(sid, at);
+    add('c1', 111);
+    add('c2', 222);
+    add('c3', 333);
+    recordPersonaChat(db, kit.id, 'claude', 'c3', { now: 1000 });
+    insertSuggestion(db, 'new', 'new:lex', { name: 'Lex', handle: 'lex', area: 'Contracts', brief: 'B', chats: ['c1', 'c2', 'c3', 'gone'] }, 'w', 1);
+    const r = acceptSuggestion(db, openSuggestions(db)[0].id, {}, face, 9);
+    expect(r.ok && r.adopted).toBe(2);
+    const lex = r.ok ? r.persona.id : '';
+    expect(db.prepare(`SELECT session_id, persona_id, origin, created_at, lessons_at FROM persona_chats ORDER BY session_id`).all()).toEqual([
+      { session_id: 'c1', persona_id: lex, origin: 'adopted', created_at: 111, lessons_at: 0 },
+      { session_id: 'c2', persona_id: lex, origin: 'adopted', created_at: 222, lessons_at: 0 },
+      { session_id: 'c3', persona_id: kit.id, origin: 'new', created_at: 1000, lessons_at: 0 },
+    ]);
   });
   it('uses the suggestion as it is when nothing was typed', () => {
     insertSuggestion(db, 'new', 'new:lex', { name: 'Lex', handle: 'lex', area: 'Contracts', brief: 'B', chats: ['c1'] }, 'w', 1);

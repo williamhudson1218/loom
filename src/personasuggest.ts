@@ -19,6 +19,13 @@ export const SUGGEST_AGENTS_BYTES = 30_000;
 export const SUGGEST_MIN_CHATS = 5;
 export const SUGGEST_MIN_MEMORY = 20;
 export const SUGGEST_DAY_KEY = 'persona_suggest_day';
+/** A failed look: `<day>|<tries>|<ms of the last try>`. */
+export const SUGGEST_FAIL_KEY = 'persona_suggest_fail';
+/** A failed daily look is tried again after an hour, at most this many times a day. */
+export const SUGGEST_RETRY_MS = 3_600_000;
+export const SUGGEST_MAX_TRIES = 3;
+/** A dismissed split stops blocking new splits of that agent after this long. */
+export const SPLIT_DISMISS_MS = 30 * 86_400_000;
 export const WHY_MAX = 300;
 
 export type SuggestionKind = 'new' | 'split';
@@ -115,9 +122,10 @@ export function suggestionViews(db: Database.Database): SuggestionView[] {
   return out;
 }
 
-/** False when the key is already open or dismissed. */
+/** False when the key is already open or dismissed. A dismissed split only counts for SPLIT_DISMISS_MS. */
 export function insertSuggestion(db: Database.Database, kind: SuggestionKind, key: string, payload: NewPayload | SplitPayload, why: string, now: number): boolean {
-  if (db.prepare(`SELECT 1 FROM persona_suggestions WHERE key = ? AND status IN ('open', 'dismissed')`).get(key)) return false;
+  const since = kind === 'split' ? now - SPLIT_DISMISS_MS : 0;
+  if (db.prepare(`SELECT 1 FROM persona_suggestions WHERE key = ? AND (status = 'open' OR (status = 'dismissed' AND updated_at >= ?))`).get(key, since)) return false;
   db.prepare(`INSERT INTO persona_suggestions (kind, key, payload, why, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'open', ?, ?)`).run(kind, key, JSON.stringify(payload), why, now, now);
   return true;
 }
@@ -165,8 +173,10 @@ export function agentFacts(db: Database.Database, views: ChatLite[], now: number
   }));
 }
 
-export function dismissedLines(db: Database.Database, limit = 20): string[] {
-  const rows = db.prepare(`SELECT * FROM persona_suggestions WHERE status = 'dismissed' ORDER BY id DESC LIMIT ?`).all(limit) as Row[];
+export function dismissedLines(db: Database.Database, now: number, limit = 20): string[] {
+  const rows = db
+    .prepare(`SELECT * FROM persona_suggestions WHERE status = 'dismissed' AND (kind = 'new' OR updated_at >= ?) ORDER BY id DESC LIMIT ?`)
+    .all(now - SPLIT_DISMISS_MS, limit) as Row[];
   const out: string[] = [];
   for (const r of rows) {
     const s = fromRow(r);
@@ -328,19 +338,29 @@ export type SuggestSkip = 'open' | 'little' | 'day' | 'busy' | 'failed';
 let inFlight = false;
 
 const getDay = (db: Database.Database) => (db.prepare(`SELECT value FROM settings WHERE key = ?`).get(SUGGEST_DAY_KEY) as { value: string } | undefined)?.value;
-const setDay = (db: Database.Database, day: string) =>
-  db.prepare(`INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(SUGGEST_DAY_KEY, day);
+const setKey = (db: Database.Database, key: string, value: string) =>
+  db.prepare(`INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, value);
+const setDay = (db: Database.Database, day: string) => setKey(db, SUGGEST_DAY_KEY, day);
+/** Today's failed looks: how many, and when the last one was. */
+function failsToday(db: Database.Database, day: string): { tries: number; at: number } {
+  const v = (db.prepare(`SELECT value FROM settings WHERE key = ?`).get(SUGGEST_FAIL_KEY) as { value: string } | undefined)?.value ?? '';
+  const [d, tries, at] = v.split('|');
+  return d === day ? { tries: Number(tries) || 0, at: Number(at) || 0 } : { tries: 0, at: 0 };
+}
 
 /**
  * One look: skips (no model call) when three suggestions are already open or there is too little to look at; otherwise
  * one model call and the new suggestions are stored. `force` ignores the day gate and the hour (the "Look now" button).
- * The day is recorded before the call whatever it returns, so a bad answer is not retried every tick. Never throws.
+ * The day is recorded once the model has answered. A call that fails or times out is tried again after SUGGEST_RETRY_MS,
+ * at most SUGGEST_MAX_TRIES times a day. Never throws.
  */
 export async function suggestRun(db: Database.Database, deps: SuggestDeps, opts: { force?: boolean } = {}): Promise<{ added: number; skipped?: SuggestSkip }> {
   const now = deps.now();
   if (!opts.force) {
     if (new Date(now).getHours() < REVIEW_AFTER_HOUR) return { added: 0, skipped: 'day' };
     if (getDay(db) === localDay(now)) return { added: 0, skipped: 'day' };
+    const f = failsToday(db, localDay(now));
+    if (f.tries >= SUGGEST_MAX_TRIES || (f.tries > 0 && now - f.at < SUGGEST_RETRY_MS)) return { added: 0, skipped: 'day' };
   }
   if (inFlight) return { added: 0, skipped: 'busy' };
   const open = openSuggestions(db).length;
@@ -356,10 +376,9 @@ export async function suggestRun(db: Database.Database, deps: SuggestDeps, opts:
   if (chats.length < SUGGEST_MIN_CHATS && !agents.some((a) => a.memory.length >= SUGGEST_MIN_MEMORY)) return { added: 0, skipped: 'little' };
 
   inFlight = true;
-  setDay(db, localDay(now));
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const facts = buildSuggestPrompt({ now, chats, agents, dismissed: dismissedLines(db) });
+    const facts = buildSuggestPrompt({ now, chats, agents, dismissed: dismissedLines(db, now) });
     const out = await Promise.race([
       deps.runner(facts.prompt, { model: SUGGEST_MODEL }),
       new Promise<never>((_, rej) => {
@@ -367,6 +386,7 @@ export async function suggestRun(db: Database.Database, deps: SuggestDeps, opts:
         timer.unref?.();
       }),
     ]);
+    setDay(db, localDay(now));
     // The agents may have changed while the model thought: read them again for the handles that are taken.
     const drafts = parseSuggestions(out, facts, listPersonas(db));
     let added = 0;
@@ -376,6 +396,11 @@ export async function suggestRun(db: Database.Database, deps: SuggestDeps, opts:
     }
     return { added };
   } catch {
+    try {
+      setKey(db, SUGGEST_FAIL_KEY, `${localDay(now)}|${failsToday(db, localDay(now)).tries + 1}|${deps.now()}`);
+    } catch {
+      // The database went away mid-call: the next tick simply tries again.
+    }
     return { added: 0, skipped: 'failed' };
   } finally {
     if (timer) clearTimeout(timer);
@@ -415,18 +440,31 @@ export function resolveNewAgent(s: Suggestion, db: Database.Database, edits: Acc
 class Abort extends Error {}
 
 /**
- * Creates the agent, and for a split narrows the old one and re-owns the listed memory lines (the chats stay), then marks
+ * Creates the agent. A new agent adopts the ordinary chats the suggestion was based on (so it learns from them); a split
+ * narrows the old agent and re-owns the listed memory lines (its chats stay). Then marks
  * the suggestion accepted: all in one transaction, so any failure leaves everything as it was.
  */
-export function acceptSuggestion(db: Database.Database, id: number, edits: AcceptEdits, avatar: AvatarTraits, now: number): Result<{ persona: Persona; moved: number }> {
+export function acceptSuggestion(db: Database.Database, id: number, edits: AcceptEdits, avatar: AvatarTraits, now: number): Result<{ persona: Persona; moved: number; adopted: number }> {
   const s = getSuggestion(db, id);
   if (!s || s.status !== 'open') return { ok: false, error: 'no such suggestion' };
   const f = resolveNewAgent(s, db, edits);
   try {
-    return db.transaction((): Result<{ persona: Persona; moved: number }> => {
+    return db.transaction((): Result<{ persona: Persona; moved: number; adopted: number }> => {
       const made = createPersona(db, { ...f, avatar }, now);
       if (!made.ok) throw new Abort(made.error);
       let moved = 0;
+      let adopted = 0;
+      if (s.kind === 'new') {
+        // Only chats Loom knows and no agent owns: the primary key keeps another agent's chat where it is.
+        for (const sid of (s.payload as NewPayload).chats) {
+          adopted += db
+            .prepare(
+              `INSERT OR IGNORE INTO persona_chats (persona_id, agent, session_id, created_at, origin)
+               SELECT ?, 'claude', session_id, last_active_at, 'adopted' FROM chats WHERE agent = 'claude' AND session_id = ?`,
+            )
+            .run(made.persona.id, sid).changes;
+        }
+      }
       if (s.kind === 'split') {
         const p = s.payload as SplitPayload;
         const upd = updatePersona(db, p.agent_id, { area: p.keep.area, brief: p.keep.brief }, now);
@@ -434,7 +472,7 @@ export function acceptSuggestion(db: Database.Database, id: number, edits: Accep
         for (const m of p.move) moved += db.prepare(`UPDATE persona_memory SET persona_id = ? WHERE id = ? AND persona_id = ?`).run(made.persona.id, m, p.agent_id).changes;
       }
       db.prepare(`UPDATE persona_suggestions SET status = 'accepted', updated_at = ? WHERE id = ?`).run(now, id);
-      return { ok: true, persona: made.persona, moved };
+      return { ok: true, persona: made.persona, moved, adopted };
     })();
   } catch (e) {
     if (e instanceof Abort) return { ok: false, error: e.message };

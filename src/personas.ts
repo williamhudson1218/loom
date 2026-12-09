@@ -99,7 +99,8 @@ export const REVIEW_AFTER_HOUR = 3;
 export const REVIEW_TIMEOUT_MS = 90_000;
 
 export type MemorySource = 'chat' | 'user' | 'review';
-export type Origin = 'new' | 'handoff';
+/** 'adopted': an ordinary chat given to an agent made from a suggestion. From then on it is the agent's like any other: resumed with the identity file, and read for lessons. */
+export type Origin = 'new' | 'handoff' | 'adopted';
 export type DecisionKind = 'new' | 'resume' | 'relay' | 'handoff';
 export type DecisionRule = 'explicit' | 'work_item' | 'live_topic' | 'model' | 'default' | 'too_old' | 'too_big' | 'switch' | 'pane_name';
 
