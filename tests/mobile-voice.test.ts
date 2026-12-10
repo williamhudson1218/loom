@@ -528,12 +528,10 @@ describe('the Talk overlay script', () => {
       expect(s).not.toContain('${');
     }
     expect(() => new vm.Script(VOICE_JS)).not.toThrow();
-    // Push to talk is on until this phone says otherwise; Keep music and Mic stays on are off until chosen.
+    // Push to talk is on until this phone says otherwise; Mic stays on is off until chosen. The audio session is left alone.
     expect(VOICE_JS).toContain("localStorage.getItem('loom.talk.ptt') !== '0'");
-    expect(VOICE_JS).toContain("function musicPref() { return pref('music') === '1'; }");
     expect(VOICE_JS).toContain("hold: pref('hold') === '1'");
-    expect(VOICE_JS).toContain("sess(musicPref() ? 'ambient' : 'auto')");
-    expect(VOICE_JS).toContain("sess('play-and-record')");
+    expect(VOICE_JS).not.toContain('audioSession.type');
     expect(VOICE_JS.match(/getUserMedia\(\{/g)).toHaveLength(1);
   });
 
