@@ -120,6 +120,7 @@ export const CORE_ROUTES: RouteDef[] = [
   b('POST', '/api/chat-tags'),
   b('POST', '/api/terminals', { reads: true }),
   b('POST', '/api/term/cmd'),
+  b('POST', '/api/term/reply'),
   // Ship
   b('POST', '/api/ship/label'),
   b('POST', '/api/ship/assign'),

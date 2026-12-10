@@ -30,3 +30,38 @@ describe('quick replies written for the chat', () => {
     expect(await suggestReplies('  ', '', good, {})).toEqual([]);
   });
 });
+
+// The desktop asks for the same three by pane, for the row under its embedded terminal.
+describe('quick replies for the chat in a pane', () => {
+  it('finds the chat by its pane, answers only when the agent spoke last, and gives nothing for an unknown pane', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { setMobileDeps, suggestForPane } = await import('../src/mobile/api.ts');
+    clearSuggestCache();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-sug-'));
+    const jsonl = path.join(dir, 's1.jsonl');
+    const line = (type: string, content: unknown) => JSON.stringify({ type, uuid: type + Math.random(), timestamp: new Date().toISOString(), sessionId: 's1', message: { role: type, content } }) + '\n';
+    fs.writeFileSync(jsonl, line('user', 'ship it?') + line('assistant', [{ type: 'text', text: 'Tests are green. Shall I push to main?' }]));
+    let asked = 0;
+    const chat = { agent: 'claude', session_id: 's1', title: 'Ship', project: '', state: 'your_turn', jsonl_path: jsonl, last_active_at: 0, last_turn_at: 0, live: { pane_id: '%7' } };
+    const prev = setMobileDeps({
+      chats: () => [chat as never],
+      withDb: (() => '') as never,
+      claude: async () => {
+        asked++;
+        return '["Yes, push to main", "Hold off for now", "Show me the diff first"]';
+      },
+    });
+    try {
+      expect(await suggestForPane('%7')).toEqual(['Yes, push to main', 'Hold off for now', 'Show me the diff first']);
+      expect(await suggestForPane('%8')).toEqual([]);
+      fs.appendFileSync(jsonl, line('user', 'Yes, push to main'));
+      expect(await suggestForPane('%7')).toEqual([]);
+      expect(asked).toBe(1);
+    } finally {
+      setMobileDeps(prev);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

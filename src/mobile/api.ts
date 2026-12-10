@@ -1118,21 +1118,29 @@ async function postLaunch(ctx: RouteCtx): Promise<void> {
   }
 }
 
-/** GET /m/api/suggest?key=: three replies written for the chat's last message (suggest.ts); none while it is working or when the last word is the person's. */
-async function getSuggest(ctx: RouteCtx): Promise<void> {
-  me(ctx);
-  const c = findChat(ctx.url.searchParams.get('key'));
-  if (!c || c.agent !== 'claude') return ctx.json(200, { ok: true, replies: [] });
+/** Three replies written for a chat's last message (suggest.ts); none when the last word is the person's or the chat is not Claude's. */
+async function suggestFor(c: MobileChat | undefined): Promise<string[]> {
+  if (!c || c.agent !== 'claude') return [];
   const last = transcriptPage(c.agent, c.jsonl_path, { limit: 1 }).messages.at(-1);
-  if (!last || last.role !== 'assistant') return ctx.json(200, { ok: true, replies: [] });
+  if (!last || last.role !== 'assistant') return [];
   let bin = '';
   try {
     bin = deps.withDb((db) => getSetting(db, 'claude_bin'));
   } catch {
     /* default claude */
   }
-  const replies = await suggestReplies(last.text, c.title, (p, o) => deps.claude(p, o), modelOpts(bin));
-  ctx.json(200, { ok: true, replies });
+  return suggestReplies(last.text, c.title, (p, o) => deps.claude(p, o), modelOpts(bin));
+}
+
+/** GET /m/api/suggest?key=: three replies written for the chat's last message; none while it is working or when the last word is the person's. */
+async function getSuggest(ctx: RouteCtx): Promise<void> {
+  me(ctx);
+  ctx.json(200, { ok: true, replies: await suggestFor(findChat(ctx.url.searchParams.get('key'))) });
+}
+
+/** The same three replies for the chat in a pane: the desktop's row under its embedded terminal (GET /api/term/suggest). */
+export function suggestForPane(paneId: string): Promise<string[]> {
+  return suggestFor(lookupChats().find((c) => c.live?.pane_id === paneId));
 }
 
 /** A chat that is not on the board, opened from its transcript (found by session id, never by a path from the phone).

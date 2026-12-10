@@ -94,7 +94,7 @@ import { clientFetchJs } from './clientfetch.ts';
 import { codexVisible, currentTerminal, insideFocusState, terminalLabel } from './terminal.ts';
 import { autoResumeParked, settingsGet, settingsPut } from './settings.ts';
 import { orchSettings } from './orchestrator.ts';
-import { reapplyPhoneAccess, serveMobileStatic, setMobileDeps, setMobileHeaders, type MobileChat, type MobileOrchestrator } from './mobile/api.ts';
+import { reapplyPhoneAccess, serveMobileStatic, setMobileDeps, setMobileHeaders, suggestForPane, type MobileChat, type MobileOrchestrator } from './mobile/api.ts';
 import { deviceStore } from './mobile/devices.ts';
 import { currentUpdateHost } from './routes/update.ts';
 import { DraftWatch, chatEventPush, pushSoon, watcherPush } from './mobile/push-triggers.ts';
@@ -2470,6 +2470,33 @@ export function createServer(): http.Server {
       const pane = url.searchParams.get('pane');
       if (!isPaneId(pane)) return json(res, 400, { ok: false, detail: 'bad pane' });
       return void snapshotScreen(pane).then((r) => json(res, r ? 200 : 404, r ? { ok: true, ...r } : { ok: false, detail: 'no such pane' }));
+    }
+
+    // Suggested replies under the embedded terminal: the three the phone shows (mobile/suggest.ts),
+    // for the chat in this pane. Haiku is asked once per agent reply; the answer is cached.
+    if (url.pathname === '/api/term/suggest' && req.method === 'GET') {
+      const auth = checkSnapAuth(req.headers, String(req.headers['x-loom-term-token'] ?? ''), { port: serverPort(), token: termToken() });
+      if (!auth.ok) return json(res, auth.status, { ok: false, detail: auth.reason });
+      const pane = url.searchParams.get('pane');
+      if (!isPaneId(pane)) return json(res, 400, { ok: false, detail: 'bad pane' });
+      return void suggestForPane(pane)
+        .then((replies) => json(res, 200, { ok: true, replies }))
+        .catch(() => json(res, 200, { ok: true, replies: [] }));
+    }
+
+    // A clicked suggestion: typed into that chat and sent, as the phone's quick replies are.
+    // Only into a pane that holds a live chat.
+    if (url.pathname === '/api/term/reply' && req.method === 'POST') {
+      const auth = checkSnapAuth(req.headers, String(req.headers['x-loom-term-token'] ?? ''), { port: serverPort(), token: termToken() });
+      if (!auth.ok) return json(res, auth.status, { ok: false, detail: auth.reason });
+      return readBody(req, res, (b) => {
+        const text = typeof b.text === 'string' ? b.text.trim() : '';
+        if (!isPaneId(b.pane) || !text || text.length > 200) return json(res, 400, { ok: false, detail: 'bad reply' });
+        const info = Object.values(snapshot().live).find((l) => l.pane_id === b.pane);
+        if (!info) return json(res, 409, { ok: false, detail: 'no live chat in that pane' });
+        const r = sendToPane(info.pane_id, text, info.agent);
+        return json(res, r.ok ? 200 : 500, r);
+      });
     }
 
     if (url.pathname === '/api/lanes') {
