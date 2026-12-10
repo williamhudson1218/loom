@@ -19,7 +19,7 @@ import { voicePaths, voiceStatus, whisperBin, WHISPER_MODEL, KOKORO_FILES, type 
 // writes one to three sentences for the ear, and Kokoro (or macOS `say`) speaks them
 // into a short-lived audio file the phone plays. Everything runs on this Mac.
 //
-//   GET  /m/api/voice/status            { ready, tts }
+//   GET  /m/api/voice/status            { ready, tts, voices: [{ id, name, kind }] }   (voices: the Kokoro ones a phone can pick; summary and say take `voice`)
 //   POST /m/api/voice/transcribe        WAV bytes (10 MB max) -> { text }
 //   GET  /m/api/voice/turn?key=         { working, at_prompt, since_user, last_user, can_reply, live_status, say: [{ i, text }] }
 //   POST /m/api/voice/summary {key, spoken?}  { text, audio: id | null, parts }   (audio is part 0 of text; the phone asks /say for the rest)
@@ -41,6 +41,18 @@ export const VOICE = {
   kokoroVoice: 'af_heart',
 };
 
+/** The voices a phone can choose between (all in Kokoro's voices file). The first is the default. */
+export const VOICES = [
+  { id: 'af_heart', name: 'Heart', kind: 'woman, American' },
+  { id: 'af_bella', name: 'Bella', kind: 'woman, American' },
+  { id: 'bf_emma', name: 'Emma', kind: 'woman, British' },
+  { id: 'am_michael', name: 'Michael', kind: 'man, American' },
+  { id: 'am_fenrir', name: 'Fenrir', kind: 'man, American' },
+  { id: 'bm_george', name: 'George', kind: 'man, British' },
+];
+/** What the phone sent, if it is one of ours; otherwise the default. */
+export const voiceId = (v: unknown): string => VOICES.find((x) => x.id === v)?.id ?? VOICE.kokoroVoice;
+
 /* ------------------------------------------------------------------ deps */
 
 export interface SpokenAudio {
@@ -59,7 +71,7 @@ export interface VoiceDeps {
   /** 16 kHz mono WAV in, text out. */
   transcribe(wav: Buffer): Promise<string>;
   /** Text in, a file in the audio dir out (its id). */
-  speak(text: string): Promise<SpokenAudio>;
+  speak(text: string, voice?: string): Promise<SpokenAudio>;
   status(): VoiceStatus;
   /** Where spoken audio lands; tests use a temp dir. */
   audioDir(): string;
@@ -195,13 +207,13 @@ class KokoroHelper {
     return this.ready;
   }
 
-  async say(text: string, out: string): Promise<void> {
+  async say(text: string, out: string, voice: string = VOICE.kokoroVoice): Promise<void> {
     if (!this.p || !this.ready) await this.start();
     else await this.ready;
     this.touch();
     const id = randomBytes(8).toString('hex');
     const done = new Promise<void>((resolve, reject) => this.waiting.set(id, { resolve, reject }));
-    this.p!.stdin.write(JSON.stringify({ id, text, out, voice: VOICE.kokoroVoice }) + '\n');
+    this.p!.stdin.write(JSON.stringify({ id, text, out, voice }) + '\n');
     const t = setTimeout(() => this.waiting.get(id)?.reject(new Error('kokoro timed out')), 60_000);
     try {
       await done;
@@ -239,13 +251,13 @@ export const warmVoice = (): void => {
 export const stopVoice = (): void => kokoro.stop();
 
 /** Text in, AAC (m4a) out: Kokoro when installed, else macOS `say`. Both end in afconvert, which every Mac has. */
-export async function speakToFile(text: string, dir = voicePaths().tmp): Promise<SpokenAudio> {
+export async function speakToFile(text: string, dir = voicePaths().tmp, voice?: string): Promise<SpokenAudio> {
   const out = tmpFile(dir, '.m4a');
   const raw = out.replace(/\.m4a$/, voiceStatus().kokoro.ready ? '.wav' : '.aiff');
   try {
     if (raw.endsWith('.wav')) {
       try {
-        await kokoro.say(text, raw);
+        await kokoro.say(text, raw, voiceId(voice));
       } catch (e) {
         console.error('[loom] kokoro failed, using the macOS voice:', (e as Error).message);
         return await sayToFile(text, out);
@@ -434,7 +446,7 @@ let deps: VoiceDeps = {
   },
   ask: askModel('haiku', VOICE.summaryTimeoutMs, SUMMARY_SYSTEM),
   transcribe: whisperTranscribe,
-  speak: (t) => speakToFile(t),
+  speak: (t, v) => speakToFile(t, undefined, v),
   status: () => voiceStatus(),
   audioDir: () => voicePaths().tmp,
   pendingTool: (p) => readPendingTool(p) > 0,
@@ -502,7 +514,7 @@ function getStatus(ctx: RouteCtx): void {
   me(ctx);
   const s = deps.status();
   if (s.ready) warmVoiceSoon();
-  ctx.json(200, { ready: s.ready, tts: s.tts, ...(s.ready ? {} : { hint: 'Set up voice on your Mac: Settings › Devices › Conversation mode' }) });
+  ctx.json(200, { ready: s.ready, tts: s.tts, voices: s.tts === 'kokoro' ? VOICES : [], ...(s.ready ? {} : { hint: 'Set up voice on your Mac: Settings › Devices › Conversation mode' }) });
 }
 
 let warmHook: () => void = warmVoice;
@@ -554,7 +566,7 @@ function getTurn(ctx: RouteCtx): void {
 type Spoken = { text: string; audio: string | null; parts: number };
 const summaries = new Map<string, Promise<Spoken>>();
 
-async function summarize(c: MobileChat, spoken = 0): Promise<Spoken> {
+async function summarize(c: MobileChat, spoken = 0, voice = VOICE.kokoroVoice): Promise<Spoken> {
   const all = turnSince(deps.messages(c));
   const lastUser = all.lastUser;
   // The first `spoken` messages of the turn were read out as they landed; say only what came after.
@@ -562,7 +574,7 @@ async function summarize(c: MobileChat, spoken = 0): Promise<Spoken> {
   const atPrompt = !c.live.working && deps.pendingTool(c.jsonl_path);
   const screen = atPrompt ? paneScreen(deps.tmux, c.live.pane_id) : '';
   const body = turnText(turn);
-  const sig = createHash('sha1').update(sessionKey(c) + '\0' + body + '\0' + screen).digest('hex');
+  const sig = createHash('sha1').update(sessionKey(c) + '\0' + body + '\0' + screen + '\0' + voice).digest('hex');
   const hit = summaries.get(sig);
   if (hit) return hit;
   // Everything the agent wrote was already spoken as it went: nothing new to say.
@@ -583,7 +595,7 @@ async function summarize(c: MobileChat, spoken = 0): Promise<Spoken> {
     const parts = readParts(text);
     let audio: string | null = null;
     try {
-      audio = (await deps.speak(parts[0] ?? text)).id;
+      audio = (await deps.speak(parts[0] ?? text, voice)).id;
     } catch (e) {
       console.error('[loom] voice tts failed:', (e as Error).message);
     }
@@ -602,7 +614,7 @@ async function summary(ctx: RouteCtx): Promise<void> {
   if (!c) return ctx.json(404, { ok: false, detail: 'no such live chat' });
   pruneAudio(deps.audioDir());
   const spoken = Number.isInteger(b?.spoken) && b.spoken > 0 ? b.spoken : 0;
-  ctx.json(200, { ok: true, ...(await summarize(c, spoken)) });
+  ctx.json(200, { ok: true, ...(await summarize(c, spoken, voiceId(b?.voice))) });
 }
 
 /** Read one part of a message aloud: the text the phone already shows, cleaned for the ear and split by readParts. */
@@ -615,7 +627,7 @@ async function sayText(ctx: RouteCtx): Promise<void> {
   if (!Number.isInteger(part) || part < 0 || part >= parts.length) return ctx.json(400, { ok: false, detail: 'No such part' });
   pruneAudio(deps.audioDir());
   try {
-    ctx.json(200, { ok: true, audio: (await deps.speak(parts[part])).id, part, parts: parts.length });
+    ctx.json(200, { ok: true, audio: (await deps.speak(parts[part], voiceId(b?.voice))).id, part, parts: parts.length });
   } catch (e) {
     console.error('[loom] voice: could not read a message aloud:', (e as Error).message);
     ctx.json(500, { ok: false, detail: 'The voice failed on your Mac' });

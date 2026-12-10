@@ -9,7 +9,7 @@ import type { MobileChat, MobileMsg } from '../src/mobile/api.ts';
 import type { LiveLoc } from '../src/dashboard.ts';
 import type { RouteCtx } from '../src/routes/index.ts';
 import {
-  VOICE_ROUTES, VOICE, alreadySpeakable, buildSummaryAsk, checkWav, cleanTranscript, fallbackSummary, pruneAudio, readParts, readable, resetVoiceForTests, setVoiceDeps, speakable, turnSince, turnText,
+  VOICE_ROUTES, VOICE, VOICES, alreadySpeakable, buildSummaryAsk, checkWav, cleanTranscript, fallbackSummary, pruneAudio, readParts, readable, resetVoiceForTests, setVoiceDeps, speakable, turnSince, turnText,
   type VoiceDeps,
 } from '../src/mobile/voice.ts';
 import { KOKORO_FILES, WHISPER_MODEL, installJob, silentWav, resetInstallJob, setVoiceDir, startVoiceInstall, voicePaths, voiceStatus, type InstallDeps } from '../src/mobile/voice-setup.ts';
@@ -121,6 +121,7 @@ let pending = false;
 let asks: string[] = [];
 let askReply: () => Promise<string> = async () => 'It fixed the bug. Should it push?';
 let spoken: string[] = [];
+const voicesUsed: (string | undefined)[] = [];
 let heard: number[] = [];
 let warmed = 0;
 let messages: MobileMsg[] = [];
@@ -140,8 +141,9 @@ function fakeVoice(): Partial<VoiceDeps> {
       heard.push(b.length);
       return 'run the tests';
     },
-    speak: async (t) => {
+    speak: async (t, v) => {
       spoken.push(t);
+      voicesUsed.push(v);
       const id = 'ab'.repeat(16);
       fs.writeFileSync(path.join(audioDir, id + '.m4a'), Buffer.from('0123456789'));
       return { id };
@@ -251,7 +253,7 @@ describe('voice routes', () => {
 
   it('status says ready and warms the voice, or points at the Mac setup', async () => {
     const a = await call('GET', '/m/api/voice/status');
-    expect(a.body).toEqual({ ready: true, tts: 'kokoro' });
+    expect(a.body).toEqual({ ready: true, tts: 'kokoro', voices: VOICES });
     expect(warmed).toBe(1);
     ready = false;
     const b = await call('GET', '/m/api/voice/status');
@@ -339,6 +341,21 @@ describe('voice routes', () => {
     const p1 = await post('/m/api/voice/say', { text: r.body.text, part: 1 });
     expect(p1.body).toMatchObject({ ok: true, part: 1, parts: r.body.parts });
     expect(reply).toContain(spoken[1]);
+  });
+
+  it('offers the voices, speaks in the one the phone chose, and falls back to the default for an unknown one', async () => {
+    const st = await call('GET', '/m/api/voice/status');
+    expect(st.body.voices).toEqual(VOICES);
+    expect(VOICES.filter((v) => v.kind.startsWith('man'))).toHaveLength(3);
+    expect(VOICES.filter((v) => v.kind.startsWith('woman'))).toHaveLength(3);
+    voicesUsed.length = 0;
+    await post('/m/api/voice/say', { text: 'Hello there.', part: 0, voice: 'bm_george' });
+    await post('/m/api/voice/say', { text: 'Hello there.', part: 0, voice: '../../etc' });
+    await post('/m/api/voice/say', { text: 'Hello there.', part: 0 });
+    messages = [{ role: 'user', text: 'hi' }, { role: 'assistant', text: 'All done here.' }];
+    await post('/m/api/voice/summary', { key: 'claude:s1', voice: 'am_michael' });
+    await post('/m/api/voice/summary', { key: 'claude:s1', voice: 'af_bella' });
+    expect(voicesUsed).toEqual(['bm_george', 'af_heart', 'af_heart', 'am_michael', 'af_bella']);
   });
 
   it('summarizes the turn once, speaks it, and reuses it for the same turn', async () => {
@@ -511,10 +528,11 @@ describe('the Talk overlay script', () => {
       expect(s).not.toContain('${');
     }
     expect(() => new vm.Script(VOICE_JS)).not.toThrow();
-    // Push to talk and Keep music are on until this phone says otherwise; the voice is a transient sound, the mic a recording one.
+    // Push to talk is on until this phone says otherwise; Keep music and Mic stays on are off until chosen.
     expect(VOICE_JS).toContain("localStorage.getItem('loom.talk.ptt') !== '0'");
-    expect(VOICE_JS).toContain("localStorage.getItem('loom.talk.music') !== '0'");
-    expect(VOICE_JS).toContain("sess(musicPref() ? 'transient' : 'auto')");
+    expect(VOICE_JS).toContain("function musicPref() { return pref('music') === '1'; }");
+    expect(VOICE_JS).toContain("hold: pref('hold') === '1'");
+    expect(VOICE_JS).toContain("sess(musicPref() ? 'ambient' : 'auto')");
     expect(VOICE_JS).toContain("sess('play-and-record')");
     expect(VOICE_JS.match(/getUserMedia\(\{/g)).toHaveLength(1);
   });
