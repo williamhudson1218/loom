@@ -95,7 +95,9 @@ describe('text shaping', () => {
   it('speaks a short plain reply as it is, and nothing with code, paths or links', () => {
     const a = (text: string): MobileMsg[] => [{ role: 'tool', text: 'Bash: x' }, { role: 'assistant', text }];
     expect(alreadySpeakable(a('All tests pass.  Want me to push it?'))).toBe('All tests pass. Want me to push it?');
-    for (const bad of ['Changed `foo`.', 'See https://x.io', 'Edited src/a/b.ts', '**Done**', '- one\n- two', 'x'.repeat(300)]) expect(alreadySpeakable(a(bad)), bad).toBe('');
+    for (const bad of ['Changed `foo`.', 'See https://x.io', 'Edited src/a/b.ts', '*Done*', '- one\n- two', 'x'.repeat(600)]) expect(alreadySpeakable(a(bad)), bad).toBe('');
+    expect(alreadySpeakable(a('**Done.** Nothing else needs you.'))).toBe('Done. Nothing else needs you.');
+    expect(alreadySpeakable(a('A plain sentence here. '.repeat(20)))).toHaveLength(459);
     expect(alreadySpeakable([{ role: 'tool', text: 'Bash: x' }])).toBe('');
   });
   it('falls back to the last thing the agent said, and the prompt', () => {
@@ -317,16 +319,32 @@ describe('voice routes', () => {
   it('after notes were spoken the summary covers only what came after, or nothing', async () => {
     messages = [{ role: 'user', text: 'go' }, { role: 'assistant', text: 'Starting the check now.' }, { role: 'tool', text: 'Bash: x' }];
     const none = await post('/m/api/voice/summary', { key: 'claude:s1', spoken: 2 });
-    expect(none.body).toEqual({ ok: true, text: '', audio: null });
+    expect(none.body).toEqual({ ok: true, text: '', audio: null, parts: 0 });
     messages = [...messages, { role: 'assistant', text: 'All green.' }];
     const rest = await post('/m/api/voice/summary', { key: 'claude:s1', spoken: 2 });
     expect(rest.body.text).toBe('All green.');
   });
 
+  it('a longer plain reply skips the summary model, and only its first part is voiced up front', async () => {
+    const reply = 'I found it. ' + 'The release failed because one test depended on the time of day. '.repeat(6) + 'Want me to wait for the new build?';
+    messages = [{ role: 'user', text: 'why did it fail' }, { role: 'assistant', text: reply }];
+    const r = await post('/m/api/voice/summary', { key: 'claude:s1' });
+    expect(asks).toHaveLength(0);
+    expect(r.body.text).toBe(reply);
+    expect(r.body.parts).toBeGreaterThan(1);
+    expect(spoken).toHaveLength(1);
+    expect(spoken[0].length).toBeLessThanOrEqual(90);
+    expect(reply.startsWith(spoken[0])).toBe(true);
+    // The phone asks for the later parts by number, from the same text.
+    const p1 = await post('/m/api/voice/say', { text: r.body.text, part: 1 });
+    expect(p1.body).toMatchObject({ ok: true, part: 1, parts: r.body.parts });
+    expect(reply).toContain(spoken[1]);
+  });
+
   it('summarizes the turn once, speaks it, and reuses it for the same turn', async () => {
     messages = [{ role: 'user', text: 'fix the bug' }, { role: 'tool', text: 'Bash: test' }, { role: 'assistant', text: 'Fixed it in `src/a.ts`.' }];
     const a = await post('/m/api/voice/summary', { key: 'claude:s1' });
-    expect(a.body).toEqual({ ok: true, text: 'It fixed the bug. Should it push?', audio: 'ab'.repeat(16) });
+    expect(a.body).toEqual({ ok: true, text: 'It fixed the bug. Should it push?', audio: 'ab'.repeat(16), parts: 1 });
     expect(asks).toHaveLength(1);
     expect(asks[0]).toContain('Fixed it in');
     expect(asks[0]).not.toContain('<screen>');
@@ -493,6 +511,12 @@ describe('the Talk overlay script', () => {
       expect(s).not.toContain('${');
     }
     expect(() => new vm.Script(VOICE_JS)).not.toThrow();
+    // Push to talk and Keep music are on until this phone says otherwise; the voice is a transient sound, the mic a recording one.
+    expect(VOICE_JS).toContain("localStorage.getItem('loom.talk.ptt') !== '0'");
+    expect(VOICE_JS).toContain("localStorage.getItem('loom.talk.music') !== '0'");
+    expect(VOICE_JS).toContain("sess(musicPref() ? 'transient' : 'auto')");
+    expect(VOICE_JS).toContain("sess('play-and-record')");
+    expect(VOICE_JS.match(/getUserMedia\(\{/g)).toHaveLength(1);
   });
 
   it('encodes the WAV the Mac accepts', async () => {

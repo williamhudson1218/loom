@@ -3,21 +3,25 @@
 // Same rules as webapp.ts: CSP script-src 'self', no inline handlers, text through
 // textContent, plain ES2017 inside a template string (no backtick, no dollar-brace).
 //
-// The loop: Listening (the mic, a WebAudio RMS voice detector: ~1.2 s of quiet after speech
+// The loop: Listening (the mic, a WebAudio RMS voice detector: ~0.9 s of quiet after speech
 // ends the utterance; tapping the orb sends at once) -> Transcribing (16 kHz mono WAV, encoded
-// here, to /m/api/voice/transcribe) -> Sending (the words, 1.5 s to cancel) -> the ordinary
+// here, to /m/api/voice/transcribe) -> Sending (the words, a moment to cancel) -> the ordinary
 // /m/api/reply -> Working (polls /m/api/voice/turn) -> Summarizing (/m/api/voice/summary) ->
 // Speaking (tap to skip) -> Listening. The mic is released while the agent works and while the
 // summary plays, so iOS routes the voice to the speaker at full volume rather than the earpiece.
 // One <audio> element, unlocked inside the Talk tap, plays every summary.
-// Mute stops the mic until unmuted (the agent's turns and summaries go on). Push to talk (a
-// per-phone choice) replaces the voice detector: hold the orb to record, let go to send.
+// Mute stops the mic until unmuted (the agent's turns and summaries go on). Push to talk (the
+// default; a per-phone choice) replaces the voice detector: hold the orb to record, let go to send.
+// Keep music (a per-phone choice, on by default): the voice is played as a transient sound, which
+// iOS lays over other apps' audio instead of stopping it, and the mic is let go after every use so
+// music can come back. Off, the mic stays open for the whole conversation: iOS asks for it once
+// and the first word of a hold is never lost, but other audio stays paused.
 
 export const VOICE_JS = String.raw`
 (function () {
 'use strict';
 
-var VAD = { silenceMs: 1200, minSpeechMs: 250, maxMs: 60000, calibrateMs: 300, preRollMs: 300, floorK: 3, minThresh: 0.012 };
+var VAD = { silenceMs: 900, minSpeechMs: 250, maxMs: 60000, calibrateMs: 300, preRollMs: 300, floorK: 3, minThresh: 0.012 };
 var T = null; // the open session
 var AUD = null; // the one audio element, unlocked by the Talk tap
 
@@ -62,8 +66,22 @@ function wavBlob(samples, rate) {
   return new Blob([buf], { type: 'audio/wav' });
 }
 
+// ---- the audio session and the mic ---------------------------------------------------
+// Safari's audio session type (iOS 16.4+): 'transient' plays over other apps' audio, 'play-and-record'
+// is what an open mic needs. Elsewhere this is a no-op.
+function sess(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) { /* unsupported */ } }
+function musicPref() { try { return localStorage.getItem('loom.talk.music') !== '0'; } catch (e) { return true; } }
+function quiet() { sess(musicPref() ? 'transient' : 'auto'); }
+function micLive(s) { return !!s && s.getTracks().some(function (k) { return k.readyState === 'live'; }); }
+function getMic(have) {
+  if (micLive(have)) return Promise.resolve(have);
+  sess('play-and-record');
+  return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+}
+
 // ---- audio out -----------------------------------------------------------------------
 function unlockAudio() {
+  quiet();
   if (!AUD) { AUD = new Audio(); AUD.setAttribute('playsinline', ''); AUD.preload = 'auto'; }
   AUD.muted = false;
   try {
@@ -99,14 +117,14 @@ var HINT = { idle: 'Tap the circle and speak', listening: 'Speak. Pause to send,
   working: 'You’ll hear a summary when its turn ends', summarizing: '', speaking: 'Tap to skip', setup: 'Set up voice on your Mac: Settings › Devices › Conversation mode', error: '',
   muted: 'The mic is off. Tap the circle or Unmute to talk.', ptt: 'Hold the circle while you speak. Let go to send.', holding: 'Let go to send' };
 // Push to talk is a lasting choice (this phone); mute lasts for one conversation.
-function pttPref() { try { return localStorage.getItem('loom.talk.ptt') === '1'; } catch (e) { return false; } }
+function pttPref() { try { return localStorage.getItem('loom.talk.ptt') !== '0'; } catch (e) { return true; } }
 function savePtt(on) { try { localStorage.setItem('loom.talk.ptt', on ? '1' : '0'); } catch (e) {} }
 
 function open(opts) {
   if (T) close();
   stopReading();
   unlockAudio();
-  var t = T = { key: opts.key, name: opts.name || 'session', state: '', alive: true, log: [], poll: 0, timers: [], mic: null, ctx: null, node: null, lock: null, sent: '', seenWorking: false, idleStreak: 0, sentAt: 0, said: 0, q: [], playing: false, drain: null, onClose: opts.onClose, muted: false, ptt: pttPref(), held: false };
+  var t = T = { key: opts.key, name: opts.name || 'session', state: '', alive: true, log: [], poll: 0, timers: [], mic: null, ctx: null, node: null, lock: null, sent: '', seenWorking: false, idleStreak: 0, sentAt: 0, said: 0, q: [], playing: false, drain: null, onClose: opts.onClose, muted: false, ptt: pttPref(), music: musicPref(), held: false };
   try { var AC = window.AudioContext || window.webkitAudioContext; t.ctx = new AC(); if (t.ctx.resume) t.ctx.resume(); } catch (e) { t.ctx = null; }
   t.ov = el('div', 'talk'); t.ov.setAttribute('role', 'dialog'); t.ov.setAttribute('aria-label', 'Conversation with ' + t.name);
   var top = el('div', 'talktop');
@@ -123,7 +141,8 @@ function open(opts) {
   t.freeBtn = btn('talkseg', 'Hands-free', function () { setPtt(t, false); });
   t.pttBtn = btn('talkseg', 'Push to talk', function () { setPtt(t, true); });
   var seg = el('div', 'talksegs'); seg.appendChild(t.freeBtn); seg.appendChild(t.pttBtn);
-  var ctl = el('div', 'talkctl'); ctl.appendChild(t.muteBtn); ctl.appendChild(seg);
+  t.musicBtn = btn('talkchip', '', function () { setMusic(t, !t.music); }, 'Keep music playing');
+  var ctl = el('div', 'talkctl'); ctl.appendChild(t.muteBtn); ctl.appendChild(seg); ctl.appendChild(t.musicBtn);
   t.label = el('div', 'talklabel'); t.status = el('div', 'talkstatus'); t.hint = el('div', 'talkhint'); t.live = el('div', 'talklive');
   t.stopBtn = btn('talkchip', 'Stop agent', function () { req('/m/api/interrupt', { json: { key: t.key } }); }, 'Interrupt the agent (sends Esc)');
   t.logEl = el('div', 'talklog');
@@ -178,7 +197,7 @@ function close() {
   var t = T; if (!t) return;
   T = null; t.alive = false;
   t.timers.forEach(clearTimeout); clearInterval(t.poll);
-  stopMic(t);
+  stopMic(t, true);
   if (AUD) { try { AUD.pause(); } catch (e) {} }
   if (t.lock) { try { t.lock.release(); } catch (e) {} }
   if (t.ctx && t.ctx.close) { try { t.ctx.close(); } catch (e) {} }
@@ -195,14 +214,24 @@ function orbTap(t) {
   if (t.state === 'listening') return; // nothing said yet
   if (t.state === 'idle' || t.state === 'error') { if (t.ctx && t.ctx.resume) t.ctx.resume(); return listen(t); }
   if (t.state === 'sending') { t.timers.forEach(clearTimeout); t.timers = []; say(t, 'you', '(cancelled) ' + t.pendingText); t.pendingText = ''; return listen(t); }
-  if (t.state === 'speaking') { try { AUD.pause(); } catch (e) {} return listen(t); }
+  if (t.state === 'speaking') { AUD.onended = null; try { AUD.pause(); } catch (e) {} return listen(t); }
 }
 
 // ---- listening -------------------------------------------------------------------------
-function stopMic(t) {
+// Stops recording. The mic itself is let go too, unless Keep music is off (then it stays open for
+// the conversation) and off is not asked for.
+function stopMic(t, off) {
   if (t.node) { try { t.node.disconnect(); } catch (e) {} t.node.onaudioprocess = null; t.node = null; }
   if (t.src) { try { t.src.disconnect(); } catch (e) {} t.src = null; }
-  if (t.mic) { t.mic.getTracks().forEach(function (k) { k.stop(); }); t.mic = null; }
+  if (!t.mic || (!off && !t.music && t.alive)) return;
+  t.mic.getTracks().forEach(function (k) { k.stop(); }); t.mic = null;
+  quiet();
+}
+// A mic that arrived after the moment passed.
+function dropMic(t, stream) {
+  if (!t.alive) { if (t.mic !== stream) stream.getTracks().forEach(function (k) { k.stop(); }); return quiet(); }
+  if (!t.mic) t.mic = stream;
+  stopMic(t);
 }
 
 // ---- mute and push to talk ---------------------------------------------------------------
@@ -210,6 +239,8 @@ function paintCtl(t) {
   t.muteBtn.textContent = t.muted ? 'Unmute' : 'Mute';
   t.muteBtn.setAttribute('aria-pressed', t.muted ? 'true' : 'false');
   t.muteBtn.style.display = t.ptt ? 'none' : '';
+  t.musicBtn.textContent = t.music ? 'Keep music: on' : 'Keep music: off';
+  t.musicBtn.setAttribute('aria-pressed', t.music ? 'true' : 'false');
   t.freeBtn.setAttribute('aria-pressed', t.ptt ? 'false' : 'true');
   t.pttBtn.setAttribute('aria-pressed', t.ptt ? 'true' : 'false');
   t.ov.setAttribute('data-ptt', t.ptt ? '1' : '0');
@@ -220,24 +251,30 @@ function setMuted(t, on) {
   t.muted = !!on; paintCtl(t);
   if (micState(t)) { t.rec = null; stopMic(t); listen(t); }
 }
+function setMusic(t, on) {
+  t.music = !!on; try { localStorage.setItem('loom.talk.music', t.music ? '1' : '0'); } catch (e) {}
+  paintCtl(t);
+  t.hint.textContent = t.music ? 'Music keeps playing under the voice. iOS may ask for the mic again.' : 'The mic stays open for this conversation. Other audio stays paused.';
+  if (micState(t)) { t.held = false; t.rec = null; stopMic(t, true); listen(t); } else if (!t.mic) quiet();
+}
 function setPtt(t, on) {
   t.ptt = !!on; t.muted = false; savePtt(t.ptt); paintCtl(t);
   if (micState(t)) { t.held = false; t.rec = null; stopMic(t); listen(t); }
 }
 function pttStart(t) {
   if (!(t.state === 'ptt' || t.state === 'idle' || t.state === 'error' || t.state === 'speaking')) return;
-  if (t.state === 'speaking') { try { AUD.pause(); } catch (e) {} t.live.textContent = ''; }
+  if (t.state === 'speaking') { AUD.onended = null; try { AUD.pause(); } catch (e) {} t.live.textContent = ''; }
   t.held = true;
   set(t, 'holding');
   if (!t.ctx || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { t.held = false; set(t, 'error', 'This browser can’t record audio.'); return; }
   if (t.ctx.resume) t.ctx.resume();
-  navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (stream) {
-    if (!t.alive || !t.held || t.state !== 'holding') { stream.getTracks().forEach(function (k) { k.stop(); }); return; }
+  getMic(t.mic).then(function (stream) {
+    if (!t.alive || !t.held || t.state !== 'holding') return dropMic(t, stream);
     t.mic = stream;
     capture(t, stream, true);
   }, function () {
     if (!t.alive) return;
-    t.held = false;
+    t.held = false; quiet();
     set(t, 'ptt', 'Allow the microphone for Loom in Settings, then hold the circle again.');
   });
 }
@@ -252,18 +289,19 @@ function pttEnd(t) {
 }
 
 function listen(t) {
-  if (t.muted && !t.ptt) { stopMic(t); set(t, 'muted'); return; }
+  if (t.muted && !t.ptt) { stopMic(t, true); set(t, 'muted'); return; }
   if (t.ptt) { stopMic(t); set(t, 'ptt'); return; }
   set(t, 'listening');
   if (!t.ctx || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { set(t, 'error', 'This browser can’t record audio.'); return; }
   if (t.ctx.resume) t.ctx.resume();
-  navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (stream) {
-    if (!t.alive || (t.state !== 'listening')) { stream.getTracks().forEach(function (k) { k.stop(); }); return; }
+  getMic(t.mic).then(function (stream) {
+    if (!t.alive || (t.state !== 'listening')) return dropMic(t, stream);
     t.mic = stream;
     capture(t, stream);
   }, function () {
     if (!t.alive) return;
     // iOS asks again after the mic was released and no tap started this: one tap brings it back.
+    quiet();
     set(t, 'idle', 'Tap the circle to talk. If it keeps failing, allow the microphone for Loom in Settings.');
   });
 }
@@ -334,7 +372,7 @@ function sending(t, text) {
       t.sent = flat(text).slice(0, 40); t.said = 0; t.q = []; t.seenWorking = false; t.sentAt = Date.now();
       working(t);
     });
-  }, 800);
+  }, t.ptt ? 250 : 600);
 }
 
 function working(t) {
@@ -363,7 +401,7 @@ function working(t) {
       else t.idleStreak = 0;
       if (t.idleStreak >= 2) { clearInterval(t.poll); afterNotes(t, function () { earcon(t.ctx); summarize(t, t.said); }); }
     });
-  }, 700);
+  }, 400);
 }
 
 // Progress notes: one at a time through the one audio element, each a few sentences' parts at most.
@@ -380,17 +418,29 @@ function noteDone(t) {
   if (t.q.length) return pump(t);
   if (t.drain) { var f = t.drain; t.drain = null; f(); }
 }
-function notePart(t, text, i) {
-  req('/m/api/voice/say', { json: { text: text, part: i } }).then(function (x) {
+function notePart(t, text, i) { playParts(t, text, i, null, function () { noteDone(t); }); }
+function sayPart(text, i) {
+  return req('/m/api/voice/say', { json: { text: text, part: i } }).then(function (x) { return x.ok && x.json.audio ? { audio: x.json.audio, parts: x.json.parts || 1 } : null; });
+}
+// Plays text from part i on: each part is a sentence or a few, and the next one is made while this
+// one plays. got is part i when the caller already has it. done(ok, played) runs once, at the end
+// or at the first failure; played is false when the phone refused to start the audio.
+function playParts(t, text, i, got, done) {
+  var go = function (j) {
     if (!t.alive) return;
-    if (!x.ok || !x.json.audio) return noteDone(t);
-    AUD.onended = function () { if (i + 1 < (x.json.parts || 1)) notePart(t, text, i + 1); else noteDone(t); };
-    AUD.onerror = function () { noteDone(t); };
+    if (!j) return done(false, true);
+    var next = i + 1 < j.parts ? sayPart(text, i + 1) : null;
+    AUD.onended = function () {
+      if (!next) return done(true, true);
+      next.then(function (n) { if (t.alive && AUD.onended) playParts(t, text, i + 1, n, done); });
+    };
+    AUD.onerror = function () { done(false, true); };
     AUD.muted = false;
-    AUD.src = '/m/api/voice/audio?id=' + encodeURIComponent(x.json.audio);
+    AUD.src = '/m/api/voice/audio?id=' + encodeURIComponent(j.audio);
     var p = AUD.play();
-    if (p && p.catch) p.catch(function () { noteDone(t); });
-  });
+    if (p && p.catch) p.catch(function () { done(false, false); });
+  };
+  if (got) go(got); else sayPart(text, i).then(go);
 }
 // Runs fn once the notes already queued have been heard.
 function afterNotes(t, fn) {
@@ -406,20 +456,20 @@ function summarize(t, spoken) {
     var text = String(r.json.text || '');
     if (!text && !r.json.audio) return listen(t);
     if (text) say(t, 'agent', text);
-    speak(t, r.json.audio, text);
+    speak(t, r.json.audio, text, r.json.parts || 1);
   });
 }
 
-function speak(t, id, text) {
+function speak(t, id, text, parts) {
   set(t, 'speaking');
   t.live.textContent = text || '';
   var done = function () { if (t.alive && t.state === 'speaking') { t.live.textContent = ''; listen(t); } };
   if (!id || !AUD) return later(t, done, 2500);
-  AUD.onended = done;
-  AUD.onerror = function () { later(t, done, 2000); };
-  AUD.src = '/m/api/voice/audio?id=' + encodeURIComponent(id);
-  var p = AUD.play();
-  if (p && p.catch) p.catch(function () { t.hint.textContent = 'Couldn’t play the voice. Tap to continue.'; set(t, 'speaking', 'Couldn’t play the voice. Tap to continue.'); });
+  playParts(t, text, 0, { audio: id, parts: parts || 1 }, function (ok, played) {
+    if (ok) return done();
+    if (played) return later(t, done, 2000);
+    set(t, 'speaking', 'Couldn’t play the voice. Tap to continue.');
+  });
 }
 
 // ---- dictation: the composer's mic -----------------------------------------------------
@@ -436,9 +486,10 @@ function dictate(opts) {
     if (node) { try { node.disconnect(); } catch (e) {} node.onaudioprocess = null; node = null; }
     if (src) { try { src.disconnect(); } catch (e) {} src = null; }
     if (stream) { stream.getTracks().forEach(function (k) { k.stop(); }); stream = null; }
+    if (!T || !T.mic) quiet();
     try { ctx.close(); } catch (e) {}
   }
-  navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (st) {
+  getMic(null).then(function (st) {
     if (ended) { st.getTracks().forEach(function (k) { k.stop(); }); return; }
     stream = st;
     var rate = ctx.sampleRate, size = 4096, msPer = size / rate * 1000, mute = ctx.createGain();
@@ -594,7 +645,7 @@ export const VOICE_CSS = String.raw`
 .talk[data-state="muted"] .talkorb { background:radial-gradient(circle at 35% 30%, #8a93a6, #4b5263 70%); box-shadow:none; }
 .talk[data-state="muted"] .talkring, .talk[data-state="ptt"] .talkring { display:none; }
 .talk[data-ptt="1"] .talkorb { touch-action:none; -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
-.talkctl { flex:none; display:flex; align-items:center; justify-content:center; gap:10px; padding:10px 0 12px; }
+.talkctl { flex:none; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:10px; padding:10px 0 12px; }
 .talkmute[aria-pressed="true"] { background:#d9443a; border-color:#d9443a; color:#fff; }
 .talksegs { display:flex; border:1px solid var(--border); border-radius:999px; padding:2px; }
 .talkseg { border:0; background:transparent; color:var(--muted, #9aa3b5); border-radius:999px; padding:6px 12px; font:500 13px/1 inherit; }

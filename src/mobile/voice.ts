@@ -22,7 +22,7 @@ import { voicePaths, voiceStatus, whisperBin, WHISPER_MODEL, KOKORO_FILES, type 
 //   GET  /m/api/voice/status            { ready, tts }
 //   POST /m/api/voice/transcribe        WAV bytes (10 MB max) -> { text }
 //   GET  /m/api/voice/turn?key=         { working, at_prompt, since_user, last_user, can_reply, live_status, say: [{ i, text }] }
-//   POST /m/api/voice/summary {key, spoken?}  { text, audio: id | null }
+//   POST /m/api/voice/summary {key, spoken?}  { text, audio: id | null, parts }   (audio is part 0 of text; the phone asks /say for the rest)
 //   POST /m/api/voice/say {text, part}  { audio: id, part, parts }   (hold a message on the phone to hear it, a few sentences at a time)
 //   GET  /m/api/voice/audio?id=         the audio (device auth, pruned after 15 min)
 
@@ -33,6 +33,8 @@ export const VOICE = {
   turnChars: 9_000,
   readChars: 12_000,
   /** A read-aloud part: short enough to synthesize in a second or two. The first is shorter still, so the voice starts sooner. */
+  /** A final reply shorter than this, written in plain words, is spoken as it is: no summary call (~5 s). */
+  plainChars: 600,
   partChars: 320,
   firstPartChars: 90,
   kokoroIdleMs: 15 * 60_000,
@@ -388,8 +390,10 @@ export function readParts(s: string): string[] {
 
 /** A short reply the agent already wrote for a person (no code, links, paths or markdown) can be spoken as it is. */
 export function alreadySpeakable(turn: MobileMsg[]): string {
-  const text = turn.filter((m) => m.role === 'assistant').map((m) => m.text.trim()).join(' ').trim();
-  if (!text || text.length >= 300) return '';
+  const raw = turn.filter((m) => m.role === 'assistant').map((m) => m.text.trim()).join(' ').trim();
+  if (!raw || raw.length >= VOICE.plainChars) return '';
+  // Bold is only dress: the same words are still what we would say.
+  const text = raw.replace(/\*\*([^*\n]+)\*\*/g, '$1');
   if (/`|https?:\/\/|(^|\s)[~.]?\/?[\w.@-]+\/[\w.@/-]+|[*#|<>{}\[\]]|^\s*(?:[-•]|\d+[.)])\s/m.test(text)) return '';
   return flat(text);
 }
@@ -547,9 +551,10 @@ function getTurn(ctx: RouteCtx): void {
 }
 
 // One summary per turn: a retried or doubled call reuses the first one's text and audio.
-const summaries = new Map<string, Promise<{ text: string; audio: string | null }>>();
+type Spoken = { text: string; audio: string | null; parts: number };
+const summaries = new Map<string, Promise<Spoken>>();
 
-async function summarize(c: MobileChat, spoken = 0): Promise<{ text: string; audio: string | null }> {
+async function summarize(c: MobileChat, spoken = 0): Promise<Spoken> {
   const all = turnSince(deps.messages(c));
   const lastUser = all.lastUser;
   // The first `spoken` messages of the turn were read out as they landed; say only what came after.
@@ -561,7 +566,7 @@ async function summarize(c: MobileChat, spoken = 0): Promise<{ text: string; aud
   const hit = summaries.get(sig);
   if (hit) return hit;
   // Everything the agent wrote was already spoken as it went: nothing new to say.
-  if (spoken > 0 && !atPrompt && !turn.some((m) => m.role === 'assistant')) return { text: '', audio: null };
+  if (spoken > 0 && !atPrompt && !turn.some((m) => m.role === 'assistant')) return { text: '', audio: null, parts: 0 };
   const p = (async () => {
     // A short plain reply skips the model (~5 s): it is already what we would say. A prompt always asks, to describe it.
     let text = atPrompt ? '' : alreadySpeakable(turn);
@@ -573,13 +578,16 @@ async function summarize(c: MobileChat, spoken = 0): Promise<{ text: string; aud
       }
     }
     if (!text) text = fallbackSummary(turn, atPrompt);
+    // Only the first part is made here, so the voice starts after a sentence's worth of work;
+    // the phone asks /say for each later part while the one before it plays.
+    const parts = readParts(text);
     let audio: string | null = null;
     try {
-      audio = (await deps.speak(text)).id;
+      audio = (await deps.speak(parts[0] ?? text)).id;
     } catch (e) {
       console.error('[loom] voice tts failed:', (e as Error).message);
     }
-    return { text, audio };
+    return { text, audio, parts: Math.max(parts.length, 1) };
   })();
   summaries.set(sig, p);
   p.catch(() => summaries.delete(sig));
