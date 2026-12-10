@@ -12,6 +12,7 @@ import { applyEvent } from '../src/events.ts';
 import { addDraft, readOutbox } from '../src/outbox.ts';
 import { termToken } from '../src/ptybridge.ts';
 import { openDb } from '../src/db.ts';
+import { createPersona } from '../src/personas.ts';
 import { setSetting } from '../src/settingsSchema.ts';
 
 // The plugin's HTTP surface (/api/cli/*), through the real server and its guard.
@@ -27,6 +28,7 @@ let dir: string;
 let dbFile: string;
 let outbox: string;
 const delivered: [string, string][] = [];
+const agentSends: [string, string | undefined][] = [];
 const slackCalls: { method: string; body: any }[] = [];
 let slackOn = true;
 
@@ -64,6 +66,10 @@ beforeAll(async () => {
     deliver: (p, t) => {
       delivered.push([p, t]);
       return { ok: true, detail: 'delivered' };
+    },
+    personaSend: async (text, project) => {
+      agentSends.push([text, project]);
+      return { status: 200, body: { ok: true, decision: { decision: 'resume', reason: 'It fits.' } } };
     },
     legacyThreads: () => ({ 'C0TESTCHAN9/1793800000.000001': { url: 'https://acme.slack.com/archives/C0TESTCHAN9/p1793800000000001', session_id: 'legacy-sid', cwd: '/old' } }),
     slackOn: () => slackOn,
@@ -200,16 +206,33 @@ describe('/api/cli/route/send', () => {
 
   it('refuses your own pane, an unknown or ambiguous name, an editor, and an over-long text', async () => {
     expect((await call('POST', '/api/cli/route/send', { to: 'blue-vanilla', text: 'x', pane: '%1' })).status).toBe(409);
-    expect((await call('POST', '/api/cli/route/send', { to: 'blue-vanila', text: 'x' })).status).toBe(404);
+    const miss = await call('POST', '/api/cli/route/send', { to: 'blue-vanila', text: 'x' });
+    expect(miss.status).toBe(404);
+    expect(miss.body.detail).toMatch(/^no pane or agent named blue-vanila/);
     expect((await call('POST', '/api/cli/route/send', { to: 'twin', text: 'x' })).status).toBe(409);
     expect((await call('POST', '/api/cli/route/send', { to: 'quiet-editor', text: 'x' })).status).toBe(409);
     expect((await call('POST', '/api/cli/route/send', { to: 'cozy-donut', text: 'y'.repeat(ROUTE_MAX + 1) })).status).toBe(400);
     expect(delivered).toEqual([]);
   });
 
+  it('an agent handle, with or without the @, goes to the agent from the sender\'s folder; the list names the agents', async () => {
+    const db = new Database(dbFile);
+    applySchema(db);
+    createPersona(db, { name: 'Mario', handle: 'mario', area: 'Integrations', brief: '', project_dir: '' }, 1);
+    db.close();
+    for (const to of ['@mario', 'Mario']) {
+      const r = await call('POST', '/api/cli/route/send', { to, text: '[to mario from blue-vanilla] look at this', pane: '%1' });
+      expect(r).toMatchObject({ status: 200, body: { ok: true, detail: 'sent to @mario (Mario): continued one of its chats. It fits.' } });
+    }
+    expect(agentSends).toEqual([['@mario [to mario from blue-vanilla] look at this', '/tmp/a'], ['@mario [to mario from blue-vanilla] look at this', '/tmp/a']]);
+    expect(delivered).toEqual([]);
+    expect((await call('GET', '/api/cli/route')).body.agents).toEqual([{ handle: 'mario', name: 'Mario', area: 'Integrations' }]);
+    expect((await call('POST', '/api/cli/route/send', { to: 'luigi', text: 'x' })).body.detail).toMatch(/agents: @mario$/);
+  });
+
   it('tmux helpers: list-panes parsing and literal-then-Enter delivery (fake runner)', () => {
-    const out = '%1\tblue-vanilla\tloom-a:1.0\t2.1.319\tFix ACH\t/tmp/a\n%9\t\tloom-a:1.3\tzsh\t\t/tmp\n';
-    expect(tmuxNamedPanes(() => out).map((p) => p.name)).toEqual(['blue-vanilla']);
+    const out = '%1\tblue-vanilla\tloom-view-8247bff1bd:1.0\t2.1.319\tFix ACH\t/tmp/a\n%1\tblue-vanilla\tloom-a:1.0\t2.1.319\tFix ACH\t/tmp/a\n%1\tblue-vanilla\tloom-view-ea7a39205b:1.0\t2.1.319\tFix ACH\t/tmp/a\n%9\t\tloom-a:1.3\tzsh\t\t/tmp\n';
+    expect(tmuxNamedPanes(() => out).map((p) => [p.name, p.target])).toEqual([['blue-vanilla', 'loom-a:1.0']]);
     const argv: string[][] = [];
     expect(tmuxDeliver('%2', 'hi', (a) => { argv.push(a); return ''; }).ok).toBe(true);
     expect(argv).toEqual([['send-keys', '-t', '%2', '-l', 'hi'], ['send-keys', '-t', '%2', 'Enter']]);

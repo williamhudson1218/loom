@@ -24,6 +24,8 @@ import { isOrchestratorRef } from '../orchsession.ts';
 import { frontBundleId } from '../frontapp.ts';
 import { SoundCoordinator, paneFocused, playSound, type SoundDeps, type SoundEvent } from '../sounds.ts';
 import type { RouteCtx, RouteDef, Verdict } from './index.ts';
+import { listPersonas } from '../personas.ts';
+import { getPersonaDeps, sendPersonaText } from './personas.ts';
 
 // The plugin's `loom` CLI and hooks (§4.3). Every route here is kind 'cli' (§13):
 // Loom's own Host, no Origin, and `x-loom-cli-token` from $LOOM_HOME/cli-token.
@@ -48,6 +50,8 @@ export interface CliDeps {
   panes(): NamedPane[];
   /** Type `text` into a pane, then Enter as its own key. */
   deliver(paneId: string, text: string): { ok: boolean; detail: string };
+  /** `@handle text` to an agent: Loom continues one of its chats or starts one (routes/personas.ts sendPersonaText). */
+  personaSend(text: string, project?: string): Promise<{ status: number; body: Record<string, unknown> }>;
   /** The old hook's thread state (a fallback while it may still be written). */
   legacyThreads(): Record<string, ThreadRec>;
   slackOn(): boolean;
@@ -81,7 +85,10 @@ export interface NamedPane {
   path: string;
 }
 
-/** list-panes over Loom's socket: every pane that carries an @name. */
+/**
+ * list-panes over Loom's socket: every pane that carries an @name, once. A pane shows once per session its window is
+ * linked into (Loom's view sessions share windows with the real one): the row from an ordinary session wins.
+ */
 export function tmuxNamedPanes(run: (args: string[]) => string = (a) => tmux(a)): NamedPane[] {
   let out = '';
   try {
@@ -89,11 +96,14 @@ export function tmuxNamedPanes(run: (args: string[]) => string = (a) => tmux(a))
   } catch {
     return [];
   }
-  return out
-    .split('\n')
-    .map((l) => l.split('\t'))
-    .filter((f) => f.length >= 6 && f[0].startsWith('%') && f[1])
-    .map(([pane_id, name, target, command, topic, p]) => ({ pane_id, name, target, command, topic, path: p }));
+  const byId = new Map<string, NamedPane>();
+  for (const f of out.split('\n').map((l) => l.split('\t'))) {
+    if (f.length < 6 || !f[0].startsWith('%') || !f[1]) continue;
+    const [pane_id, name, target, command, topic, p] = f;
+    const had = byId.get(pane_id);
+    if (!had || (isViewSession(had.target.split(':')[0]) && !isViewSession(target.split(':')[0]))) byId.set(pane_id, { pane_id, name, target, command, topic, path: p });
+  }
+  return [...byId.values()];
 }
 
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -123,6 +133,7 @@ let deps: CliDeps = {
   live: () => [],
   panes: () => (inTests ? [] : tmuxNamedPanes()),
   deliver: (p, t) => (inTests ? { ok: false, detail: 'tmux delivery is off under tests' } : tmuxDeliver(p, t)),
+  personaSend: (text, project) => sendPersonaText(getPersonaDeps(), text, { project }),
   legacyThreads: () => (legacyStateDir() ? readThreads(path.join(legacyStateDir(), 'slack-threads.json')) : {}),
   slackOn: () => slackFeatureOn('react'),
   slack: {},
@@ -266,7 +277,8 @@ function getActions(ctx: RouteCtx): void {
 }
 
 function getRoute(ctx: RouteCtx): void {
-  ctx.json(200, { ok: true, panes: deps.panes().map(({ path: _p, ...p }) => p) });
+  const agents = withDb((db) => listPersonas(db).map((p) => ({ handle: p.handle, name: p.name, area: p.area })));
+  ctx.json(200, { ok: true, panes: deps.panes().map(({ path: _p, ...p }) => p), agents });
 }
 
 const isClaude = (command: string) => /^\d+\.\d+\.\d+/.test(command);
@@ -275,14 +287,27 @@ export const ROUTE_MAX = 1000;
 
 async function postRouteSend(ctx: RouteCtx): Promise<void> {
   const b = await ctx.body();
-  const to = typeof b?.to === 'string' ? b.to.trim() : '';
+  const to = typeof b?.to === 'string' ? b.to.trim().replace(/^@/, '') : '';
   const from = typeof b?.pane === 'string' ? b.pane : '';
   const text = typeof b?.text === 'string' ? b.text.replace(/\s*\n\s*/g, ' ').trim() : '';
   if (!to || !text) return ctx.json(400, { ok: false, detail: 'to and text are required' });
   if (text.length > ROUTE_MAX) return ctx.json(400, { ok: false, detail: `text is over ${ROUTE_MAX} characters; write it to a file and send a pointer` });
   const panes = deps.panes();
   const hits = panes.filter((p) => p.name === to);
-  if (!hits.length) return ctx.json(404, { ok: false, detail: `no pane named ${to}; live names: ${panes.map((p) => p.name).join(', ') || 'none'}` });
+  if (!hits.length) {
+    // Not a pane: an agent's handle. Loom picks the chat (continues one of the agent's, or starts one) as it does for @handle in the composer.
+    const agents = withDb((db) => listPersonas(db));
+    const agent = agents.find((a) => a.handle === to.toLowerCase());
+    if (agent) {
+      const r = await deps.personaSend(`@${agent.handle} ${text}`, panes.find((p) => p.pane_id === from)?.path || undefined);
+      const d = (r.body.decision ?? {}) as { decision?: string; reason?: string };
+      const how = d.decision === 'resume' ? 'continued one of its chats' : d.decision === 'relay' ? 'sent into its running chat' : 'started a new chat';
+      const ok = r.status === 200 && r.body.ok === true;
+      return ctx.json(ok ? 200 : r.status, { ok, detail: ok ? `sent to @${agent.handle} (${agent.name}): ${how}. ${d.reason ?? ''}`.trim() : String(r.body.detail ?? 'could not reach the agent') });
+    }
+    const handles = agents.map((a) => '@' + a.handle).join(', ');
+    return ctx.json(404, { ok: false, detail: `no pane or agent named ${to}; live names: ${panes.map((p) => p.name).join(', ') || 'none'}${handles ? '; agents: ' + handles : ''}` });
+  }
   if (hits.length > 1) return ctx.json(409, { ok: false, detail: `${hits.length} panes are named ${to}: ${hits.map((p) => p.pane_id).join(', ')}` });
   const p = hits[0];
   if (from && p.pane_id === from) return ctx.json(409, { ok: false, detail: `${to} is your own pane` });

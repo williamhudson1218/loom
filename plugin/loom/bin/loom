@@ -25,7 +25,7 @@
   loom thread stage <url> looking|blocked|done [note...] [--react]
   loom ship-label "<label>" [--repo <path>] | --show | --clear
   loom ship-lock acquire | release | status | wait [repo]   (<repo>'s git common dir, default the cwd's; no Loom needed)
-  loom route list | send <name> <text...>
+  loom route list | send <name or @agent> <text...>
   loom route new [--project <dir>] [--lane <lane>] (--prompt-file <p> | <text...>)   start a new chat (a fresh
                                                      agent) the way the composer's New thread does; prints its pane
   loom persona lessons "<lesson>" ["<lesson>" ...]   (an agent's chat) keep up to 3 durable lessons (300 chars each) in
@@ -1029,6 +1029,8 @@ def cmd_route(args):
                                                 p.get("command", ""), p.get("topic", "")))
         if not r.get("panes"):
             print("no named panes")
+        for a in r.get("agents") or []:
+            print("@%-17s agent  %s%s" % (a.get("handle", ""), a.get("name", ""), ": " + a["area"] if a.get("area") else ""))
     elif sub == "send":
         if len(args) < 3:
             die("usage: loom route send <name> <text...>", 2)

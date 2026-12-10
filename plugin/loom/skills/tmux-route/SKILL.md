@@ -1,6 +1,6 @@
 ---
 name: tmux-route
-description: Use when the user refers to another worker by its pane name ("talk to blue-vanilla", "ask cozy-donut what it found", "hand this off to hungry-hippo"), asks to give work to a new agent or start a new chat for it, asks what this worker is called, or when a message arrives starting `[to <name> from <name>]`. Resolves a Loom pane name to its pane and delivers a message or handoff brief into it.
+description: Use when the user refers to another worker by its pane name ("talk to blue-vanilla", "ask cozy-donut what it found", "hand this off to hungry-hippo"), names one of their agents by its handle ("@mario", "ask Mario", "pass this to dora"), asks to give work to a new agent or start a new chat for it, asks what this worker is called, or when a message arrives starting `[to <name> from <name>]`. Resolves a Loom pane name to its pane and delivers a message or handoff brief into it.
 ---
 
 # Routing to a named worker
@@ -37,6 +37,19 @@ loom route list      # pane id, name, target, running command, topic
 - **A Claude session** (the command is a version string): deliver a message as below.
 - **A shell:** the user means "run this there". Send the command, but ask first unless they asked for exactly that command.
 - **An editor, a dev server or anything else:** do not type into it. Tell the user what is running there.
+
+## An agent's handle (`@mario`)
+
+The user's named agents (`loom route list` prints them after the panes, as `@handle  agent  Name: area`) are not panes:
+an agent has many chats over time. Send to the handle and Loom picks the chat, continuing one of the agent's or starting
+a new one with its brief and memory:
+
+```bash
+loom route send @mario "[to mario from cozy-donut] ... reply with the tmux-route skill to cozy-donut"
+```
+
+The same rules as a pane message apply (one line, a pointer to a file for anything long, say who you are and how to
+reply). The reply comes back to your pane by name. Never look for a pane to stand in for an agent.
 
 ## Deliver a message
 
