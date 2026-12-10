@@ -2115,15 +2115,16 @@ function termCmd(action,bar){if(!termView)return;const msg=bar.querySelector('.t
 // Leaving a terminal parks it when it is a plain attach view of one chat (see termwarm.ts), else closes it.
 // Suggested replies under a chat's terminal: the phone's three (GET /api/term/suggest), shown while the chat is idle and
 // the agent spoke last. The row keeps its height when empty, so the terminal never resizes as they come and go.
-// They are fetched ahead for every idle chat (one at a time) and kept per pane, so opening a chat paints them at once.
+// They are fetched ahead for every idle chat (one at a time, each answer starting the next) and kept per pane, so opening
+// a chat paints them at once. The check runs on open, after each answer, and every 30 s.
 var sugCache={},sugIn={};
 function sugPaint(e,list){const sig=JSON.stringify(list);if(e.sugSig===sig)return;e.sugSig=sig;e.sug.textContent='';list.forEach(q=>{const b=document.createElement('button');b.type='button';b.textContent=q;b.title='Send: '+q;b.onclick=()=>sugSend(e,q);e.sug.appendChild(b);});}
 function sugShow(){const e=cur;if(!e||!e.sug||e.parked||e.destroyed)return;const c=sugCache[e.key];sugPaint(e,c?c.list:[]);}
-function sugGet(pane){if(sugIn[pane])return;sugIn[pane]=1;fetch('/api/term/suggest?pane='+encodeURIComponent(pane),{headers:{'x-loom-term-token':TERM_TOKEN}}).then(r=>r.ok?r.json():null).then(j=>j&&j.ok&&Array.isArray(j.replies)?j.replies:[]).catch(()=>[]).then(list=>{delete sugIn[pane];sugCache[pane]={list:list,at:Date.now()};sugShow();});}
+function sugGet(pane){if(sugIn[pane])return;sugIn[pane]=1;fetch('/api/term/suggest?pane='+encodeURIComponent(pane),{headers:{'x-loom-term-token':TERM_TOKEN}}).then(r=>r.ok?r.json():null).then(j=>j&&j.ok&&Array.isArray(j.replies)?j.replies:[]).catch(()=>[]).then(list=>{delete sugIn[pane];sugCache[pane]={list:list,at:Date.now()};if(!document.hidden)sugTick();});}
 function sugSend(e,q){sugCache[e.key]={list:[],at:Date.now()};sugShow();fetch('/api/term/reply',{method:'POST',headers:{'content-type':'application/json','x-loom-term-token':TERM_TOKEN},body:JSON.stringify({pane:e.key,text:q})}).then(r=>r.json()).then(j=>{if(!j||!j.ok)toast('Could not send the reply','#8a2b2e');}).catch(()=>toast('Could not send the reply','#8a2b2e'));try{e.term.focus();}catch(x){}}
 function sugTick(){const now=cur&&cur.sug&&!cur.parked?cur.key:'';const idle={};let ahead='';for(const k in DATA.live){const l=DATA.live[k];if(!l||l.agent!=='claude'||!l.pane_id)continue;if(l.working){delete sugCache[l.pane_id];continue;}idle[l.pane_id]=1;if(!sugCache[l.pane_id]&&!ahead&&l.pane_id!==now)ahead=l.pane_id;}for(const p in sugCache)if(!idle[p])delete sugCache[p];
-if(now&&idle[now]){const c=sugCache[now];if(!c||Date.now()-c.at>30000)sugGet(now);}if(ahead&&!Object.keys(sugIn).length)sugGet(ahead);sugShow();}
-setInterval(visOnly(sugTick),1500);
+if(now&&idle[now]){const c=sugCache[now];if(!c||Date.now()-c.at>25000)sugGet(now);}if(ahead&&!Object.keys(sugIn).length)sugGet(ahead);sugShow();}
+setInterval(visOnly(sugTick),30000);
 function closeTerm(){termSeq++;const e=cur;termKey='';termView='';cur=null;termRO=null;termWs=null;term=null;termFit=null;termEl=null;if(!e)return;
   if(e.key&&e.mode==='attach'&&!e.dead&&e.ws&&e.ws.readyState===1){e.parked=true;dropGl(e);e.col.style.display='none';for(const x of termPool.park(e.key,e))destroyEnt(x.v);}else destroyEnt(e);}
 // WebGL only for the terminal on screen: a parked one falls back to the DOM renderer (no GPU context held while hidden),
