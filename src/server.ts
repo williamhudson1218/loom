@@ -61,7 +61,7 @@ import { cliAdapter, cliRunner, EMAIL_OFF_DETAIL, resolveEmailCli, type EmailAda
 import { chooseEmailRoute, gmailAdapter } from './gmailapi.ts';
 import { googleAccessToken, listGoogleAccounts, markGoogleReconnect, type GoogleAccount } from './googleoauth.ts';
 import { cachedFresh, checkFresh, clearFreshCache, currentSeen, ghActivityVia, ghMeVia, type FreshDeps } from './outboxfresh.ts';
-import { getDirectory as getDirectoryRaw, readDirectory } from './slackdir.ts';
+import { ensureUsers, getDirectory as getDirectoryRaw, readDirectory } from './slackdir.ts';
 import { execFile } from 'node:child_process';
 import { notifyScript, notifyUser } from './notify.ts';
 import { enteringNeeds, needText, watcherNeeds } from './watchers/attention.ts';
@@ -521,7 +521,14 @@ function pendingDrafts(): ReturnType<typeof pendingDraftsRaw> {
   const redrafts = readMarks();
   const scheduled = scheduledForCards();
   const now = Date.now();
-  return pendingDraftsRaw(undefined, undefined, { liveSessions, marks: readStaleMarks() }).map((d) => {
+  const raw = pendingDraftsRaw(undefined, undefined, { liveSessions, marks: readStaleMarks() });
+  try {
+    // External (Slack Connect) mentions are not in users.list: resolve them in the background for the next poll.
+    if (slackFeatureOn('directory')) ensureUsers(raw.flatMap((d) => d.messages ?? []));
+  } catch {
+    /* raw ids */
+  }
+  return raw.map((d) => {
     const s = outboxWatch.stateOf(d.id);
     const x0 = d.email && mailOff() ? { ...d, email_off: EMAIL_OFF_DETAIL } : d;
     const rv = redraftView(redrafts[d.id], d, now);

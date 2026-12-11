@@ -33,7 +33,7 @@ import { currentUpdateHost, updateApplyReply, updateCheckReply, updateStateReply
 import { searchArchive, type ArchiveResult } from '../findchat.ts';
 import { defaultRunner as defaultClaudeRunner, type ClaudeRunner } from '../analyzer.ts';
 import { getSetting } from '../settingsSchema.ts';
-import { getDirectory } from '../slackdir.ts';
+import { ensureUsers, getDirectory } from '../slackdir.ts';
 import { EMOJI_MAP } from '../emojimap.ts';
 import { STAY_AWAKE_CHOICES, restoreLidSleep, startStayAwake, stayAwakeStatus, stopStayAwake } from '../stayawake.ts';
 import { ARCHIVE_KEY, boardRowsFrom, modelOpts, resolveArchived, runSearch } from './search.ts';
@@ -716,6 +716,7 @@ export const draftApp = (d: Draft): 'slack' | 'gmail' | 'github' => (d.review &&
  * these messages mention. Only those, so the whole workspace directory never leaves the Mac.
  */
 export function slackCtxFor(texts: string[], dir: { users: Record<string, string>; channels: Record<string, string> } = getDirectory(), emoji: Record<string, string> = EMOJI_MAP) {
+  ensureUsers(texts);
   const out = { users: {} as Record<string, string>, channels: {} as Record<string, string>, emoji: {} as Record<string, string> };
   for (const t of texts) {
     for (const m of t.matchAll(/<@([UW][A-Z0-9]+)/g)) if (dir.users[m[1]]) out.users[m[1]] = dir.users[m[1]];

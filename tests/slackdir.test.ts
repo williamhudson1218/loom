@@ -1,8 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readDirectory, refreshDirectory } from '../src/slackdir.ts';
+import { ensureUsers, readDirectory, refreshDirectory, resetEnsureUsersForTests } from '../src/slackdir.ts';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'loom-dir-'));
 const fakeFetch = (routes: Record<string, unknown>): typeof fetch =>
@@ -44,5 +44,49 @@ describe('slack directory', () => {
     const d = await refreshDirectory({ token: 't', file, labelsFile: path.join(dir, 'x'), fetchImpl: fakeFetch({ 'users.list': new Error('offline'), 'emoji.list': { ok: false, error: 'missing_scope' } }) });
     expect(d.users).toEqual({ U1: 'Kept' });
     expect(d.custom).toEqual({ a: 'https://x' });
+  });
+
+  it('resolves an external mention via users.info and keeps it across a users.list refresh', async () => {
+    resetEnsureUsersForTests();
+    const dir = tmp();
+    const file = path.join(dir, 'd.json');
+    const labelsFile = path.join(dir, 'x');
+    let infoCalls = 0;
+    const fetchImpl = (async (url: string) => {
+      const method = new URL(url).pathname.split('/').pop()!;
+      if (method === 'users.info') {
+        infoCalls++;
+        return { status: 200, json: async () => ({ ok: true, user: { id: 'UEXT00001', name: 'ext', profile: { display_name: 'Ext Person' } } }) } as Response;
+      }
+      const body = method === 'users.list' ? { ok: true, members: [{ id: 'U1', name: 'in', profile: { display_name: 'Inside' } }] } : { ok: false, error: 'x' };
+      return { status: 200, json: async () => body } as Response;
+    }) as unknown as typeof fetch;
+    const opts = { token: 't', file, labelsFile, fetchImpl };
+
+    ensureUsers(['hi <@UEXT00001>'], opts);
+    ensureUsers(['again <@UEXT00001>'], opts); // in flight: no second lookup
+    await vi.waitFor(() => expect(readDirectory(file, labelsFile).users.UEXT00001).toBe('Ext Person'));
+    expect(infoCalls).toBe(1);
+
+    const d = await refreshDirectory(opts);
+    expect(d.users.U1).toBe('Inside');
+    expect(readDirectory(file, labelsFile).users.UEXT00001).toBe('Ext Person');
+  });
+
+  it('does not hammer an id that failed to resolve', async () => {
+    resetEnsureUsersForTests();
+    const dir = tmp();
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls++;
+      return { status: 200, json: async () => ({ ok: false, error: 'user_not_found' }) } as Response;
+    }) as unknown as typeof fetch;
+    const opts = { token: 't', file: path.join(dir, 'd.json'), labelsFile: path.join(dir, 'x'), fetchImpl };
+    ensureUsers(['<@UEXT00002>'], opts);
+    await vi.waitFor(() => expect(calls).toBe(1));
+    await new Promise((r) => setTimeout(r, 20));
+    ensureUsers(['<@UEXT00002>'], opts);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls).toBe(1);
   });
 });
