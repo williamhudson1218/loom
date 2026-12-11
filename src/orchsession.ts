@@ -143,10 +143,54 @@ export interface SuperviseDeps {
   uuid?: () => string;
   /** Pre-trust the folder in ~/.claude.json just before launch. Only called when orchestrator_trust is on. */
   pretrust?: (dir: string) => void;
+  /** True when the running orchestrator has finished its turn (Loom's own working / your_turn state). Absent or false: never roll. */
+  idle?: () => boolean;
+  /** The session's context size in tokens, 0 when unknown. Defaults to reading the transcript tail. */
+  contextTokens?: (file: string) => number;
 }
 
 export interface SuperviseMemo {
   launches: number[];
+  /** A roll is in flight: the next launch is a deliberate fresh start, not a crash restart, so it is not counted against the crash limit. */
+  rolling?: boolean;
+  /** No new launch or roll before this time. */
+  graceUntil?: number;
+}
+
+const TAIL_BYTES = 512 * 1024;
+
+/**
+ * The last assistant message's context size: input + cache read + cache creation
+ * tokens. Reads only the tail of the transcript, which can be hundreds of MB.
+ * 0 when the file is missing or no assistant usage is in the tail.
+ */
+export function orchContextTokens(file: string): number {
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size;
+    const len = Math.min(size, TAIL_BYTES);
+    const buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, size - len);
+    const lines = buf.toString('utf-8').split('\n');
+    if (size > len) lines.shift(); // a partial first line
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i].includes('"usage"')) continue;
+      try {
+        const o = JSON.parse(lines[i]);
+        const u = o?.message?.usage;
+        if (o?.type !== 'assistant' || !u) continue;
+        return (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+      } catch {
+        /* a truncated or foreign line */
+      }
+    }
+  } catch {
+    /* no transcript yet */
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+  return 0;
 }
 
 export type SuperviseResult =
@@ -195,8 +239,29 @@ export function superviseOrchestrator(db: Database.Database, files: OrchFiles, d
   let paneId = orchSettings.paneId(db);
   const world = deps.world();
   const pane = isOrchPane(deps.run, paneId) ? world.panes.find((p) => p.pane_id === paneId) : undefined;
-  if (pane?.agent) return { action: 'running', detail: 'running', paneId };
+  if (pane?.agent) {
+    const limit = getSetting(db, 'orchestrator_fresh_at_tokens');
+    if (limit > 0 && deps.idle?.() && now >= (memo.graceUntil ?? 0)) {
+      const tokens = (deps.contextTokens ?? orchContextTokens)(orchTranscriptPath(files.dir, sid));
+      if (tokens > limit) {
+        // A new id has no transcript, so the next pass launches a new session. /exit ends this one.
+        try {
+          deps.run(['send-keys', '-t', paneId, '-l', '/exit']);
+          deps.run(['send-keys', '-t', paneId, 'Enter']);
+        } catch (e) {
+          return { action: 'running', detail: 'roll failed: ' + (e as Error).message, paneId };
+        }
+        orchSettings.setSessionId(db, (deps.uuid ?? randomUUID)());
+        memo.rolling = true;
+        memo.graceUntil = now + LAUNCH_GRACE_MS;
+        logOrch(db, 'started', ORCH_PANE_NAME, `rolled the orchestrator to a fresh session at ${tokens} tokens`, now);
+        return { action: 'running', detail: `rolling to a fresh session at ${tokens} tokens`, paneId };
+      }
+    }
+    return { action: 'running', detail: 'running', paneId };
+  }
   const last = memo.launches.at(-1);
+  if (now < (memo.graceUntil ?? 0)) return { action: 'starting', detail: 'starting up', ...(pane ? { paneId } : {}) };
   if (last !== undefined && now - last < LAUNCH_GRACE_MS) return { action: 'starting', detail: 'starting up', ...(pane ? { paneId } : {}) };
   if (memo.launches.length >= MAX_LAUNCHES_PER_WINDOW) {
     return { action: 'gave_up', detail: `exited ${memo.launches.length} times in ${CRASH_WINDOW_MS / 60_000} min; not restarting until Loom restarts` };
@@ -219,7 +284,7 @@ export function superviseOrchestrator(db: Database.Database, files: OrchFiles, d
       }
     }
     orchSettings.setPaneId(db, paneId);
-    restarted = memo.launches.length > 0 || deps.exists(orchTranscriptPath(files.dir, sid));
+    restarted = memo.launches.length > 0 || !!memo.rolling || deps.exists(orchTranscriptPath(files.dir, sid));
   }
   const resume = deps.exists(orchTranscriptPath(files.dir, sid));
   // Editing ~/.claude.json needs the user's consent (wizard step 10 / Settings).
@@ -236,7 +301,12 @@ export function superviseOrchestrator(db: Database.Database, files: OrchFiles, d
   } catch (e) {
     return { action: 'refused', detail: 'send-keys failed: ' + (e as Error).message };
   }
-  memo.launches.push(now);
+  if (memo.rolling) {
+    memo.rolling = false;
+    memo.graceUntil = now + LAUNCH_GRACE_MS;
+  } else {
+    memo.launches.push(now);
+  }
   const action = restarted ? 'restarted' : 'started';
   logOrch(db, 'started', ORCH_PANE_NAME, `${action} the orchestrator (${resume ? 'resumed its session' : 'new session'})`, now);
   return { action, detail: resume ? 'resumed' : 'new session', paneId };

@@ -15,6 +15,7 @@ import {
   buildOrchestratorCommand,
   ensureOrchFiles,
   ensureOrchToken,
+  orchContextTokens,
   orchTranscriptPath,
   remoteControlUrl,
   superviseOrchestrator,
@@ -161,6 +162,65 @@ describe('orchestrator supervision', () => {
     // The window slides: once the old launches age out it tries again.
     r.tick(CRASH_WINDOW_MS);
     expect(superviseOrchestrator(r.db, r.files, r.deps, r.memo).action).toBe('restarted');
+  });
+
+  describe('rolling to a fresh session when context gets big', () => {
+    const running = (tokens: number, idle: boolean, limit?: number) => {
+      const r = rig({ panes: [pane('%9', { agent: true, command: 'node' })], role: { '%9': ORCH_ROLE }, transcript: true });
+      orchSettings.setPaneId(r.db, '%9');
+      orchSettings.setSessionId(r.db, 'old-sid');
+      if (limit !== undefined) r.db.prepare(`INSERT OR REPLACE INTO settings(key, value) VALUES ('orchestrator_fresh_at_tokens', ?)`).run(JSON.stringify(limit));
+      r.deps.idle = () => idle;
+      r.deps.contextTokens = () => tokens;
+      return r;
+    };
+    const exits = (r: ReturnType<typeof rig>) => r.calls.filter((c) => c[0] === 'send-keys' && c[4] === '/exit');
+
+    it('over the threshold and idle: new session id, /exit typed, then a new session launches without counting as a crash', () => {
+      const r = running(250_000, true);
+      expect(superviseOrchestrator(r.db, r.files, r.deps, r.memo).action).toBe('running');
+      expect(exits(r)).toHaveLength(1);
+      expect(r.calls.filter((c) => c[0] === 'send-keys').map((c) => c[3])).toEqual(['-l', 'Enter']);
+      expect(orchSettings.sessionId(r.db)).toBe('11111111-2222-3333-4444-555555555555');
+      expect(recentLog(r.db, 0).some((l) => l.text.includes('rolled the orchestrator to a fresh session at 250000 tokens'))).toBe(true);
+      // The agent is still exiting: no second roll, no launch.
+      r.deps.contextTokens = () => 900_000;
+      expect(superviseOrchestrator(r.db, r.files, r.deps, r.memo).action).toBe('running');
+      expect(exits(r)).toHaveLength(1);
+      // The pane is a shell: a new session (no transcript for the new id) starts.
+      r.world.panes[0].agent = false;
+      r.world.panes[0].command = 'zsh';
+      r.deps.exists = () => false;
+      r.tick(LAUNCH_GRACE_MS + 1);
+      expect(superviseOrchestrator(r.db, r.files, r.deps, r.memo).action).toBe('restarted');
+      expect(r.sends().at(-1)![4]).toContain("--session-id '11111111-2222-3333-4444-555555555555'");
+      expect(r.memo.launches).toHaveLength(0);
+      expect(superviseOrchestrator(r.db, r.files, r.deps, r.memo).action).toBe('starting');
+    });
+    it('busy: no roll', () => {
+      const r = running(250_000, false);
+      superviseOrchestrator(r.db, r.files, r.deps, r.memo);
+      expect(exits(r)).toHaveLength(0);
+      expect(orchSettings.sessionId(r.db)).toBe('old-sid');
+    });
+    it('under the threshold: no roll', () => {
+      const r = running(150_000, true);
+      superviseOrchestrator(r.db, r.files, r.deps, r.memo);
+      expect(exits(r)).toHaveLength(0);
+    });
+    it('0 disables it', () => {
+      const r = running(5_000_000, true, 0);
+      superviseOrchestrator(r.db, r.files, r.deps, r.memo);
+      expect(exits(r)).toHaveLength(0);
+    });
+  });
+
+  it('reads the context size off the tail of a transcript', () => {
+    const f = path.join(tmpDir(), 't.jsonl');
+    const line = (u: object) => JSON.stringify({ type: 'assistant', message: { usage: u } });
+    fs.writeFileSync(f, [line({ input_tokens: 1, cache_read_input_tokens: 1, cache_creation_input_tokens: 1 }), line({ input_tokens: 10, cache_read_input_tokens: 200, cache_creation_input_tokens: 3 }), JSON.stringify({ type: 'user', message: { content: 'x' } }), ''].join('\n'));
+    expect(orchContextTokens(f)).toBe(213);
+    expect(orchContextTokens(path.join(tmpDir(), 'none.jsonl'))).toBe(0);
   });
 
   it('does nothing when turned off, and does not type into a window running something else', () => {

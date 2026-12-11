@@ -377,6 +377,8 @@ function sxShip(){var sh=SX.data.ship;if(!sh)return '<p class="sxempty">loadingâ
 function sxOrch(){return sxKey('orchestrator_enabled',{kind:'toggle01',title:'Orchestrator',help:'A chat that supervises your other chats.'})+
    sxKey('perm_orchestrator',{kind:'seg',title:'Permission mode',help:'Same trade-off as chats.'})+
    sxKey('orchestrator_notify',{kind:'select',title:'Notify me',help:'When the orchestrator pings you.',labels:{needs_you:'Only when it asks a question',all:'On every report',off:'Never'}})+
+   sxKey('orchestrator_model',{title:'Model',help:'Passed as --model: sonnet, opus, haiku or a full model id. Empty uses your Claude default.',mono:true,w:140})+
+   sxKey('orchestrator_fresh_at_tokens',{title:'Start fresh at',help:'When it is idle and its context passes this size, Loom restarts it as a new session; the items carry over. 0 never does.',unit:'tokens',min:0})+
    sxKey('orchestrator_autostart',{title:'Start at launch',help:'Start it whenever Loom starts. Only matters when it is enabled.'})+
    sxPromptBlock();}
 function sxPromptBlock(){var pr=SX.data.prompt;if(!pr)return '<p class="sxempty">loadingâ€¦</p>';if(!pr.ok)return sxNote('Could not read the prompt.','err');

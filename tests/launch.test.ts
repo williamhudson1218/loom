@@ -19,6 +19,7 @@ import { setSetting } from '../src/settingsSchema.ts';
 import {
   LEGACY_LAUNCH_SETTINGS,
   SAFE_LAUNCH_SETTINGS,
+  type LaunchSettings,
   MAX_INLINE_PROMPT,
   claudeCommand,
   currentLaunchSettings,
@@ -78,10 +79,10 @@ describe('command lines under migrated settings are today’s, byte for byte', (
   });
   it('orchestrator, new and restarted', () => {
     expect(buildOrchestratorCommand({ files, sessionId: 'abc', resume: false }, S)).toBe(
-      `cd '/Users/x/.loom/orchestrator' && claude --session-id 'abc' --dangerously-skip-permissions --remote-control 'Loom orchestrator' --name 'Loom orchestrator' --mcp-config '/m.json' --append-system-prompt "$(cat '/p.md')" ${KICK_NEW}`,
+      `cd '/Users/x/.loom/orchestrator' && claude --session-id 'abc' --dangerously-skip-permissions --model 'sonnet' --remote-control 'Loom orchestrator' --name 'Loom orchestrator' --mcp-config '/m.json' --append-system-prompt "$(cat '/p.md')" ${KICK_NEW}`,
     );
     expect(buildOrchestratorCommand({ files, sessionId: 'abc', resume: true }, S)).toBe(
-      `cd '/Users/x/.loom/orchestrator' && ${RESUME_ENV} claude --resume 'abc' --dangerously-skip-permissions --remote-control 'Loom orchestrator' --name 'Loom orchestrator' --mcp-config '/m.json' --append-system-prompt "$(cat '/p.md')" ${KICK_RESTART}`,
+      `cd '/Users/x/.loom/orchestrator' && ${RESUME_ENV} claude --resume 'abc' --dangerously-skip-permissions --model 'sonnet' --remote-control 'Loom orchestrator' --name 'Loom orchestrator' --mcp-config '/m.json' --append-system-prompt "$(cat '/p.md')" ${KICK_RESTART}`,
     );
   });
 });
@@ -120,7 +121,7 @@ describe('a new user’s commands carry no skip-permissions, and Remote Control 
     expect(all[1]).toBe(`cd '/p q' && ${RESUME_ENV} claude --resume 's'`);
     expect(all[2]).toBe(`cd '/p q' && ${RESUME_ENV} claude --resume 's' --fork-session ${SEED}`);
     expect(all[3]).toBe(`cd '/p' && claude "$(cat '/b.md')"`);
-    expect(all[4]).toBe(`cd '/Users/x/.loom/orchestrator' && claude --session-id 'abc' --remote-control 'Loom orchestrator' --name 'Loom orchestrator' --mcp-config '/m.json' --append-system-prompt "$(cat '/p.md')" ${KICK_NEW}`);
+    expect(all[4]).toBe(`cd '/Users/x/.loom/orchestrator' && claude --session-id 'abc' --model 'sonnet' --remote-control 'Loom orchestrator' --name 'Loom orchestrator' --mcp-config '/m.json' --append-system-prompt "$(cat '/p.md')" ${KICK_NEW}`);
   });
 });
 
@@ -184,6 +185,24 @@ describe('the settings source', () => {
       setLaunchSettingsSource(null);
     }
     expect(buildLaunchCommand({ ...base, sessionId: '', fresh: true })).toBe("cd '/p q' && claude");
+  });
+});
+
+describe('orchestrator model', () => {
+  const orch = (settings: LaunchSettings, resume: boolean) => claudeCommand({ kind: 'orch', dir: '/p', sid: 's', name: 'n', resume }, settings);
+  it('passes --model on a new session and on a resume', () => {
+    const s = { ...SAFE_LAUNCH_SETTINGS, orchestratorModel: 'opus' };
+    expect(orch(s, false)).toContain("claude --session-id 's' --model 'opus' --remote-control");
+    expect(orch(s, true)).toContain("claude --resume 's' --model 'opus' --remote-control");
+  });
+  it('passes no flag when empty', () => {
+    const s = { ...SAFE_LAUNCH_SETTINGS, orchestratorModel: '' };
+    expect(orch(s, false)).not.toContain('--model');
+    expect(orch(s, true)).not.toContain('--model');
+  });
+  it('defaults to sonnet and never touches chats', () => {
+    expect(readLaunchSettings(newUserDb()).orchestratorModel).toBe('sonnet');
+    expect(claudeCommand({ kind: 'chat', dir: '/p', sid: 's' }, SAFE_LAUNCH_SETTINGS)).not.toContain('--model');
   });
 });
 

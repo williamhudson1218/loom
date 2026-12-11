@@ -513,6 +513,16 @@ export const SETTINGS = [
     defaultNew: false, legacyUnset: true, restart: false,
   }),
   strDef(() => null, {
+    key: 'orchestrator_model', section: 'orch', label: 'Orchestrator model',
+    help: 'The model the orchestrator runs on (--model): sonnet, opus, haiku or a full model id. Empty uses your Claude default. Applies the next time the orchestrator starts.',
+    defaultNew: 'sonnet', legacyUnset: 'sonnet', restart: false,
+  }),
+  intDef(0, 2_000_000, {
+    key: 'orchestrator_fresh_at_tokens', section: 'orch', label: 'Fresh orchestrator at (tokens)',
+    help: 'When the orchestrator is idle and its context passes this many tokens, Loom starts it again as a new session; the items table carries the state over. 0 never does.',
+    defaultNew: 200000, legacyUnset: 200000, restart: false,
+  }),
+  strDef(() => null, {
     key: 'orchestrator_session_id', section: 'orch', label: 'Orchestrator session', help: 'The orchestrator chat’s session id.',
     defaultNew: '', legacyUnset: '', restart: false, internal: true,
   }),

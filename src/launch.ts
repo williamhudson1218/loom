@@ -111,6 +111,8 @@ export interface LaunchSettings {
   skipChats: boolean;
   skipWatchers: boolean;
   skipOrchestrator: boolean;
+  /** The orchestrator_model setting; '' means no --model flag (the user's default). */
+  orchestratorModel: string;
   rcWatchers: boolean;
 }
 
@@ -120,6 +122,7 @@ export const SAFE_LAUNCH_SETTINGS: LaunchSettings = {
   skipChats: false,
   skipWatchers: false,
   skipOrchestrator: false,
+  orchestratorModel: 'sonnet',
   rcWatchers: false,
 };
 
@@ -129,6 +132,7 @@ export const LEGACY_LAUNCH_SETTINGS: LaunchSettings = {
   skipChats: true,
   skipWatchers: true,
   skipOrchestrator: true,
+  orchestratorModel: 'sonnet',
   rcWatchers: true,
 };
 
@@ -138,6 +142,7 @@ export function readLaunchSettings(db: Database.Database): LaunchSettings {
     skipChats: getSetting(db, 'perm_chats') === 'skip',
     skipWatchers: getSetting(db, 'perm_watchers') === 'skip',
     skipOrchestrator: getSetting(db, 'perm_orchestrator') === 'skip',
+    orchestratorModel: getSetting(db, 'orchestrator_model'),
     rcWatchers: getSetting(db, 'rc_watchers'),
   };
 }
@@ -239,6 +244,7 @@ export function claudeCommand(input: ClaudeCommandInput, settings: LaunchSetting
       const name = input.name ?? '';
       const flags =
         (settings.skipOrchestrator ? skip : '') +
+        (settings.orchestratorModel ? ` --model ${shq(settings.orchestratorModel)}` : '') +
         // Always on: the orchestrator is the one session meant to be reached from a phone.
         ` --remote-control ${shq(name)}` +
         ` --name ${shq(name)}` +

@@ -339,6 +339,10 @@ export function orchTick(snap: Snap, now: number = Date.now(), io: TickIo = real
           acquire: (dir) => acquireManagedPane(dir, { run, ready: (id) => waitForShellReady(id, run) }),
           now: () => now,
           exists: (f) => fs.existsSync(f),
+          idle: () => {
+            const me = orchLive(snap, orchSettings.sessionId(db));
+            return !!me && !me.working;
+          },
         }, memo);
       }
       if (now - sweptAt >= SWEEP_EVERY_MS) {
