@@ -95,6 +95,29 @@ class Cli(HomeCase):
         self.run_cli("outbox", "supersede", "d1")
         self.assertEqual([(e["kind"], e["id"]) for e in self.events()], [("outbox.update", "d1"), ("outbox.supersede", "d1")])
 
+    def test_outbox_discard_hold_ready(self):
+        self.assertEqual(self.run_cli("outbox", "discard", "d1").returncode, 0)
+        self.assertEqual(self.run_cli("outbox", "hold", "d2", "after", "PR", "#412", "ships").returncode, 0)
+        self.assertEqual(self.run_cli("outbox", "ready", "d2").returncode, 0)
+        evs = self.events()
+        self.assertEqual([(e["kind"], e["id"]) for e in evs], [("outbox.discard", "d1"), ("outbox.hold", "d2"), ("outbox.ready", "d2")])
+        self.assertEqual(evs[1]["reason"], "after PR #412 ships")
+
+    def test_outbox_hold_needs_a_reason(self):
+        self.assertEqual(self.run_cli("outbox", "hold", "d1").returncode, 2)
+        self.assertEqual(self.run_cli("outbox", "discard").returncode, 2)
+        self.assertEqual(self.events(), [])
+
+    def test_outbox_add_with_hold(self):
+        r = self.run_cli("outbox", "add", "--channel", "#ops", "--text-file", self.text_file(), "--hold", "after the deploy")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.events()[0]["hold"], "after the deploy")
+        self.assertEqual(self.run_cli("outbox", "add", "--channel", "#ops", "--text-file", self.text_file(), "--hold").returncode, 2)
+
+    def test_outbox_update_hold_only(self):
+        self.assertEqual(self.run_cli("outbox", "update", "d1", "--hold", "after merge").returncode, 0)
+        self.assertEqual([(e["kind"], e.get("reason")) for e in self.events()], [("outbox.hold", "after merge")])
+
     def test_ids_are_unique(self):
         f = self.text_file()
         ids = {self.run_cli("outbox", "add", "--channel", "#a", "--text-file", f).stdout.strip() for _ in range(4)}

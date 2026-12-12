@@ -33,6 +33,8 @@ export interface ActionIo {
   send?: (draftId: string, ack: string[], rev: string) => Promise<SendResult>;
   /** Ask the chat that owns the draft to redraft it (the outbox card's Redraft). Absent: refused. */
   redraft?: (draftId: string) => Promise<{ ok: boolean; detail: string }>;
+  /** Clear a draft's not-ready hold (a ready_draft step). Absent: nothing changes. */
+  ready?: (draftId: string) => void;
   /** The draft as it is now, for the hold after a failed send. */
   readDraft?: (draftId: string) => Draft | undefined;
   /** Close a chat's pane the Save-for-later way (server.ts: closeChatPane). Absent: close-when-done never closes. */
@@ -556,6 +558,13 @@ export async function actionTick(snap: Snap, now: number = Date.now(), io: Actio
               throw e;
             }
             if (d.log) logAction(db, sid, d.log, now);
+            if (d.effect === 'ready' && draftId) {
+              try {
+                io.ready?.(draftId);
+              } catch (e) {
+                logAction(db, sid, `${s?.title ?? d.id}: could not mark the draft ready: ${(e as Error).message}`, now);
+              }
+            }
             restoreOnAttention(db, agentOf(snap, sid), sid, s?.title ?? d.id, d.patch.status, now);
             if (job) jobs.push(job);
           }

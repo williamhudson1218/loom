@@ -1792,6 +1792,8 @@ function draftKit(o) {
       });
     } else body = msgs.map(function (m) { return draftBody(d, m); });
     var stale = d.stale ? h('div', { class: 'warnband' }, icon('warn'), h('span', { text: d.stale_note || 'There is new activity since this was drafted.' })) : null;
+    // Staged as not ready (loom outbox hold): what it waits on, above the text.
+    var held = d.hold ? h('div', { class: 'warnband held' }, h('span', { text: 'Not ready: ' + d.hold })) : null;
     var top = h('div', { class: 'top' }, h('div', { class: 'l' }, appIcon(d), h('span', { class: 'kind', text: KIND[d.kind] || d.kind || 'Draft' }),
       // Where it lands, as a link to the thread, channel, email or PR when there is one.
       d.url ? h('a', { class: 'where lnk', href: d.url, target: '_blank', rel: 'noopener noreferrer', text: d.where || '' }) : h('span', { class: 'where', text: d.where || '' })), h('span', { class: 'sage', text: ago(d.created_at) }));
@@ -1803,7 +1805,7 @@ function draftKit(o) {
       return h('article', { class: 'draft is-' + st + (o.mini ? ' mini' : ''), 'aria-busy': st === 'sending' ? 'true' : 'false' }, top, ctx, body,
         h('div', { class: 'dstatus', role: 'status' }, st === 'sending' ? h('span', { class: 'dspin' }) : h('span', { class: 'dcheck', text: '✓' }), h('span', { text: st === 'sending' ? going[0] : going[1] })));
     }
-    return h('article', { class: 'draft' + (o.mini ? ' mini' : '') }, top, ctx, stale, body,
+    return h('article', { class: 'draft' + (o.mini ? ' mini' : '') }, top, ctx, held, stale, body,
       h('div', { class: 'actions' },
         openLink(d),
         h('button', { class: 'btn ghost', text: 'Discard', on: { click: function () { k.discard(d); } } }),

@@ -10,6 +10,8 @@
   loom outbox add --email-file <email.json>          an email, sent through the email CLI on Send
                                                      ({to, cc?, bcc?, subject, body, account?, from?, threadId?,
                                                      inReplyTo?, references?, thread_subject?, signature?, attachments?})
+                    [--hold "<what it waits on>"]    stage it as not ready ("after PR #412 ships"): the card says
+                                                     Not ready and Send all skips it until `loom outbox ready <id>`
                     [--seen <ts|json>]               what the chat last saw in the target (a Slack ts, or
                                                      {"slack":ts,"email":id,"github":{"at":iso,"id":id}}); Send warns
                                                      when anything newer from someone else has landed. Without it Loom
@@ -18,6 +20,9 @@
                                                      (--clear-files drops attachments; omit --file to keep them;
                                                      --review-file / --reactions-file / --email-file replace those parts)
   loom outbox supersede <id>                         retire a pending draft a newer one replaces
+  loom outbox discard <id>                           drop a pending draft (the card's Discard)
+  loom outbox hold <id> "<what it waits on>"         mark a pending draft not ready to send
+  loom outbox ready <id>                             it is ready now: clear the hold
   loom outbox keep <id>                              after a Redraft request: the draft still stands as written
   loom outbox list [--json] [--all] | show <id>
   loom thread claim <url> | started <url|key> | release <url> | list [filter]
@@ -36,7 +41,7 @@
   loom action done <id> | fail <id> --why "<reason>" | remove <id> | close-when-done on|off | list [--json]
       <trigger>: now | manual | at:<07:00|7am|2026-11-17T07:00> | pr-merged:<owner/repo#n|PR url> | pr-shipped:<same> |
                  slack-reply:<thread url>[,from=<who>][,answers=<question, last>] | draft-sent:<draft id>
-      <action>:  send-draft:<draft id> | wake:"<instruction>" | none
+      <action>:  send-draft:<draft id> | ready-draft:<draft id> | wake:"<instruction>" | none
   loom trees prune [--repo <dir>] [--dry-run] [--json]   remove worktrees that are merged, clean and unused
   loom watcher list [--json]                         every watcher: id, on/off, shadow/live, label
   loom watcher create --file <draft.json> [--confirm-skip]   save a watcher ({watcher: {...}} or the draft itself);
@@ -384,9 +389,19 @@ def review_parts(o, cmd):
     return ev
 
 
+def hold_reason(o, where):
+    h = o.get("hold")
+    if h is None:
+        return None
+    if h is True or not str(h).strip():
+        die("%s: --hold needs a reason, e.g. --hold \"after PR #412 ships\"" % where, 2)
+    return " ".join(str(h).split())
+
+
 def outbox_add(args):
     o, _ = opts(args, multi=("text_file",), flags=("images_only",))
     sid = need_session(o)
+    hold = hold_reason(o, "outbox add")
     paths, files = message_specs(args, "outbox add")
     parts = review_parts(o, "outbox add")
     seen = parse_seen(o.get("seen"), "outbox add")
@@ -396,6 +411,8 @@ def outbox_add(args):
         ev = {"session": sid, "messages": [], "channel": "", "email": parts["email"]}
         if seen:
             ev["seen"] = seen
+        if hold:
+            ev["hold"] = hold
         ev["id"] = "d%x" % int(time.time() * 1000) + "%02x" % random.randrange(256)
         c.write_event("outbox.add", **ev)
         print(ev["id"])
@@ -414,6 +431,8 @@ def outbox_add(args):
     ev.update(parts)
     if seen:
         ev["seen"] = seen
+    if hold:
+        ev["hold"] = hold
     if any(files):
         ev["files"] = files
     if not paths:
@@ -447,8 +466,13 @@ def outbox_update(args):
     o, rest = opts(args, multi=("text_file",), flags=("images_only", "clear_files"))
     paths, files = message_specs(args, "outbox update")
     parts = review_parts(o, "outbox update")
+    hold = hold_reason(o, "outbox update")
+    if rest and hold and not (paths or parts):
+        c.write_event("outbox.hold", session=c.session_id(), id=rest[0], reason=hold)
+        print(rest[0])
+        return
     if not rest or not (paths or parts):
-        die("usage: loom outbox update <id> --text-file <path> [--file <img> ...] [...] | --review-file <json> | --reactions-file <json> | --email-file <json>", 2)
+        die("usage: loom outbox update <id> --text-file <path> [--file <img> ...] [--hold <reason>] [...] | --review-file <json> | --reactions-file <json> | --email-file <json>", 2)
     if "email" in parts and paths:
         die("outbox update: an email draft has no --text-file; the body is in the email file", 2)
     ev = dict(parts)
@@ -458,6 +482,8 @@ def outbox_update(args):
         if any(files) or o.get("clear_files"):
             ev["files"] = files
     c.write_event("outbox.update", session=c.session_id(), id=rest[0], **ev)
+    if hold:
+        c.write_event("outbox.hold", session=c.session_id(), id=rest[0], reason=hold)
     print(rest[0])
 
 
@@ -466,6 +492,31 @@ def outbox_supersede(args):
     if not rest:
         die("usage: loom outbox supersede <id>", 2)
     c.write_event("outbox.supersede", session=c.session_id(), id=rest[0])
+    print(rest[0])
+
+
+def outbox_discard(args):
+    _, rest = opts(args)
+    if len(rest) != 1:
+        die("usage: loom outbox discard <id>", 2)
+    c.write_event("outbox.discard", session=c.session_id(), id=rest[0])
+    print(rest[0])
+
+
+def outbox_hold(args):
+    _, rest = opts(args)
+    reason = " ".join(" ".join(rest[1:]).split())
+    if not rest or not reason:
+        die("usage: loom outbox hold <id> \"<what it waits on>\"", 2)
+    c.write_event("outbox.hold", session=c.session_id(), id=rest[0], reason=reason)
+    print(rest[0])
+
+
+def outbox_ready(args):
+    _, rest = opts(args)
+    if len(rest) != 1:
+        die("usage: loom outbox ready <id>", 2)
+    c.write_event("outbox.ready", session=c.session_id(), id=rest[0])
     print(rest[0])
 
 
@@ -495,7 +546,11 @@ def outbox_list(args):
         if rv:
             tag = "[%s %s#%s%s]" % (rv.get("event"), rv.get("repo"), rv.get("pr"), " posted" if d.get("review_posted") else "")
             dest = (dest + " " + tag).strip()
-        print("%s  %-10s %s  %-36s  %s" % (d.get("id"), d.get("status"), str(d.get("session_id", ""))[:8], dest, first[:70]))
+        st = d.get("status")
+        if st == "pending" and d.get("hold"):
+            st = "held"
+            first = "[not ready: %s] %s" % (d["hold"].get("reason", ""), first)
+        print("%s  %-10s %s  %-36s  %s" % (d.get("id"), st, str(d.get("session_id", ""))[:8], dest, first[:100]))
     if not drafts:
         print("no drafts")
 
@@ -509,10 +564,10 @@ def outbox_show(args):
 
 
 def cmd_outbox(args):
-    subs = {"add": outbox_add, "update": outbox_update, "supersede": outbox_supersede, "keep": outbox_keep,
-            "list": outbox_list, "show": outbox_show}
+    subs = {"add": outbox_add, "update": outbox_update, "supersede": outbox_supersede, "discard": outbox_discard,
+            "hold": outbox_hold, "ready": outbox_ready, "keep": outbox_keep, "list": outbox_list, "show": outbox_show}
     if not args or args[0] not in subs:
-        die("usage: loom outbox add|update|supersede|keep|list|show", 2)
+        die("usage: loom outbox add|update|supersede|discard|hold|ready|keep|list|show", 2)
     subs[args[0]](args[1:])
 
 
@@ -829,7 +884,7 @@ def cmd_test_links(args):
 # ---------- action items ----------
 
 WHEN_PREFIXES = ("at:", "pr-merged:", "pr-shipped:", "slack-reply:", "draft-sent:")
-THEN_PREFIXES = ("send-draft:", "wake:")
+THEN_PREFIXES = ("send-draft:", "ready-draft:", "wake:")
 ACTION_USAGE = (
     'usage: loom action add --title "<step>" --when <trigger> --then <action> [--ask-first]'
     ' | done <id> | fail <id> --why "<reason>" | remove <id> | close-when-done on|off | list [--json]'
@@ -847,7 +902,7 @@ def cmd_action(args):
         if not isinstance(when, str) or not (when in ("now", "manual") or when.startswith(WHEN_PREFIXES)):
             die("action add: --when must be now, manual, at:, pr-merged:, pr-shipped:, slack-reply: or draft-sent:", 2)
         if not isinstance(then, str) or not (then == "none" or then.startswith(THEN_PREFIXES)):
-            die("action add: --then must be send-draft:<id>, wake:<instruction> or none", 2)
+            die("action add: --then must be send-draft:<id>, ready-draft:<id>, wake:<instruction> or none", 2)
         sid = need_session(o)
         step_id = "a" + "".join(random.choice("0123456789abcdef") for _ in range(12))
         c.write_event("action.add", id=step_id, session=sid, title=title.strip(), when=when, then=then,

@@ -24,7 +24,7 @@ export interface ActionFacts {
   answers(s: ActionItem, item: FreshItem): 'yes' | 'no' | 'pending' | 'unavailable';
 }
 
-export type Effect = 'send' | 'send_kept' | 'redraft' | 'wake';
+export type Effect = 'send' | 'send_kept' | 'redraft' | 'wake' | 'ready';
 
 export interface Decision {
   id: string;
@@ -184,6 +184,11 @@ export function evaluateChain(chain: ActionItem[], facts: ActionFacts, now: numb
   if (s.action_type === 'wake_chat' && (approved || !s.ask_first)) {
     // The one place a wake starts: the step goes running here, and a running step is never woken again.
     out.push({ id: s.id, patch: { status: 'running', fired_at: now, status_why: `${t.why}; waiting for the chat to report` }, effect: 'wake', why: t.why, log: `${s.title}: ${t.why}; waking the chat` });
+    return out;
+  }
+  // ready_draft clears its draft's hold and finishes; Run on an ask-first one goes through the Run route.
+  if (s.action_type === 'ready_draft' && !s.ask_first) {
+    out.push({ id: s.id, patch: { status: 'done', status_why: '', done_at: now }, effect: 'ready', log: `${s.title}: ${t.why}; draft marked ready` });
     return out;
   }
   // `none` finishes here; anything left (ask_first) waits for Run.

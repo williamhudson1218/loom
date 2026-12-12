@@ -8,7 +8,7 @@ import { parseSlackThread } from './slackref.ts';
 // file is storage and grammar only; the evaluator that fires steps lives apart.
 
 export type TriggerType = 'now' | 'manual' | 'pr_merged' | 'pr_shipped' | 'slack_reply' | 'draft_sent' | 'clock';
-export type ActionType = 'none' | 'send_draft' | 'wake_chat';
+export type ActionType = 'none' | 'send_draft' | 'wake_chat' | 'ready_draft';
 export type StepStatus = 'waiting' | 'due' | 'running' | 'held' | 'done' | 'failed' | 'removed';
 
 export interface ActionItem {
@@ -204,13 +204,17 @@ export function parseThen(s: string): Parsed<ActionType> {
     if (!DRAFT_ID_RE.test(rest)) return { error: 'send-draft needs a draft id like d0123456789ab' };
     return { type: 'send_draft', params: { draft_id: rest } };
   }
+  if (head === 'ready-draft') {
+    if (!DRAFT_ID_RE.test(rest)) return { error: 'ready-draft needs a draft id like d0123456789ab' };
+    return { type: 'ready_draft', params: { draft_id: rest } };
+  }
   if (head === 'wake') {
     const q = /^"([\s\S]*)"$/.exec(rest);
     const instruction = (q ? q[1] : rest).trim();
     if (!instruction) return { error: 'wake needs an instruction' };
     return { type: 'wake_chat', params: { instruction } };
   }
-  return { error: 'expected send-draft:<id>, wake:"<instruction>" or none' };
+  return { error: 'expected send-draft:<id>, ready-draft:<id>, wake:"<instruction>" or none' };
 }
 
 interface Row extends Omit<ActionItem, 'trigger_params' | 'action_params' | 'ask_first'> {
@@ -317,7 +321,7 @@ export function chatFlags(db: Database.Database, sessionId: string): { close_whe
   return { close_when_done: !!r?.close_when_done, closed_at: r?.closed_at ?? 0 };
 }
 
-const ACTION_PHRASE: Record<ActionType, string> = { none: 'none', send_draft: 'send draft', wake_chat: 'wake the chat' };
+const ACTION_PHRASE: Record<ActionType, string> = { none: 'none', send_draft: 'send draft', wake_chat: 'wake the chat', ready_draft: 'mark draft ready' };
 
 /** The panel's trigger → action line. */
 export function stepSummary(s: ActionItem): string {

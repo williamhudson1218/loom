@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { TOOL_DIR } from './paths.ts';
-import { addDraft, closeDraft, updateDraft, type StoreOpts } from './outbox.ts';
+import { addDraft, closeDraft, setHold, updateDraft, type StoreOpts } from './outbox.ts';
 import { keepMark } from './redraft.ts';
 import { claimForChat, recordAck, releaseThread, setThreadStage, syncLegacyThreads, type ClaimMode, type LegacyThreadRec } from './slackowner.ts';
 import { addStep, getStep, setStep, setCloseWhenDone } from './actions.ts';
@@ -80,6 +80,7 @@ export function applyEvent(db: Database.Database, e: LoomEvent, opts: IngestOpts
           ...(e.reactions !== undefined ? { reactions: e.reactions } : {}),
           ...(e.email !== undefined ? { email: e.email } : {}),
           ...(e.seen !== undefined ? { seen: e.seen } : {}),
+          ...(e.hold !== undefined ? { hold: e.hold } : {}),
           at,
         },
         opts.outbox,
@@ -97,6 +98,16 @@ export function applyEvent(db: Database.Database, e: LoomEvent, opts: IngestOpts
     }
     case 'outbox.supersede': {
       const r = closeDraft(str(e.id), 'superseded', { at }, opts.outbox);
+      return r.ok || r.detail.startsWith('already') ? { ok: true, detail: r.detail } : r;
+    }
+    case 'outbox.discard': {
+      // The chat's own Discard: the same close the card's Discard makes.
+      const r = closeDraft(str(e.id), 'discarded', { at }, opts.outbox);
+      return r.ok || r.detail.startsWith('already') ? { ok: true, detail: r.detail } : r;
+    }
+    case 'outbox.hold':
+    case 'outbox.ready': {
+      const r = setHold(str(e.id), e.kind === 'outbox.ready' ? null : str(e.reason), opts.outbox, at);
       return r.ok || r.detail.startsWith('already') ? { ok: true, detail: r.detail } : r;
     }
     case 'outbox.keep': {

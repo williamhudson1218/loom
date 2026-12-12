@@ -767,6 +767,7 @@ export async function outboxPayload(drafts: Draft[], chats: MobileChat[], freshF
         created_at: d.created_at,
         messages: draftMessages(d),
         stale,
+        ...(d.hold ? { hold: d.hold.reason } : {}),
         ...(d.stale_reason ? { stale_note: d.stale_reason } : items.length ? { stale_note: `${items.length} new message${items.length === 1 ? '' : 's'} since this was drafted` } : {}),
         ...(items.length ? { new_messages: items.map((i) => ({ who: i.author, text: i.snippet })) } : {}),
       };

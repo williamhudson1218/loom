@@ -4,7 +4,7 @@ import { addStep, chatFlags, getStep, listSteps, newStepId, openChains, setClose
 import { currentStep } from '../actioneval.ts';
 import { listWatchers } from '../watchers/model.ts';
 import { logAction } from '../actionserver.ts';
-import { readOutbox } from '../outbox.ts';
+import { readOutbox, setHold } from '../outbox.ts';
 import type { RouteCtx, RouteDef } from './index.ts';
 
 // The Actions panel's routes. The panel reads one chat's steps and makes small
@@ -20,6 +20,8 @@ interface ActionsDeps {
   now(): number;
   /** A draft's current revision and status, for pinning a Run to the text it was clicked on. */
   draft(id: string): { status: string; revised_at: string } | null;
+  /** Clear a draft's not-ready hold (Run on a ready_draft step). */
+  ready(id: string): void;
 }
 let deps: ActionsDeps = {
   openDb: () => realOpenDb(),
@@ -27,6 +29,9 @@ let deps: ActionsDeps = {
   draft: (id) => {
     const d = readOutbox()[id];
     return d ? { status: d.status, revised_at: d.revised_at ?? '' } : null;
+  },
+  ready: (id) => {
+    setHold(id, null);
   },
 };
 
@@ -227,6 +232,7 @@ async function postRun(ctx: RouteCtx): Promise<void> {
       logAction(db, s.session_id, `Run: ${s.title}`, now);
       return ctx.json(200, { ok: true });
     }
+    if (s.action_type === 'ready_draft' && s.action_params.draft_id) deps.ready(String(s.action_params.draft_id));
     setStep(db, s.id, { status: 'done', status_why: '', fired_at: now, done_at: now });
     logAction(db, s.session_id, `Done: ${s.title}`, now);
     ctx.json(200, { ok: true });

@@ -37,7 +37,8 @@ A Slack message is written in the user's name, so it is **drafted, shown, record
 5. **Revise in place.** When the user asks for changes, edit and re-record: `loom outbox update <id> --text-file m1.md`,
    or `loom outbox add` again for the same destination (the older pending draft is superseded). Re-record after **every** redraft;
    the outbox must hold the text the user is looking at.
-6. **Retire a draft** that a different approach replaces: `loom outbox supersede <id>`.
+6. **Retire a draft** that a different approach replaces: `loom outbox supersede <id>`. **Drop one** the user no longer
+   wants sent (they said scrap it, or it is moot): `loom outbox discard <id>`.
    **A "redraft <id>" message from Loom** means the thread got new messages after you drafted: re-read the thread, then
    `loom outbox update <id> ...` if the draft must change, or `loom outbox keep <id>` (and one line on why) if it stands.
 7. **Sending is the user's.** They send from Loom, or tell you to send. Do not post, react, or reply in Slack yourself from this skill.
@@ -54,6 +55,12 @@ A Slack message is written in the user's name, so it is **drafted, shown, record
 If the user wants a draft sent after something happens (a PR merges, someone replies), record the draft as usual and
 add a step: `loom action add --title "..." --when <trigger> --then send-draft:<id>`. Revise with `loom outbox update`,
 not `supersede`, which removes the step. See the action-items skill.
+
+**Staged, not ready.** A draft written now but only to go out after something (a ship, a merge, an answer): add
+`--hold "<what it waits on>"` to `loom outbox add`, or `loom outbox hold <id> "<reason>"` later. The card shows
+Not ready with the reason and Send all skips it; `loom outbox ready <id>` clears it, or a step does it for you:
+`loom action add --title "..." --when pr-shipped:<owner/repo#n> --then ready-draft:<id>`. A newer draft to the
+same place does not supersede a held one.
 
 ## A GitHub review in the same draft
 

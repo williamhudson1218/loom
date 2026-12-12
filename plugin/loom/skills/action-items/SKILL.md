@@ -32,6 +32,8 @@ loom action add --title "<what this step is>" --when <trigger> --then <action> [
 `--then` (the action):
 
 - `send-draft:<draft id>`: sends an outbox draft (Loom checks the thread for new messages first).
+- `ready-draft:<draft id>`: clears a draft's not-ready hold (`loom outbox hold`), so the user sees it is ready to send.
+  Nothing is posted; the user still sends it.
 - `wake:"<instruction>"`: wakes this chat with the instruction.
 - `none`: only tracks the trigger.
 
@@ -39,6 +41,10 @@ loom action add --title "<what this step is>" --when <trigger> --then <action> [
 
 Write the message as a draft now (`loom outbox add`, see the slack-drafting skill) and add a `send-draft:<id>`
 step. Revise it with `loom outbox update <id>`, never `loom outbox supersede`: a superseded draft removes its step.
+
+When the user wants to send it themselves once the thing happens, stage it instead: record it with
+`--hold "<what it waits on>"` (the card says Not ready and Send all skips it) and add a `ready-draft:<id>` step,
+e.g. `--when pr-shipped:acme/app#123 --then ready-draft:<id>`. The card flips to ready when the PR ships.
 
 ## Ask first
 

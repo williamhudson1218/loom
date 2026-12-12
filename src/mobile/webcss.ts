@@ -313,6 +313,7 @@ a.where.lnk { color: var(--text); text-decoration: underline; text-decoration-co
 .lnk { color: inherit; text-decoration: underline; text-underline-offset: 2px; word-break: break-all; }
 .m-asst .lnk, .dtext .lnk { color: var(--accent); }
 .warnband { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.4; padding: 8px 10px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); }
+.warnband.held { background: rgba(127,127,127,.12); color: var(--accent); }
 .dtext { font-size: 15px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
 .dtext + .dtext, .morecue + .dtext { padding-top: 8px; border-top: 1px dashed var(--border); }
 .edit { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }

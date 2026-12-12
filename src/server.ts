@@ -37,7 +37,7 @@ import { buildDetail, lastMessageTail } from './detail.ts';
 import { channelLabels, openThread, readAllThreads, threadOwners } from './slack.ts';
 import { slackCounts } from './slackthreads.ts';
 import { defaultGotoDeps, threadGoto, parseSlackThread } from './slackgoto.ts';
-import { discardDraft, setSeen, LEGACY_OUTBOX_PATH, setLegacyWriteBack, legacyStateDir, draftImage, pendingDrafts as pendingDraftsRaw, readOutbox, readOutboxShared, readStaleMarks, reconcileLive, sendDraft, sendNow, sendProgress, setScheduledDrafts, type Draft, type SendResult } from './outbox.ts';
+import { discardDraft, setHold, setSeen, LEGACY_OUTBOX_PATH, setLegacyWriteBack, legacyStateDir, draftImage, pendingDrafts as pendingDraftsRaw, readOutbox, readOutboxShared, readStaleMarks, reconcileLive, sendDraft, sendNow, sendProgress, setScheduledDrafts, type Draft, type SendResult } from './outbox.ts';
 import { learnFromEdit } from './voicelearn.ts';
 import { startEventIngest } from './events.ts';
 import { allTestLinks } from './testlinks.ts';
@@ -731,6 +731,9 @@ function actionIo(): ActionIo {
     preSend: preSend(),
     send: actionSend,
     redraft: startRedraft,
+    ready: (id: string) => {
+      setHold(id, null);
+    },
     // A wake_chat step: typed into its live pane, or the ended chat resumed with the prompt.
     deliver: deliverToChat,
     // Wakes and auto-redrafts hold while the user is in the chat's pane (the orchestrator relay's guard), or while
@@ -2248,6 +2251,16 @@ export function createServer(): http.Server {
     if (url.pathname === '/api/outbox/redraft' && req.method === 'POST') {
       return readBody(req, res, (b) => {
         outboxRedraftAction(typeof b.id === 'string' ? b.id : '').then((r) => json(res, r.status, r.body));
+      });
+    }
+
+    // A draft staged as not ready (`loom outbox hold`): the card's Ready clears the hold.
+    if (url.pathname === '/api/outbox/ready' && req.method === 'POST') {
+      return readBody(req, res, (b) => {
+        const id = typeof b.id === 'string' ? b.id : '';
+        if (!id) return json(res, 400, { ok: false, detail: 'id is required' });
+        const r = setHold(id, null);
+        return json(res, r.ok ? 200 : 409, r);
       });
     }
 

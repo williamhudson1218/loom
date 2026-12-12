@@ -135,8 +135,9 @@ describe('outbox UI wiring', () => {
     expect(html).toContain("body:JSON.stringify({id,messages:texts,after,ack_stale,ack_fresh})");
     // No second write path: send, discard, send-now (cuts a gap short, posts nothing itself) and the state poll,
     // plus the read-only thumbnail route (/api/outbox/file, GET), PR head check (/api/outbox/review-head, GET)
-    // and freshness check (/api/outbox/fresh, GET), plus redraft and its cancel (ask the chat, post nothing).
-    expect(html.match(/\/api\/outbox\//g)!.length).toBeLessThanOrEqual(9);
+    // and freshness check (/api/outbox/fresh, GET), plus redraft and its cancel (ask the chat, post nothing),
+    // plus ready (clears a not-ready hold, posts nothing).
+    expect(html.match(/\/api\/outbox\//g)!.length).toBeLessThanOrEqual(10);
   });
   it('no longer renders drafts inside the transcript detail column', () => {
     expect(html).not.toContain('function draftsHtml(');

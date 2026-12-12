@@ -91,10 +91,28 @@ export interface Draft {
   seen?: Seen;
   /** Loom tried to fetch `seen` at add time (so it does not try again on every tick). */
   seen_tried?: boolean;
+  /** Staged but not ready to send (`loom outbox add --hold` / `loom outbox hold`): what it waits on. Cleared by `ready`. */
+  hold?: DraftHold;
   origin?: string; // 'legacy' for a draft imported from the old file
   label?: string; // the channel's #name / @dm, added on read
   stale?: boolean; // added on read: see staleReason
   stale_reason?: string;
+}
+
+export interface DraftHold {
+  /** What the draft waits on, in the chat's words ("after PR #412 ships"). */
+  reason: string;
+  /** Local stamp, the same format as created_at. */
+  at: string;
+}
+
+export const HOLD_REASON_MAX = 200;
+
+/** A hold reason as stored: one line, trimmed, capped. Empty for nothing usable. */
+export function cleanHoldReason(x: unknown): string {
+  if (typeof x !== 'string') return '';
+  const r = x.replace(/\s+/g, ' ').trim();
+  return r.length > HOLD_REASON_MAX ? r.slice(0, HOLD_REASON_MAX - 1) + '…' : r;
 }
 
 /** A send interrupted (Loom quit mid-post) holds its draft this long; after that the claim is stale. */
@@ -207,6 +225,7 @@ function settleKin(drafts: Record<string, Draft>, d: Draft, now: number): boolea
   for (const x of kin.slice(0, -1)) {
     if (inSend(x, now)) continue; // being posted right now: never retire it underneath the send
     if (scheduled.has(x.id)) continue; // a step will send it later: a newer draft here does not replace it
+    if (x.hold && !d.hold) continue; // staged for later: a reply sent now to the same place does not replace it
     x.status = 'superseded';
     x.closed_at = stamp(now);
     changed = true;
@@ -437,6 +456,8 @@ export interface AddInput {
   email?: unknown;
   /** The chat's own `seen` (`loom outbox add --seen`); otherwise Loom fetches it after the add. */
   seen?: unknown;
+  /** Stage it as not ready: what it waits on. */
+  hold?: unknown;
   at?: number;
 }
 
@@ -476,6 +497,7 @@ export function addDraft(input: AddInput, o?: StoreOpts | string): Outcome {
       ...(review ? { review } : {}),
       ...(rx.reactions.length ? { reactions: rx.reactions } : {}),
       ...(seenIn ? { seen: seenIn } : {}),
+      ...holdOf(input.hold, now),
       status: 'pending',
       created_at: stamp(now),
     };
@@ -506,6 +528,7 @@ function addEmailDraft(input: AddInput, o?: StoreOpts | string): Outcome {
       kind: 'email',
       email: em.email,
       ...(seen ? { seen } : {}),
+      ...holdOf(input.hold, now),
       status: 'pending',
       created_at: stamp(now),
     };
@@ -596,6 +619,33 @@ export function updateDraft(
     else delete d.files;
     d.revised_at = stamp(at);
     return { write: true, result: { ok: true, detail: 'updated' } };
+  });
+}
+
+const holdOf = (x: unknown, now: number): { hold?: DraftHold } => {
+  const reason = cleanHoldReason(x);
+  return reason ? { hold: { reason, at: stamp(now) } } : {};
+};
+
+/**
+ * Stage a pending draft as not ready (`reason`), or clear that (`reason` null: ready to send).
+ * Holding again replaces the reason. A draft that is not pending has nothing to change.
+ */
+export function setHold(id: string, reason: string | null, o?: StoreOpts | string, at: number = Date.now()): Outcome {
+  const r = reason === null ? '' : cleanHoldReason(reason);
+  if (reason !== null && !r) return { ok: false, detail: 'a hold needs a reason (what the draft waits on)' };
+  return mutateOutbox<Outcome>(o, (drafts) => {
+    const d = drafts[id];
+    if (!d) return { write: false, result: { ok: false, detail: 'no such draft' } };
+    if (d.status !== 'pending') return { write: false, result: { ok: false, detail: `already ${d.status}` } };
+    if (!r) {
+      if (!d.hold) return { write: false, result: { ok: true, detail: 'already ready' } };
+      delete d.hold;
+      return { write: true, result: { ok: true, detail: 'ready' } };
+    }
+    if (d.hold?.reason === r) return { write: false, result: { ok: true, detail: 'unchanged' } };
+    d.hold = { reason: r, at: stamp(at) };
+    return { write: true, result: { ok: true, detail: 'held' } };
   });
 }
 

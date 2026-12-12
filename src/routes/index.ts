@@ -137,6 +137,7 @@ export const CORE_ROUTES: RouteDef[] = [
   b('POST', '/api/outbox/send-now'),
   b('POST', '/api/outbox/redraft'),
   b('POST', '/api/outbox/redraft-cancel'),
+  b('POST', '/api/outbox/ready'),
   b('POST', '/api/watchers/toggle', { kind: 'browser+cli' }),
   b('POST', '/api/watchers/goto'),
   // Trees
