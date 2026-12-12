@@ -9,7 +9,7 @@ import { addDraft, cleanHoldReason, readOutbox, setHold, HOLD_REASON_MAX } from 
 import { parseThen } from '../src/actions.ts';
 import { evaluateChain, type ActionFacts } from '../src/actioneval.ts';
 import type { ActionItem } from '../src/actions.ts';
-import { OUTBOX_PURE_JS } from '../src/outboxview.ts';
+import { OUTBOX_PURE_JS, OUTBOX_VIEW_JS } from '../src/outboxview.ts';
 
 const SID = '11111111-2222-3333-4444-555555555555';
 let file: string;
@@ -103,5 +103,11 @@ describe('send all skips a held draft', () => {
     const d = { id: 'a', session_id: 'S', status: 'pending', channel: 'C1', created_at: '2026-11-05T10:00:00', messages: ['hi'] };
     expect(lib.draftSendable(d, ['hi'])).toBe(true);
     expect(lib.draftSendable({ ...d, hold: { reason: 'after ship', at: '' } }, ['hi'])).toBe(false);
+  });
+});
+
+describe('the card\'s Ready button', () => {
+  it('posts with the page token (the route refuses a POST without it)', () => {
+    expect(OUTBOX_VIEW_JS).toMatch(/fetch\('\/api\/outbox\/ready',\{method:'POST',headers:\{[^}]*'x-loom-term-token'/);
   });
 });
