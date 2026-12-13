@@ -51,6 +51,12 @@ def norm(s):
     return re.sub(r"\s+", " ", s).strip().lower()
 
 
+# A draft is shown in chat with names (@Hassan Yusuf) and recorded with Slack ids (<@U…>):
+# mentions are left out on both sides when matching what was shown against what was recorded.
+SHOWN_MENTION = re.compile(r"@[A-Z][\w'.-]*(?:[ \t]+[A-Z][\w'.-]*){0,2}")
+RECORDED_MENTION = re.compile(r"<@[UW][A-Z0-9]+(?:\|[^>]*)?>")
+
+
 def analyse(recs, final_override=None):
     """Return the reason string to block with, or None."""
     start = 0
@@ -82,13 +88,13 @@ def analyse(recs, final_override=None):
         return None
     if any(OUTBOX_CALL.search(x) for x in calls):
         return None
-    body = norm(quote) if len(quote) >= 12 else ""
+    body = norm(SHOWN_MENTION.sub("", quote)) if len(quote) >= 12 else ""
     if body:
         for r in recs[:start]:
             if r.get("type") != "assistant":
                 continue
             for b in blocks(r):
-                if b.get("type") == "tool_use" and body in norm(json.dumps(b.get("input") or {}).replace("\\n", " ")):
+                if b.get("type") == "tool_use" and body in norm(RECORDED_MENTION.sub("", json.dumps(b.get("input") or {}).replace("\\n", " "))):
                     return None
     return REASON
 

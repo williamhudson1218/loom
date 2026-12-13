@@ -81,6 +81,20 @@ class Analyse(unittest.TestCase):
         ]
         self.assertIsNone(hook.analyse(recs))
 
+    def test_shown_with_names_recorded_with_ids_ok(self):
+        recorded = "<@U01HASSAN> <@U04CED> heads up, I renamed the form skills so the old names were wrong"
+        shown = ("Draft to #eng:\n\n> @Hassan Yusuf @Cedric heads up, I renamed the form skills so the old names were wrong"
+                 "\n\nOK to send?")
+        recs = [
+            user("draft"),
+            asst({"type": "tool_use", "name": "Write", "input": {"file_path": "m1.md", "content": recorded}}),
+            asst(bash("loom outbox add --session S --channel C1 --text-file m1.md")),
+            asst(text("recorded")),
+            user("what's the status"),
+            asst(text(shown)),
+        ]
+        self.assertIsNone(hook.analyse(recs))
+
     def test_edited_draft_after_record_blocks(self):
         recs = [
             user("draft"),

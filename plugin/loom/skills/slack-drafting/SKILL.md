@@ -23,6 +23,9 @@ A Slack message is written in the user's name, so it is **drafted, shown, record
    ```
 
    - A reply in a thread **must** use `--thread <url>`, not `--channel`: Loom needs the thread to watch it for the answer.
+   - **Mentions:** the recorded text tags a person as `<@USERID>` (look the id up first). A plain `@Name` posts as
+     text and tags nobody. When you show the draft to the user in chat, write the name (`@Hassan Yusuf`), not the
+     raw id; Loom's card and its Edit box show names over the ids as well, and save the ids back.
    - Several `--text-file` flags are one burst, sent in order. In a thread they are all replies in that thread.
      **A new post in a channel** (`--channel`, not a DM) goes out as message 1 top-level and every later message as a
      reply in the thread message 1 starts, and the card shows it that way. So put the headline in message 1 and the

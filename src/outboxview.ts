@@ -195,6 +195,16 @@ function threadsUnder(d){return !!d&&!d.thread_ts&&!d.email&&!!d.channel&&!/^[D@
 // Where a message lands: in the draft's thread; in the thread under message 1 (a new channel post's later messages, or a DM's images-only follow-up); or at the top level.
 function fileWhere(d,i,text){if(d&&d.thread_ts)return 'thread';if(i>0&&(threadsUnder(d)||(!String(text||'').trim()&&draftFilesOf(d,i).length)))return 'thread';return 'channel';}
 function fileIsImage(p){return /[.](png|jpe?g|gif|webp)$/i.test(p||'');}
+// The Edit box shows a draft's <@U…> mentions as @Name, and turns them back into the same <@U…> as it saves.
+// Only the people the draft already mentions round-trip (a typed @Name never becomes a new tag), and a name two
+// of them share stays raw, so the text that posts always tags exactly who the chat tagged.
+function mentionMap(texts,users){var byName={},dup={};users=users||{};(texts||[]).forEach(function(t){String(t||'').replace(/<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/g,function(_m,id){var n=users[id];if(!n)return _m;if(byName[n]&&byName[n]!==id)dup[n]=1;else byName[n]=id;return _m;});});
+  Object.keys(dup).forEach(function(n){delete byName[n];});return byName;}
+function mentionsToNames(text,byName){var idTo={};Object.keys(byName||{}).forEach(function(n){idTo[byName[n]]=n;});
+  return String(text||'').replace(/<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/g,function(m,id){return idTo[id]?'@'+idTo[id]:m;});}
+function namesToMentions(text,byName){var names=Object.keys(byName||{}).sort(function(a,b){return b.length-a.length;});if(!names.length)return String(text||'');
+  var re=new RegExp('@('+names.map(function(n){return n.replace(/[.*+?^$()|[\]\\{}]/g,'\\$&');}).join('|')+')(?![\\w])','g');
+  return String(text||'').replace(re,function(_m,n){return '<@'+byName[n]+'>';});}
 // A file the outbox can open in its preview besides an image (the server's PREVIEW_TYPES).
 function fileIsPreviewable(p){return /[.](pdf|txt|md|csv|json|log)$/i.test(p||'');}
 function filesLabel(d,i,text){var w=fileWhere(d,i,text);return w==='thread'?(d.thread_ts?'Posts in the thread':'Posts as a thread reply under message 1'):'Posts top-level in the channel';}
@@ -323,6 +333,8 @@ var outCollapsed=true,outRailKey='',SLK_DIR=null,SLK_EMOJI=null,slkAt=0,slkLoadi
 function draftsFor(c){return draftsOfChat(DATA.drafts,c.session_id);}
 function hasDrafts(c){return (DATA.drafts||[]).some(function(d){return d.session_id===c.session_id;});}
 function draftTexts(d){if(d.email)return DRAFT_EDITS[d.id]||[d.email.body];return DRAFT_EDITS[d.id]||d.messages.slice();}
+// Who a draft's Slack text mentions, by name, from the text the chat recorded (not the edit), so edits never add a tag.
+function draftMentions(d){return d&&!d.email?mentionMap(d.messages||[],slkCtx().users):{};}
 function slkCtx(){return {users:(SLK_DIR&&SLK_DIR.users)||{},channels:(SLK_DIR&&SLK_DIR.channels)||{},emoji:SLK_EMOJI||{},custom:(SLK_DIR&&SLK_DIR.custom)||{}};}
 // Names, custom emoji and the shortcode map load once the first draft is on screen,
 // and the names again every ten minutes; each part falls back by itself when absent.
@@ -411,7 +423,7 @@ function sendingBodyHtml(d,texts,p){const t=draftDate(d);const ctx=slkCtx();
     return (thr&&i===1?'<div class="slk-thread">'+threadHead(texts.length-1):'')+'<div class="slk-msg slk-burst'+(done||cur?'':' queued')+'"><div class="slk-bh"><span class="slk-mark">'+(i+1)+'/'+texts.length+'</span>'+st+'</div>'+slkRender(m.trim()?m:'_(images only)_',ctx)+draftFilesHtml(d,i,m)+'</div>'+(thr&&i===texts.length-1?'</div>':'');}).join('')+'</div></div></div>';}
 function draftCardHtml(d,o){o=o||{};const sending=d.send_state==='sending';const texts=draftTexts(d);const prog=sending?null:sendProgressOf(d,texts);const burstSend=!!(prog&&prog.total>1&&texts.length===prog.total&&prog.phase!=='review');const conf=draftConfirm===d.id&&!prog;const editing=!!DRAFT_EDIT_ON[d.id]&&!conf&&!prog;
   loadFresh(d);
-  const slackBody=d.email?emailHtml(d,texts,editing):!texts.length?'':burstSend?sendingBodyHtml(d,texts,prog):editing?'<div class="dbody">'+texts.map((t,i)=>(threadsUnder(d)&&texts.length>1?'<div class="slk-elbl'+(i?' thr':'')+'">'+(i?'Reply '+i+' in the thread':'Message 1 \u00b7 new post in the channel')+'</div>':'')+'<textarea class="dtext" data-i="'+i+'" rows="'+Math.min(10,Math.max(3,t.split(NL).length+1))+'">'+esc(t)+'</textarea>').join('')+'</div>':'<div class="dbody">'+slackPreviewHtml(d,texts)+'</div>';
+  const slackBody=d.email?emailHtml(d,texts,editing):!texts.length?'':burstSend?sendingBodyHtml(d,texts,prog):editing?'<div class="dbody">'+texts.map((t,i)=>(threadsUnder(d)&&texts.length>1?'<div class="slk-elbl'+(i?' thr':'')+'">'+(i?'Reply '+i+' in the thread':'Message 1 \u00b7 new post in the channel')+'</div>':'')+'<textarea class="dtext" data-i="'+i+'" rows="'+Math.min(10,Math.max(3,t.split(NL).length+1))+'">'+esc(mentionsToNames(t,draftMentions(d)))+'</textarea>').join('')+'</div>':'<div class="dbody">'+slackPreviewHtml(d,texts)+'</div>';
   const body=reviewHtml(d)+slackBody+reactionsHtml(d);const warn=sendWarnings(d);const warned=hasWarnings(warn);const anyway=warned?'Send anyway':'Send';
   const msg=draftMsg[d.id]?'<span class="dsub">'+esc(draftMsg[d.id])+'</span>':'';
   const rdSt=redraftState(d,warn.items,REDRAFT_LOCAL[d.id]);const rdOn=rdSt==='active';
@@ -581,6 +593,6 @@ function wireOutbox(){['#outrail'].forEach(q=>{const box=$(q);
     const onOther=e.target.tagName==='BUTTON'&&!e.altKey&&!e.shiftKey&&e.target.dataset.dact!=='post-none';if(onOther)return;
     const which=e.altKey?'post-park':(e.shiftKey?'post-close':'post-none');const btn=card.querySelector('[data-dact="'+which+'"]');
     e.preventDefault();if(btn&&!btn.disabled)draftAction(which,card.dataset.id,btn);});
-  box.addEventListener('input',e=>{const ta=e.target.closest&&e.target.closest('textarea.dtext');if(!ta)return;const card=ta.closest('.draft');const d=(DATA.drafts||[]).find(x=>x.id===card.dataset.id);if(!d)return;const t=draftTexts(d);t[+ta.dataset.i]=ta.value;DRAFT_EDITS[d.id]=t;});});
+  box.addEventListener('input',e=>{const ta=e.target.closest&&e.target.closest('textarea.dtext');if(!ta)return;const card=ta.closest('.draft');const d=(DATA.drafts||[]).find(x=>x.id===card.dataset.id);if(!d)return;const t=draftTexts(d);t[+ta.dataset.i]=d.email?ta.value:namesToMentions(ta.value,draftMentions(d));DRAFT_EDITS[d.id]=t;});});
 }
 `;

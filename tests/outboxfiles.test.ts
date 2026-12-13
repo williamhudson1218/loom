@@ -248,3 +248,22 @@ describe('outbox previews and the typing guard', () => {
     expect(g({ target: { tagName: 'TEXTAREA' }, key: 'h' })).toBe(false); // editing a draft
   });
 });
+
+describe('mentions in the Edit box', () => {
+  const lib = new Function(`${OUTBOX_PURE_JS}; return { mentionMap, mentionsToNames, namesToMentions };`)() as any;
+  const users = { U01HASSAN: 'Hassan Yusuf', U02MIKE: 'Michael', U03MIKE2: 'Michael', U04CED: 'Cedric' };
+  it('shows the draft\'s mentions as names and saves the same ids back', () => {
+    const raw = '<@U01HASSAN> <@U04CED|cedric> heads up, ping <@U09UNKNOWN> too';
+    const m = lib.mentionMap([raw], users);
+    const shown = lib.mentionsToNames(raw, m);
+    expect(shown).toBe('@Hassan Yusuf @Cedric heads up, ping <@U09UNKNOWN> too');
+    expect(lib.namesToMentions(shown + ' thanks @Cedric!', m)).toBe('<@U01HASSAN> <@U04CED> heads up, ping <@U09UNKNOWN> too thanks <@U04CED>!');
+  });
+  it('never turns a typed name into a new tag, and leaves a shared name raw', () => {
+    const raw = '<@U02MIKE> and <@U03MIKE2>';
+    const m = lib.mentionMap([raw], users);
+    expect(lib.mentionsToNames(raw, m)).toBe(raw);
+    expect(lib.namesToMentions('cc @Hassan Yusuf and @Michael', m)).toBe('cc @Hassan Yusuf and @Michael');
+    expect(lib.namesToMentions('@Cedricson', lib.mentionMap(['<@U04CED>'], users))).toBe('@Cedricson');
+  });
+});
