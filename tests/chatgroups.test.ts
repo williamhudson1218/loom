@@ -234,6 +234,13 @@ describe('sidebar wiring', () => {
     expect(html).toContain('Auto-file sessions');
     expect(html).toContain('loom-research-*');
   });
+  it('saves a typed auto-file pattern when the group menu closes, not only on Enter', () => {
+    const html = renderDashboard([], 1000, {}, 'claude', [], [], '', null, [], {}, [{ id: 1, name: 'Billing', count: 0, session_pattern: '' }]);
+    const close = html.slice(html.indexOf('function closeCtx(){'), html.indexOf('function closeCtx(){') + 600);
+    expect(close).toContain("$('#grppat')");
+    expect(close).toContain("pv!==groupPatternOf(g)");
+    expect(close).toContain("grpPost('/api/groups/pattern',{id:g.id,pattern:pv})");
+  });
   const html = renderDashboard([], 1000, {}, 'claude', [], [], '', null, [], {}, [{ id: 1, name: 'Billing', count: 0, session_pattern: '' }]);
   it('embeds the group list and renders user groups through the shared ordering and collapse code', () => {
     expect(html).toContain('"groups":[{"id":1,"name":"Billing","count":0,"session_pattern":""}]');
