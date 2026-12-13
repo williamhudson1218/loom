@@ -44,8 +44,19 @@ export const REFRESH_PROMPTS = 3;
 // prompts never come: enough transcript growth since the naming also counts.
 // The early name is often a placeholder (the chat had only opened a link).
 export const REFRESH_GROWTH_BYTES = 256 * 1024;
-// Stage moves faster than subject: re-classify whenever the chat has grown and this has passed.
-export const RECLASSIFY_STAGE_MS = 3 * 60 * 1000;
+// Stage moves faster than subject, but it is only re-classified when a turn has
+// ENDED: the transcript has grown since the last classification and then sat
+// quiet for STAGE_SETTLE_MS (the chat is waiting on the user). A chat mid-turn
+// is never classified. RECLASSIFY_STAGE_MS is the floor between two
+// classifications of one chat, so many short turns cannot spam the model.
+export const RECLASSIFY_STAGE_MS = 5 * 60 * 1000;
+export const STAGE_SETTLE_MS = 45 * 1000;
+
+/** Grown since the last classification, quiet for a while, and past the per-chat floor. */
+export function stageDue(cur: PaneLabels, size: number, mtimeMs: number | undefined, now: number): boolean {
+  if (size === cur.stageSize || now - cur.stageAt < RECLASSIFY_STAGE_MS) return false;
+  return mtimeMs === undefined || now - mtimeMs >= STAGE_SETTLE_MS;
+}
 // A failed or rejected call waits this long before the pane is tried again.
 export const RETRY_MS = 2 * 60 * 1000;
 // One model call at a time: each `claude -p` boots a whole Claude Code process
@@ -297,12 +308,11 @@ export type Plan =
   | { kind: 'check' }; // a refresh or a re-classification may be due; read the transcript to decide
 
 // Cheap, stat-only: whether this tick should read the transcript at all.
-export function planPane(cur: PaneLabels, sid: string, size: number, now: number): Plan {
+export function planPane(cur: PaneLabels, sid: string, size: number, now: number, mtimeMs?: number): Plan {
   if (cur.sid !== sid) return { kind: 'reset' };
   if (!cur.topic) return { kind: 'name' };
-  const stageDue = now - cur.stageAt >= RECLASSIFY_STAGE_MS && size !== cur.stageSize;
   const topicDue = now - cur.topicAt >= REFRESH_TOPIC_MS && size > cur.topicOff;
-  return stageDue || topicDue ? { kind: 'check' } : { kind: 'none' };
+  return stageDue(cur, size, mtimeMs, now) || topicDue ? { kind: 'check' } : { kind: 'none' };
 }
 
 // After reading what the transcript holds since the last naming: is the topic
@@ -513,7 +523,7 @@ export class PaneTopics {
       const st = file ? this.deps.stat(file) : null;
       if (!file || !st) continue; // a brand-new chat with nothing written yet
 
-      const plan = planPane(row, chat.session_id, st.size, now);
+      const plan = planPane(row, chat.session_id, st.size, now, st.mtimeMs);
       if (plan.kind === 'none') continue;
       let cur: PaneLabels = row;
       if (plan.kind === 'reset') {
@@ -541,8 +551,8 @@ export class PaneTopics {
       const sinceFrom = Math.max(Math.min(cur.topicOff, st.size), st.size - WIDE_TAIL_BYTES);
       const sinceOff = cur.topic ? await this.deps.readRange(file, sinceFrom, st.size) : '';
       const wantTopic = topicRefreshDue(cur, cur.topic ? userPrompts(sinceOff).length : 0, now, st.size - cur.topicOff);
-      const stageDue = now - cur.stageAt >= RECLASSIFY_STAGE_MS && st.size !== cur.stageSize;
-      if (!wantTopic && !stageDue) {
+      const wantStage = stageDue(cur, st.size, st.mtimeMs, now);
+      if (!wantTopic && !wantStage) {
         // A refresh's clock ran out but too few new prompts: look again in a minute, not every tick.
         this.retryAt.set(paneId, now + 60_000);
         return;

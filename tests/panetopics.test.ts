@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   WIDE_TAIL_BYTES, PaneTopics, LABEL_SYSTEM, buildAsk, isHeadless, parseReply, planPane, recentActivity, topicRefreshDue, userPrompts,
-  REFRESH_TOPIC_MS, REFRESH_GROWTH_BYTES, RECLASSIFY_STAGE_MS, TOPIC_OPTIONS, type PaneLabels, type PaneRow, type TopicDeps,
+  REFRESH_TOPIC_MS, REFRESH_GROWTH_BYTES, RECLASSIFY_STAGE_MS, STAGE_SETTLE_MS, TOPIC_OPTIONS, type PaneLabels, type PaneRow, type TopicDeps,
 } from '../src/panetopics.ts';
 import { agentSessionKey, type LiveInfo } from '../src/placements.ts';
 
@@ -141,6 +141,12 @@ describe('planPane', () => {
     expect(planPane(fresh, 's1', 200, now).kind).toBe('none');
     expect(planPane(labels({ topicAt: now, stageAt: now - RECLASSIFY_STAGE_MS }), 's1', 200, now).kind).toBe('check');
   });
+
+  it('waits for the turn to end: a transcript still being written is not re-classified', () => {
+    const due = labels({ topicAt: now, stageAt: now - RECLASSIFY_STAGE_MS });
+    expect(planPane(due, 's1', 200, now, now - 1000).kind).toBe('none');
+    expect(planPane(due, 's1', 200, now, now - STAGE_SETTLE_MS).kind).toBe('check');
+  });
 });
 
 describe('topicRefreshDue', () => {
@@ -190,7 +196,7 @@ function fakeDeps(transcript: string, reply = '{"topic":"Pane Topics","stage":"i
       opts.set(p, o);
     },
     transcriptPath: () => '/t.jsonl',
-    stat: () => ({ size: transcript.length, mtimeMs: Date.now() }),
+    stat: () => ({ size: transcript.length, mtimeMs: Date.now() - 10 * 60 * 1000 }),
     readRange: (_f, from, to) => transcript.slice(from, to),
     haiku: async (ask) => {
       calls.push(ask);

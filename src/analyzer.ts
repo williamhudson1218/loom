@@ -193,6 +193,25 @@ function heuristicTitle(firstMessage: string): string {
   return words.length > 60 ? words.slice(0, 60) + '…' : words;
 }
 
+// A chat that already has a summary is only re-summarized once it has gone quiet
+// (the live indexer re-dirties an active chat every 30 s) AND has grown by real
+// turns since that summary. Each summary is a whole `claude -p` process.
+export const RESUMMARY_IDLE_MS = 5 * 60 * 1000;
+export const RESUMMARY_MIN_NEW_MESSAGES = 10;
+// A chat that has settled for good gets its last few turns summarized even below the bar above.
+export const RESUMMARY_SETTLED_MS = 30 * 60 * 1000;
+
+/** Whether a dirty row is worth a model call now. First summaries always are. */
+export function summaryDue(row: Pick<ChatRow, 'summary_at' | 'message_count' | 'jsonl_mtime'> & { summary_msgs?: number; summary_model?: string }, now: number): boolean {
+  if (!row.summary_at) return true;
+  // A heuristic title (tiny chat) is a placeholder: the first real summary is not a re-summary.
+  if (row.summary_model === 'heuristic' && row.message_count >= MIN_MESSAGES_FOR_LLM) return true;
+  if (now - row.jsonl_mtime < RESUMMARY_IDLE_MS) return false;
+  const grown = row.message_count - (row.summary_msgs ?? 0);
+  if (grown >= RESUMMARY_MIN_NEW_MESSAGES) return true;
+  return grown > 0 && now - row.jsonl_mtime >= RESUMMARY_SETTLED_MS;
+}
+
 export async function summarizeDirty(
   db: Database.Database,
   runner: ClaudeRunner,
@@ -210,12 +229,14 @@ export async function summarizeDirty(
   const model = opts.model ?? (cfg.summaryModel === 'account' ? 'claude-code' : cfg.summaryModel);
 
   const rows = db
-    .prepare(`SELECT * FROM chats WHERE summary_dirty = 1 ORDER BY last_active_at ASC LIMIT ?`)
-    .all(cap) as ChatRow[];
+    .prepare(`SELECT * FROM chats WHERE summary_dirty = 1 ORDER BY last_active_at ASC`)
+    .all()
+    .filter((r) => summaryDue(r as ChatRow, now))
+    .slice(0, cap) as ChatRow[];
 
   const writeSummary = db.prepare(
     `UPDATE chats SET title=@title, overview=@overview, state=@state, breakdown_json=@breakdown_json,
-       summary_dirty=0, summary_model=@summary_model, summary_at=@summary_at
+       summary_dirty=0, summary_model=@summary_model, summary_at=@summary_at, summary_msgs=@summary_msgs
      WHERE agent=@agent AND session_id=@session_id`,
   );
 
@@ -233,6 +254,7 @@ export async function summarizeDirty(
         breakdown_json: '[]',
         summary_model: 'heuristic',
         summary_at: now,
+        summary_msgs: row.message_count,
         agent: row.agent,
         session_id: row.session_id,
       });
@@ -250,6 +272,7 @@ export async function summarizeDirty(
         breakdown_json: JSON.stringify(summary.breakdown),
         summary_model: model,
         summary_at: now,
+        summary_msgs: row.message_count,
         agent: row.agent,
         session_id: row.session_id,
       });

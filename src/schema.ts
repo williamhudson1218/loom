@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS chats (
   summary_dirty     INTEGER NOT NULL DEFAULT 1,
   summary_model     TEXT NOT NULL DEFAULT '',
   summary_at        INTEGER NOT NULL DEFAULT 0,
+  summary_msgs      INTEGER NOT NULL DEFAULT 0,
   last_tmux_session TEXT NOT NULL DEFAULT '',
   last_pane_id      TEXT NOT NULL DEFAULT '',
   saved             INTEGER NOT NULL DEFAULT 0,
@@ -500,6 +501,13 @@ export function applySchema(db: Database.Database): void {
   if (!cols2.some((c) => c.name === 'last_turn_at')) {
     db.exec(`ALTER TABLE chats ADD COLUMN last_turn_at INTEGER NOT NULL DEFAULT 0`);
     db.exec(`UPDATE chats SET jsonl_mtime = 0`);
+  }
+  // summary_msgs: message_count when the row was last summarized, so the analyzer can
+  // wait for real growth before paying for another model call. Rows already
+  // summarized start at their current count (no one-time burst of re-summaries).
+  if (!cols2.some((c) => c.name === 'summary_msgs')) {
+    db.exec(`ALTER TABLE chats ADD COLUMN summary_msgs INTEGER NOT NULL DEFAULT 0`);
+    db.exec(`UPDATE chats SET summary_msgs = message_count WHERE summary_at > 0`);
   }
   // last_pane_name: the tmux pane's @name last seen for this chat, so search can
   // find a chat by its pane name after the pane is gone.
