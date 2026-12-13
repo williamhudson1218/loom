@@ -110,7 +110,7 @@ function orchPinHtml(o,selected){const n=o.needsYou||0;
 function renderOrchPin(){const el=$('#orchpin');if(!el)return;const h=orchPinHtml(orchInfo(),orchSel);if(el.dataset.h!==h){el.dataset.h=h;el.innerHTML=h;}}
 function selectOrch(){leaveHome();leaveColumns();leaveTerminal();if(tab!=='board'&&tab!=='saved'){tab='board';stateFilter='all';syncControls();liveToggle();chips();render();}
   if(sel)deselect();orchSel=true;OMSG_SIG='';$('#ohead').dataset.sig='';$('#orail').dataset.sig='';renderOrchPin();renderMain();loadOrch(true);
-  clearInterval(orchTimer);orchTimer=setInterval(()=>{if(!document.hidden)loadOrch(false);},4000);setTimeout(()=>{const i=$('#oinput');if(i&&!orchTermOn)i.focus();},0);}
+  clearInterval(orchTimer);orchTimer=setInterval(visOnly(()=>loadOrch(false)),4000);setTimeout(()=>{const i=$('#oinput');if(i&&!orchTermOn)i.focus();},0);}
 function leaveOrch(){if(!orchSel)return;orchSel=false;clearInterval(orchTimer);orchTimer=null;if(termKey.indexOf('orch|')===0)closeTerm();renderOrchPin();}
 function setOrchTerm(on){orchTermOn=on;try{localStorage.setItem('loom.orchTerm',on?'1':'0');}catch(e){}}
 function loadOrch(toBottom){fetch('/api/orch').then(r=>r.json()).then(j=>{if(!orchSel||!j.ok)return;ORCH=j;orchMerge(ORCH_STORE,ORCH_KEYS,j.messages);if(ORCH_MORE===null)ORCH_MORE=(j.messages||[]).length>=ORCH_PAGE;DATA.orch=Object.assign({},DATA.orch||{},{needsYou:j.needsYou,live:j.live,enabled:j.enabled,sessionId:j.sessionId});renderOrchPin();renderOrch(toBottom);}).catch(()=>{});}

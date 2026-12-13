@@ -1,5 +1,5 @@
 import { addChatNote, hasChatNote, nudgeLine, nudgeWhenFree, sentNote, takeChatNotes } from './chatnotes.ts';
-import { createHash } from 'node:crypto';
+import { BoardMemo, boardReplyFor, buildBoardBody, type BoardBody } from './boarddata.ts';
 import { createRequire } from 'node:module';
 import { paneHome, tmux, tmuxAsync } from './tmux.ts';
 import { guardTick } from './asyncexec.ts';
@@ -1456,29 +1456,26 @@ function listTerminalsCached(): ReturnType<typeof listTerminals> {
 }
 
 /**
- * The board poll's reply. The payload is ~500 KB and polled every 5 s, and on an
- * idle board it is identical poll after poll, so it carries an ETag (a hash of
- * the body, which leaves out the per-response generatedAt): a page that sends
- * it back in If-None-Match gets a bodiless 304 and skips parsing and
- * re-processing. A version counter would also skip the build, but the payload
- * draws on two dozen sources (DB, tmux, outbox, gh, git, Slack) with no common
- * change signal, so the hash is the honest cut.
+ * The board poll's reply (src/boarddata.ts). The ETag is "<hash of the rows and the rest>.<hash
+ * of the live timestamps>": a page whose tag matches both gets a bodiless 304, one that matches
+ * only the first gets the small ticks-only reply, and anything else the full body. The per-response
+ * generatedAt is never hashed. A version counter would also skip the build, but the payload draws
+ * on two dozen sources (DB, tmux, outbox, gh, git, Slack) with no common change signal, so the
+ * hash is the honest cut; boardMemo spares repeat polls inside one snapshot the rebuild.
  */
-export function boardDataEtag(body: string): string {
-  return '"' + createHash('sha1').update(body).digest('base64url') + '"';
-}
-
-export function sendBoardData(req: http.IncomingMessage, res: http.ServerResponse, body: string): void {
-  const etag = boardDataEtag(body);
-  const inm = req.headers['if-none-match'];
-  if (typeof inm === 'string' && inm.split(',').some((t) => t.trim() === etag)) {
-    res.writeHead(304, { etag, 'cache-control': 'no-store' });
+export function sendBoardData(req: http.IncomingMessage, res: http.ServerResponse, b: BoardBody): void {
+  const reply = boardReplyFor(req.headers['if-none-match'], b);
+  if (reply === 'not-modified') {
+    res.writeHead(304, { etag: b.etag, 'cache-control': 'no-store' });
     res.end();
     return;
   }
-  res.writeHead(200, { 'content-type': 'application/json', etag, 'cache-control': 'no-store' });
+  const body = reply === 'ticks' ? b.ticksOnly : b.full;
+  res.writeHead(200, { 'content-type': 'application/json', etag: b.etag, 'cache-control': 'no-store' });
   res.end(`{"generatedAt":${Date.now()},${body.slice(1)}`);
 }
+// The built board reply for the current snapshot (keyed by the Snap object), cleared by any request that may write.
+const boardMemo = new BoardMemo<Snap>();
 
 function send(res: http.ServerResponse, code: number, type: string, body: string) {
   res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' });
@@ -1898,6 +1895,9 @@ export function createServer(): http.Server {
     // The write guard (src/routes/index.ts, §13): Loom's own Host on every
     // request, and every row of the route table passes requireWrite(kind)
     // before any handler below runs. Module routes are dispatched from the table.
+    // Anything but a read under /api/ may have written (a POST, or a legacy GET like /save or /close):
+    // the next board poll rebuilds rather than serve this snapshot's built reply.
+    if (req.method !== 'GET' || !url.pathname.startsWith('/api/')) boardMemo.clear();
     const g = gate(req, url);
     if (!g.ok) {
       req.resume(); // drain an unread body so a kept-alive socket stays usable
@@ -1952,21 +1952,53 @@ export function createServer(): http.Server {
     if (url.pathname === '/api/data') {
       // The board poll builds its snapshot off the main thread (or reuses a fresh one): the sync build is
       // ~170 ms of blocking work, and every main-thread stall also stalls the terminal and the window.
-      void snapshotAsync().then(({ defaultAgent, views, live }) => {
-        let launches = recentLaunches();
-        if (launches.length) {
-          confirmLaunches(live);
-          const have = new Set(views.map((v) => agentSessionKey(v.agent, v.session_id)));
-          indexFreshLaunches(launches, live, (agent, sid) => have.has(`${agent}:${sid}`));
-        }
-        launches = launches.map(launchView) as typeof launches;
-        const { pipes, chatPr } = boardPipes(views, live);
-        // A live session with no chat row yet shows as a provisional row until the live indexer lands it.
-        // Standing watcher chats ride separately, for the Watchers tab, never as board rows.
-        const { board, standing, refs } = boardSplit(views, live);
-        const chats = [...board, ...provisionalForLive(views, live, refs)];
-        return sendBoardData(req, res, JSON.stringify({ defaultAgent, slackMode: slackModeSafe(), connections: connectionsSafe(), archiveSearch: findChatBin !== null, port: { actual: serverPort(), base: preferredPort() }, codexVisible: codexVisibleSafe(), chats, standing, live, slackOwners: threadOwners(), slackCounts: slackCountsFor(), testLinks: testLinksForBoard(), slackStarts: recentStarts(), drafts: pendingDrafts(), actions: actionsForBoard(), parked: parkedForBoard(), launches, pipes, chatPr, ships: shipBoards(), gitMarks: gitMarks(), projects: projectList(), defaultProject: defaultProjectSafe(), orch: orchSummary(live), watchersUnreviewed: watchersUnreviewedSafe(), autoRestore: lastAutoRestore, tags: tagList(), groups: groupList(), terminal: { kind: currentTerminal(), label: terminalLabel(currentTerminal()) }, focus: insideFocusState(), ...personasForBoard(views, live) }));
+      void snapshotAsync().then((snap) => {
+        const { defaultAgent, views, live } = snap;
+        const memo = boardMemo.get(snap, `${insideFocusState().seq}|${lastAutoRestore ? JSON.stringify(lastAutoRestore) : ''}`, () => {
+          let launches = recentLaunches();
+          if (launches.length) {
+            confirmLaunches(live);
+            const have = new Set(views.map((v) => agentSessionKey(v.agent, v.session_id)));
+            indexFreshLaunches(launches, live, (agent, sid) => have.has(`${agent}:${sid}`));
+          }
+          launches = launches.map(launchView) as typeof launches;
+          const { pipes, chatPr } = boardPipes(views, live);
+          // A live session with no chat row yet shows as a provisional row until the live indexer lands it.
+          // Standing watcher chats ride separately, for the Watchers tab, never as board rows.
+          const { board, standing, refs } = boardSplit(views, live);
+          const chats = [...board, ...provisionalForLive(views, live, refs)];
+          return buildBoardBody({ defaultAgent, slackMode: slackModeSafe(), connections: connectionsSafe(), archiveSearch: findChatBin !== null, port: { actual: serverPort(), base: preferredPort() }, codexVisible: codexVisibleSafe(), chats, standing, live, slackOwners: threadOwners(), slackCounts: slackCountsFor(), testLinks: testLinksForBoard(), slackStarts: recentStarts(), drafts: pendingDrafts(), actions: actionsForBoard(), parked: parkedForBoard(), launches, pipes, chatPr, ships: shipBoards(), gitMarks: gitMarks(), projects: projectList(), defaultProject: defaultProjectSafe(), orch: orchSummary(live), watchersUnreviewed: watchersUnreviewedSafe(), autoRestore: lastAutoRestore, tags: tagList(), groups: groupList(), terminal: { kind: currentTerminal(), label: terminalLabel(currentTerminal()) }, focus: insideFocusState(), ...personasForBoard(views, live) });
+        });
+        return sendBoardData(req, res, memo);
       }).catch((e) => json(res, 500, { ok: false, detail: (e as Error).message }));
+      return;
+    }
+
+    // What the board poll leaves off its rows (src/boarddata.ts), fetched when it is needed:
+    // one chat's summary for the panel on selection, and every chat's long text for a typed search.
+    if (url.pathname === '/api/chat-summary') {
+      const sid = url.searchParams.get('session') || '';
+      const agent = requestAgent(url);
+      void snapshotAsync()
+        .then(({ views }) => {
+          const v = views.find((x) => x.agent === agent && x.session_id === sid);
+          if (!v) return json(res, 404, { ok: false, detail: 'unknown session' });
+          return json(res, 200, { ok: true, session_id: v.session_id, agent: v.agent, overview: v.overview, breakdown: v.breakdown });
+        })
+        .catch((e) => json(res, 500, { ok: false, detail: (e as Error).message }));
+      return;
+    }
+    if (url.pathname === '/api/chat-text') {
+      void snapshotAsync()
+        .then(({ views }) => {
+          const text: Record<string, string> = {};
+          for (const v of views) {
+            const t = [v.overview, v.first_message].filter(Boolean).join('\n');
+            if (t) text[agentSessionKey(v.agent, v.session_id)] = t;
+          }
+          return json(res, 200, { ok: true, text });
+        })
+        .catch((e) => json(res, 500, { ok: false, detail: (e as Error).message }));
       return;
     }
 

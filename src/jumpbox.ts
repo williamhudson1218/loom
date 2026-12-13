@@ -157,10 +157,10 @@ function jumpCommands(){
 function jumpChatItems(){
   // Typing searches every chat the board knows (the sidebar's set, matched with its searchHay);
   // the empty palette lists only the open ones.
-  var typed=!!JUMP.q.trim();
+  var typed=!!JUMP.q.trim();if(typed&&typeof wantChatText==='function')wantChatText();
   var rows=DATA.chats.filter(function(c){return typed?!isSaved(c)||isOpenChat(c):isOpenChat(c);}).slice().sort(function(a,b){return (b.last_active_at||0)-(a.last_active_at||0);});
   return rows.map(function(c){var nm=chatNameOf(c);
-    return {kind:'chat',chat:c,label:(nm?'@'+nm+' · ':'')+disp(c),sub:c.project||'',hay:searchHay(c,nm)+' '+(c.project||''),dot:dotCls(c),live:isLive(c),ts:isOpenChat(c)?Date.now():c.last_active_at||0};});
+    return {kind:'chat',chat:c,label:(nm?'@'+nm+' · ':'')+disp(c),sub:c.project||'',hay:searchHay(c,nm,typeof chatText==='function'?chatText(c):'')+' '+(c.project||''),dot:dotCls(c),live:isLive(c),ts:isOpenChat(c)?Date.now():c.last_active_at||0};});
 }
 function jumpArchItems(){
   var known={};DATA.chats.forEach(function(c){known[c.session_id]=1;});

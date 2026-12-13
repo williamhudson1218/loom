@@ -134,9 +134,11 @@ function loomSky(canvas, opts) {
     if (S.stopped) return;
     if (opts.alive && !opts.alive()) { stop(); return; }
     if (now - S.last >= step) { S.last = now; draw(now); }
-    if (!reduce && !document.hidden) S.raf = requestAnimationFrame(frame);
+    if (!reduce && !idle()) S.raf = requestAnimationFrame(frame);
   }
-  function kick() { if (!S.stopped && !S.raf && !document.hidden) S.raf = requestAnimationFrame(frame); }
+  // Idle: hidden (the page says so with loomidle and html.anim-idle).
+  function idle() { var r = document.documentElement; return document.hidden || !!(r && r.classList && r.classList.contains('anim-idle')); }
+  function kick() { if (!S.stopped && !S.raf && !idle()) S.raf = requestAnimationFrame(frame); }
   function halt() { if (S.raf) { cancelAnimationFrame(S.raf); S.raf = 0; } }
   function stop() {
     if (S.stopped) return;
@@ -150,6 +152,7 @@ function loomSky(canvas, opts) {
   if (window.ResizeObserver) { S.ro = new ResizeObserver(onResize); S.ro.observe(canvas); } else on(window, 'resize', onResize);
   if (opts.parallax && !reduce) on(window, 'pointermove', function (e) { S.ptr.tx = e.clientX / window.innerWidth - .5; S.ptr.ty = e.clientY / window.innerHeight - .5; });
   on(document, 'visibilitychange', function () { if (document.hidden) halt(); else kick(); });
+  on(document, 'loomidle', function () { if (idle()) halt(); else kick(); });
   kick();
   return { stop: stop, running: function () { return !S.stopped; }, stats: function () { return { frames: S.frames, ms: S.ms, stars: S.layers.reduce(function (a, L) { return a + L.stars.length; }, 0), w: canvas.width, h: canvas.height }; } };
 }

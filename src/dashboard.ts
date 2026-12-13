@@ -37,6 +37,7 @@ import { SLACK_MENU_CSS, SLACK_MENU_PURE_JS, SLACK_MENU_VIEW_JS } from './slackm
 import { PRCI_CSS, PRCI_PURE_JS, PRCI_VIEW_JS } from './prci.ts';
 import { OUTBOX_PURE_JS, OUTBOX_VIEW_CSS, OUTBOX_VIEW_JS } from './outboxview.ts';
 import { ACTIONS_PURE_JS, ACTIONS_VIEW_CSS, ACTIONS_VIEW_JS } from './actionsview.ts';
+import { BOARD_TICKS_JS, boardRow } from './boarddata.ts';
 import { UPDATE_HEADER_HTML, UPDATE_VIEW_CSS, UPDATE_VIEW_JS } from './updateview.ts';
 import { SLACKMD_JS } from './slackmd.ts';
 import { SHIPMODAL_CSS, SHIPMODAL_HTML, SHIPMODAL_JS } from './shipmodal.ts';
@@ -184,7 +185,8 @@ export function renderDashboard(
   groups: GroupInfo[] = [],
 ): string {
   const welcomeFirst = !!boot.welcome;
-  const data = JSON.stringify({ generatedAt, defaultAgent, chats: views, live, slackOwners, drafts, orch, tags, groups })
+  // The rows as the board poll sends them (src/boarddata.ts): no summary, activity or transcript path.
+  const data = JSON.stringify({ generatedAt, defaultAgent, chats: Array.isArray(views) ? views.map(boardRow) : views, live, slackOwners, drafts, orch, tags, groups })
     // Chat titles and draft text are untrusted: a literal </script> must not end the block.
     .replace(/</g, '\\u003c');
   const favicon = 'data:image/svg+xml,' + encodeURIComponent(LOGO_SVG);
@@ -497,11 +499,13 @@ ${PRUNE_VIEW_CSS}
   .sweep::after { content:''; position:absolute; top:0; bottom:0; width:38%; background:linear-gradient(90deg,transparent,#e8b84b,#fff3cf,#e8b84b,transparent); animation:streak 1.25s linear infinite; }
   @keyframes streak { 0%{transform:translateX(-120%)} 100%{transform:translateX(330%)} }
   /* The infinite pulses and the working streak cost GPU frames for as long as they run.
-     Paused while the window is hidden (html.anim-idle, set below), and
-     off for anyone who asked the OS for less motion. */
+     Paused while the window is hidden or not the focused window (html.anim-idle, set by
+     syncAnimIdle below), and off for anyone who asked the OS for less motion. Only the
+     infinite ones: a one-shot (a toast sliding in) must still finish while unfocused. */
   html.anim-idle .working .pin, html.anim-idle .sweep::after, html.anim-idle .pd.running, html.anim-idle .step.running > .si,
   html.anim-idle .pdot, html.anim-idle .sdot.d-working, html.anim-idle .mpspin, html.anim-idle .mpslack .mpsl-mark path[pathLength],
-  html.anim-idle .mpslack .mpsl-bar i { animation-play-state:paused; }
+  html.anim-idle .mpslack .mpsl-bar i, html.anim-idle #homeview *, html.anim-idle #homeview *:before, html.anim-idle .lmk, html.anim-idle .lmk path[pathLength],
+  html.anim-idle #wz .pulse { animation-play-state:paused; }
   @media (prefers-reduced-motion:reduce) { .working .pin, .pd.running, .step.running > .si, .sdot.d-working { animation:none; } .sweep::after { animation:none; display:none; } }
   .flash { position:absolute; right:14px; top:11px; font-size:11px; padding:2px 8px; border-radius:6px; background:#1f6f3f; color:#fff; }
   .card { position:relative; }
@@ -1267,6 +1271,7 @@ ${CHATTREE_JS}
 ${SIDESORT_JS}
 ${CLOSENAV_JS}
 ${SIDESEARCH_JS}
+${BOARD_TICKS_JS}
 ${JUMP_PURE_JS}
 ${JUMP_VIEW_JS}
 ${UPDATE_VIEW_JS}
@@ -1436,10 +1441,14 @@ function wireSideTop(){$('#sort').value=sortMode;
     else{const i=collapsed.indexOf(h.dataset.gk);if(i>=0)collapsed.splice(i,1);else collapsed.push(h.dataset.gk);lsSet('loom.grpCollapsed',JSON.stringify(collapsed));}
     render();});
   sl.addEventListener('keydown',e=>{if(e.key!=='Enter'&&e.key!==' ')return;const h=e.target.closest&&e.target.closest('.sgrp[data-gk],.emptyln');if(!h||e.target!==h)return;e.preventDefault();h.click();});}
+// The long text a typed search also matches (overview, full first message): off the board poll since
+// boarddata.ts, fetched once a query is typed and again at most once a minute while searching.
+var CHAT_TEXT={at:0,map:{}};function chatText(c){return CHAT_TEXT.map[chatKey(c)]||'';}
+function wantChatText(){if(Date.now()-CHAT_TEXT.at<60000)return;CHAT_TEXT.at=Date.now();fetch('/api/chat-text').then(r=>r.json()).then(j=>{if(!j||!j.ok)return;CHAT_TEXT.map=j.text||{};if(searchActive())render();if(typeof JUMP==='object'&&JUMP.q&&typeof jumpRender==='function')jumpRender();}).catch(()=>{});}
 function matchFilter(c){if(fDraft&&!hasDrafts(c))return false;if(fIssue){const s=st(c);if(!(s==='warning'||s==='error'))return false;}return true;}
 function render(){if(tab!=='watch'&&typeof wvLeave==='function')wvLeave();syncHomeTab();renderTabs();if(typeof syncQClear==='function')syncQClear();renderOrchPin();renderAgentShelf();syncControls();if(tab==='agents'){renderAgents();return;}if(tab==='trees'){renderTrees();return;}if(tab==='watch'){renderWatch();return;}if(tab==='sched'){renderSched();return;}if(tab==='settings'){renderSettings();return;}renderTagBtn();if(dnd){dndPending=true;return;}const q=$('#q').value.toLowerCase();const proj=$('#proj').value;const sv=sortModeOf($('#sort').value);if(sv!==sortMode){sortMode=sv;lsSet('loom.sort',sortMode);lastOrder={};}renderFilterChips();
 // On the Saved tab "Most recent" means most-recently-saved; elsewhere, last active.
-const searching=searchActive();const fl=c=>matchFilter(c)&&(!proj||c.project===proj)&&matchTagFilter(c)&&(!q||searchHay(c,(DATA.live[chatKey(c)]||{}).name).includes(q));
+if(q)wantChatText();const searching=searchActive();const fl=c=>matchFilter(c)&&(!proj||c.project===proj)&&matchTagFilter(c)&&(!q||searchHay(c,(DATA.live[chatKey(c)]||{}).name,chatText(c)).includes(q));
 let rows=(shipFilter!==null&&tab==='board'?DATA.chats.filter(inShipFilter):searching?DATA.chats.filter(c=>!isSaved(c)):scoped()).filter(fl);
 if(searching!==termSearchState){termSearchState=searching;renderTermList();}
 const tmatch=searching?termMatches(q):[];
@@ -2007,7 +2016,7 @@ function wireMain(){
   // The session list used to be collapsible; drop any saved collapsed state so nobody keeps a hidden list.
   try{localStorage.removeItem('loom.sidehide');}catch(e){}
   wireSidebar();wireSideGrip();wireHoverPrefetch();wireSideTop();wireRename();wireOrch();wireHome();wireOutbox();wireActions();
-  setInterval(()=>{if(!document.hidden&&sel&&mtab==='transcript'&&!sel.arch&&selChat()&&DATA.live[selKey()])loadTranscript(false);},1500);}
+  setInterval(visOnly(()=>{if(sel&&mtab==='transcript'&&!sel.arch&&selChat()&&DATA.live[selKey()])loadTranscript(false);}),1500);}
 // ---- Rename ---------------------------------------------------------------------
 var renameFor=null;
 function openRename(c){renameFor=c;$('#renamebox').hidden=false;$('#rninput').value=disp(c);$('#rnmsg').textContent='';setTimeout(()=>{$('#rninput').focus();$('#rninput').select();},0);}
@@ -2078,7 +2087,11 @@ document.addEventListener('keydown',e=>{for(const k of KEYMAP){if(!keyMatches(e,
 // closeTerm() detaches. The chat keeps running either way: only Loom's view of it
 // closes. termSeq cancels an open that was superseded while xterm was still loading.
 // Polls skip while the window is hidden or minimised (an Electron window kept in the tray still ticks otherwise).
-function visOnly(f){return function(){if(!document.hidden)f();};}
+// A poll runs only while the window is shown. Not focused is NOT idle: the board usually sits on
+// another screen while the user works in the terminal, and it is the monitor (working, your turn).
+function winFocused(){try{return document.hasFocus();}catch(e){return true;}}
+function winIdle(){return document.hidden;}
+function visOnly(f){return function(){if(document.hidden)return;f();};}
 var term=null,termWs=null,termFit=null,termRO=null,xtermLoading=null,termKey='',termSeq=0,termView='',termEl=null,cur=null,termPool=new WarmPool(1),snapCache=new SnapCache(snapFetch,1500);
 function snapFetch(pane){return fetch('/api/term/snap?pane='+encodeURIComponent(pane),{headers:{'x-loom-term-token':TERM_TOKEN}}).then(r=>r.ok?r.json():null).then(j=>j&&j.ok?j:null).catch(()=>null);}
 function loadXterm(){if(window.Terminal&&window.FitAddon)return Promise.resolve();if(xtermLoading)return xtermLoading;const css=document.createElement('link');css.rel='stylesheet';css.href='/vendor/xterm.css';document.head.appendChild(css);const js=src=>new Promise((ok,bad)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=bad;document.head.appendChild(s);});xtermLoading=js('/vendor/xterm.js').then(()=>js('/vendor/addon-fit.js')).then(()=>js('/vendor/addon-webgl.js').catch(()=>{})).then(()=>js('/vendor/addon-web-links.js').catch(()=>{})).catch(e=>{xtermLoading=null;throw e;});return xtermLoading;}
@@ -2176,7 +2189,7 @@ function syncDefaultAgent(){$('#default-agent').value=DATA.defaultAgent;agentMen
 // The board poll sends back the last ETag; an unchanged board is a bodiless 304 and nothing is re-processed.
 // Any write the page makes (POST etc.) drops the ETag, so local optimistic edits are always reconciled by a full reply.
 var dataEtag='';(function(){const f=window.fetch;window.fetch=function(i,o){if(o&&o.method&&String(o.method).toUpperCase()!=='GET')dataEtag='';return f.apply(this,arguments);};})();
-function refresh(){return fetch('/api/data',{cache:'no-store',headers:dataEtag?{'if-none-match':dataEtag}:{}}).then(r=>{if(r.status===304)return null;dataEtag=r.headers.get('etag')||'';return r.json();}).then(d=>{if(!d){pollFailed=false;DATA.generatedAt=Date.now();renderStale();if(Date.now()-lastRenderAt>30000){liveToggle();chips();render();lastRenderAt=Date.now();}if(homeSel)renderHome();return;}pollFailed=false;DATA.generatedAt=d.generatedAt||Date.now();DATA.slackMode=d.slackMode||DATA.slackMode;DATA.connections=d.connections||DATA.connections||[];showAutoRestore(d.autoRestore);DATA.archiveSearch=!!d.archiveSearch;DATA.port=d.port||DATA.port;renderStale();const before=dataSig();const wasLive=!!(sel&&!sel.arch&&livePaneFor(sel.sid,sel.agent));DATA.chats=d.chats;DATA.standing=d.standing||[];DATA.tags=d.tags||DATA.tags||[];DATA.groups=d.groups||DATA.groups||[];applyGroupHolds();DATA.live=d.live;DATA.defaultAgent=d.defaultAgent;DATA.slackOwners=d.slackOwners||[];DATA.slackCounts=d.slackCounts||{};DATA.testLinks=d.testLinks||{};DATA.actions=d.actions||{};DATA.slackStarts=d.slackStarts||[];setDrafts(d.drafts||[]);DATA.parked=d.parked||[];DATA.personas=d.personas||[];DATA.persona_chats=d.persona_chats||{};DATA.agents_shelf=d.agents_shelf||'open';DATA.agent_suggestions=d.agent_suggestions||[];DATA.launches=d.launches||[];DATA.pipes=d.pipes||{};DATA.chatPr=d.chatPr||{};DATA.ships=d.ships||[];DATA.gitMarks=d.gitMarks||{};DATA.projects=d.projects||DATA.projects||null;DATA.defaultProject=d.defaultProject||null;DATA.orch=d.orch||DATA.orch;DATA.terminal=d.terminal||DATA.terminal;checkInsideFocus(d.focus);checkSlackStarts();
+function refresh(){return fetch('/api/data',{cache:'no-store',headers:dataEtag?{'if-none-match':dataEtag}:{}}).then(r=>{if(r.status===304)return null;dataEtag=r.headers.get('etag')||'';return r.json();}).then(d=>{if(d&&d.unchanged){DATA.chats=applyTicks(DATA.chats,d.ticks);d=null;}if(!d){pollFailed=false;DATA.generatedAt=Date.now();renderStale();if(Date.now()-lastRenderAt>30000){liveToggle();chips();render();lastRenderAt=Date.now();}if(homeSel)renderHome();return;}pollFailed=false;DATA.generatedAt=d.generatedAt||Date.now();DATA.slackMode=d.slackMode||DATA.slackMode;DATA.connections=d.connections||DATA.connections||[];showAutoRestore(d.autoRestore);DATA.archiveSearch=!!d.archiveSearch;DATA.port=d.port||DATA.port;renderStale();const before=dataSig();const wasLive=!!(sel&&!sel.arch&&livePaneFor(sel.sid,sel.agent));DATA.chats=applyTicks(d.chats,d.ticks);DATA.standing=d.standing||[];DATA.tags=d.tags||DATA.tags||[];DATA.groups=d.groups||DATA.groups||[];applyGroupHolds();DATA.live=d.live;DATA.defaultAgent=d.defaultAgent;DATA.slackOwners=d.slackOwners||[];DATA.slackCounts=d.slackCounts||{};DATA.testLinks=d.testLinks||{};DATA.actions=d.actions||{};DATA.slackStarts=d.slackStarts||[];setDrafts(d.drafts||[]);DATA.parked=d.parked||[];DATA.personas=d.personas||[];DATA.persona_chats=d.persona_chats||{};DATA.agents_shelf=d.agents_shelf||'open';DATA.agent_suggestions=d.agent_suggestions||[];DATA.launches=d.launches||[];DATA.pipes=d.pipes||{};DATA.chatPr=d.chatPr||{};DATA.ships=d.ships||[];DATA.gitMarks=d.gitMarks||{};DATA.projects=d.projects||DATA.projects||null;DATA.defaultProject=d.defaultProject||null;DATA.orch=d.orch||DATA.orch;DATA.terminal=d.terminal||DATA.terminal;checkInsideFocus(d.focus);checkSlackStarts();
 // A chat that just started running (Resume) opens on its terminal.
 if(sel&&!sel.arch&&!wasLive&&livePaneFor(sel.sid,sel.agent)&&TERM_TOKEN)mtab='terminal';
 if(dataSig()!==before||Date.now()-lastRenderAt>30000){liveToggle();chips();render();lastRenderAt=Date.now();}if(homeSel)renderHome();}).catch(()=>{pollFailed=true;renderStale();if(homeSel)homeClock();});}
@@ -2499,7 +2512,10 @@ function renderKanban(rows){KB_ROWS=rows;var box=$('#kanban');var by={};KB_COLS.
 // waiting on you.
 var sel=null, DETAIL=null, detailTimer=null, detailRetry=null, lastOpen=false, TAILS={}, tailsAt=0;
 const STAGE_GLYPH={discovery:'?',implementation:'+',shipping:'^',thread:'~',blocked:'!'};
-function loadDetail(){if(!sel||sel.arch)return;const k=selKey();fetch('/api/detail?session='+encodeURIComponent(sel.sid)+'&agent='+encodeURIComponent(sel.agent)).then(r=>r.json()).then(d=>{if(selKey()!==k)return;DETAIL=d;renderMain();
+// The selected chat's summary (key moments, overview): off the board poll since boarddata.ts, fetched with the detail.
+var SUMMARY=null;function summaryFor(c){return SUMMARY&&c&&SUMMARY.session_id===c.session_id&&SUMMARY.agent===c.agent?SUMMARY:null;}
+function loadSummary(){if(!sel||sel.arch)return;const k=selKey();fetch('/api/chat-summary?session='+encodeURIComponent(sel.sid)+'&agent='+encodeURIComponent(sel.agent)).then(r=>r.json()).then(j=>{if(selKey()!==k||!j||!j.ok)return;const c=selChat();const was=JSON.stringify(((c&&summaryFor(c))||{}).breakdown||null);SUMMARY=j;if(JSON.stringify(j.breakdown||null)!==was)renderDetail();}).catch(()=>{});}
+function loadDetail(){if(!sel||sel.arch)return;const k=selKey();loadSummary();fetch('/api/detail?session='+encodeURIComponent(sel.sid)+'&agent='+encodeURIComponent(sel.agent)).then(r=>r.json()).then(d=>{if(selKey()!==k)return;DETAIL=d;renderMain();
   // gh runs in the background on the server; ask again shortly rather than wait on it.
   clearTimeout(detailRetry);if(d.pending)detailRetry=setTimeout(loadDetail,3000);}).catch(()=>{});}
 function detailBusy(){const d=$('#mdetail');return !!(d&&d.querySelector('textarea:focus'));}
@@ -2543,7 +2559,7 @@ function renderAside(c,L){const box=$('#mdetail');if(!box)return;
   const pr=d.pr&&!d.pr.loading?d.pr:null;
   const last=d.last?'<div class="dsec"><h3>Last message'+(turn?' <span class="turnlbl">● waiting on you</span>':'')+'<span class="n">'+rel(d.last.at)+'</span></h3>'+
     '<div class="dlast'+(turn?' turn':'')+(lastOpen?' open':'')+'">'+d.last.html+'</div><button class="linkbtn" data-act="expand">'+(lastOpen?'collapse':'expand')+'</button></div>':'';
-  const km=(c.breakdown||[]).length?'<div class="dsec"><h3>Key moments</h3><ul class="timeline">'+c.breakdown.map(b=>'<li>'+esc(b)+'</li>').join('')+'</ul></div>':'';
+  const bd=(summaryFor(c)||c).breakdown||[];const km=bd.length?'<div class="dsec"><h3>Key moments</h3><ul class="timeline">'+bd.map(b=>'<li>'+esc(b)+'</li>').join('')+'</ul></div>':'';
   box.innerHTML=head+
     '<div class="dsec"><h3>Where it is working</h3>'+whereHtml(d.where,d.where.kind==='main'?null:pr)+'</div>'+
     '<div class="dsec"><h3>Files changed <span class="n">'+(d.files||[]).length+' · '+(d.filesMode==='session'?'edited by this session':'branch vs '+esc(d.where.base))+'</span></h3>'+filesHtml(d)+'</div>'+
@@ -2693,9 +2709,13 @@ if(!DATA.codexVisible){['#default-agent','#cagent'].forEach(function(id){const o
 setInterval(visOnly(refresh),5000);
 // Shown again (the hotkey raised the window, or Cmd-Tab): catch up now, not on the next tick.
 document.addEventListener('visibilitychange',function(){if(!document.hidden)refresh();});
-// Pause the infinite card animations while the window is hidden (CSS: html.anim-idle).
-// Not on blur: the board often sits visible on another screen, and the streak is the signal.
-(function(){const r=document.documentElement;const sync=function(){r.classList.toggle('anim-idle',document.hidden);};document.addEventListener('visibilitychange',sync);sync();})();
+// Pause the infinite animations while the window is hidden (CSS: html.anim-idle), and tell the
+// canvases (skyview: loomidle). Never on blur: the working streak is the signal on a second screen.
+var animIdle=null;function syncAnimIdle(){const on=winIdle();if(on===animIdle)return;animIdle=on;document.documentElement.classList.toggle('anim-idle',on);document.dispatchEvent(new Event('loomidle'));}
+document.addEventListener('visibilitychange',syncAnimIdle);window.addEventListener('blur',function(){setTimeout(syncAnimIdle,0);});syncAnimIdle();
+// Back in focus after a real blur: catch up now rather than on the next slowed tick.
+var blurredAt=0;window.addEventListener('blur',function(){setTimeout(function(){if(!winFocused()&&!blurredAt)blurredAt=Date.now();},0);});
+window.addEventListener('focus',function(){syncAnimIdle();const was=blurredAt;blurredAt=0;if(!was||Date.now()-was<1000||document.hidden)return;refresh();loadTerminals();});
 setInterval(renderStale,5000);renderStale();
 function renderPtys(){fetch('/api/ptys',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(p=>{const el=$('#ptys');if(!el||!p||!p.max)return;
   el.textContent=(p.full?'Out of terminals ':'Terminals ')+p.used+'/'+p.max;el.className='sub ptychip'+(p.full?' bad':p.warn?' warn':'');

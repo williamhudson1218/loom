@@ -20,7 +20,8 @@ function splitMatches(matches,isOpen,hits,boardIds){
 }
 // What a typed query is matched against: text, session id (full or prefix) and pane name.
 // liveName is the running pane's @name; otherwise the last one remembered for the chat.
-function searchHay(c,liveName){return [c.title,c.overview,c.first_message,c.session_id,liveName||c.pane_name||''].join(' ').toLowerCase();}
+// extra: the chat's long text (overview, full first message) from /api/chat-text, once fetched.
+function searchHay(c,liveName,extra){return [c.title,c.overview,c.first_message,extra||'',c.session_id,liveName||c.pane_name||''].join(' ').toLowerCase();}
 // Archive search runs on its own once the query is long enough; shorter ones only wait.
 function archiveWanted(q){return String(q||'').trim().length>=2;}
 `;
