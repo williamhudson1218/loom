@@ -212,7 +212,7 @@ function homeChatRow(r,now){const c=r.c,L=DATA.live[r.key]||{};const stage=L.sta
 // How many rows fit: HOME.geo holds each card's measured body height and row height (set by homeMeasure), the +N more row is reserved only when something is cut.
 function homeFit(key,total,fallback){const g=HOME.geo[key];if(!g)return Math.min(total,fallback);let n=Math.floor(g.avail/g.rowH);if(total>n)n=Math.floor((g.avail-g.moreH)/g.rowH);return Math.max(1,Math.min(total,n));}
 function homeNeedsHtml(oc,cap){const all=oc?oc.needs:[];const n=cap!=null?Math.min(all.length,cap):homeFit('needs',all.length,3);const items=all.slice(0,n);
-  const body=!HOME.orch?'<div class="hm-empty">Loading.</div>':(items.length?items.map(i=>'<button type="button" class="hm-row" data-hitem="'+i.id+'" data-hk="i'+i.id+'"><i class="hdot d-turn"></i><div class="t"><div class="tp">'+esc(i.title)+'</div></div><div class="meta">'+esc(homeAge(i.opened_at,Date.now()))+'</div></button>').join(''):'<div class="hm-empty">Nothing needs you.</div>');
+  const body=!HOME.orch?'<div class="hm-empty">'+loadingMark(14)+'Loading.</div>':(items.length?items.map(i=>'<button type="button" class="hm-row" data-hitem="'+i.id+'" data-hk="i'+i.id+'"><i class="hdot d-turn"></i><div class="t"><div class="tp">'+esc(i.title)+'</div></div><div class="meta">'+esc(homeAge(i.opened_at,Date.now()))+'</div></button>').join(''):'<div class="hm-empty">Nothing needs you.</div>');
   const more=all.length>n?'<button type="button" class="hm-more" data-hact="orch">+'+(all.length-n)+' more, open orchestrator</button>':'';
   return '<h3>Needs you<button type="button" class="hm-link" data-hact="orch">Open orchestrator</button></h3>'+body+more;}
 function homeShipHtml(t,nLines,withRepos){

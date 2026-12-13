@@ -138,7 +138,7 @@ function smFile(f,side){const id=side+':'+f.path;const on=!!SM.exp[id];
   let h='<div class="smf"><button class="smfh'+(on?' on':'')+'" data-smdiff="'+esc(id)+'" title="'+esc(f.path)+'"><span class="smv">›</span>'+smPathHtml(f.path)+(side==='unstaged'?'<span class="smtag">'+(f.state==='partial'?'also unstaged':esc(f.state))+'</span>':'')+'<span class="smn">'+(f.state==='untracked'?'<span class="dsub">new</span>':smN(f))+'</span></button>';
   if(on)h+=smDiffHtml(id,f);
   return h+'</div>';}
-function smDiffHtml(id,f){const x=SM.diffs[id];if(!x)return '<div class="smdiff"><div class="lx">loading…</div></div>';
+function smDiffHtml(id,f){const x=SM.diffs[id];if(!x)return '<div class="smdiff"><div class="lx">'+loadingMark(12)+'loading…</div></div>';
   if(x.err)return '<div class="smdiff"><div class="lx">'+esc(x.err)+'</div></div>';
   if(!x.diff.trim())return '<div class="smdiff"><div class="lx">'+(f.state==='untracked'?'untracked: no diff until it is staged':'no diff')+'</div></div>';
   const lines=x.diff.split(smNL());const cap=SM.more[id]||SM_CAP;let h='<div class="smdiff">';
@@ -189,7 +189,7 @@ function smSumHtml(d){const rows=d.chats.map(c=>{const a=c.staged.reduce((n,f)=>
   return '<div class="smsum">'+rows.join('')+'</div>';}
 function smStepsHtml(items){return '<ol class="smsteps">'+items.map((s,i)=>'<li class="'+(s[0]||'')+'"><span class="i">'+(s[0]==='sdone'?'✓':s[0]==='snow'?''+loadingMark(12)+'':(i+1))+'</span><span>'+s[1]+(s[2]?'<small>'+s[2]+'</small>':'')+'</span></li>').join('')+'</ol>';}
 function smBodyHtml(d){
-  if(!d)return '<div class="smempty">'+(SM.failed?esc(SM.failed):'Loading…')+'</div>';
+  if(!d)return '<div class="smempty">'+(SM.failed?esc(SM.failed):loadingMark(14)+'Loading…')+'</div>';
   if(SM.view==='started')return smStepsHtml([['sdone','Session launched',smPlural(d.totals.staged,'staged file','staged files')+' locked for this launch.'],['snow','Committing and opening the pull request','Watch it in the launch session.'],['slater','Merge when CI and review are green']])+'<div class="smnote">Other chats can keep working. New staged files wait for the next launch.</div>';
   if(SM.view==='confirm')return smSumHtml(d)+smStepsHtml([['','Commit the staged files as one batch','Unstaged changes are left alone.'],['','Open a <span class="mono">ship/</span> pull request','Labels become the PR’s change list.'],['','Merge when CI and review are green','Production deploy follows.']])+(SM.err?'<div class="smerr">'+esc(SM.err)+'</div>':'');
   let b=d.chats.map(c=>smChatHtml(c,d)).join('')+smUnHtml(d);

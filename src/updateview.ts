@@ -80,7 +80,7 @@ function updBusyLabel(s){if(s.status==='checking')return 'Checking…';if(s.stat
 function sxUpdatesStatus(){var s=UPD&&UPD.state;if(!s)return ['off','Checking'];
   if(s.status==='disabled')return ['off','Off'];if(updBusy(s))return ['off',updBusyLabel(s)];if(s.status==='ready')return ['warn','Update ready'];if(s.status==='applying')return ['warn','Installing'];
   if(s.status==='error')return ['warn','Problem'];if(s.status==='current')return ['ok','Up to date'];return ['ok',s.current];}
-function sxUpdates(){if(!UPD){updLoad();return '<p class="sxempty">loading…</p>';}var s=UPD.state||{};
+function sxUpdates(){if(!UPD){updLoad();return '<p class="sxempty">'+loadingMark(14)+'loading…</p>';}var s=UPD.state||{};
   var ver=sxPill('off','Loom '+(s.current||'?'))+'<span class="def">'+sxEsc(s.channel==='release'?'Release build':'Built locally')+(s.commit?' · <code>'+sxEsc(String(s.commit).slice(0,12))+'</code>':'')+'</span>';
   var st;if(s.status==='disabled')st=sxPill('off','Not available');else if(updBusy(s))st=sxPill('off',updBusyLabel(s));
   else if(s.status==='ready')st=sxPill('warn','Loom '+s.ready.version+' is ready');else if(s.status==='applying')st=sxPill('warn','Installing');else if(s.status==='current')st=sxPill('ok','Up to date ('+s.current+')');else if(s.status==='error')st=sxPill('err','Problem');else st=sxPill('off','Not checked yet');

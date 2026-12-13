@@ -2,6 +2,8 @@
 // prototype: light and dark palettes as custom properties, System/Light/Dark through a
 // data-theme override. No backtick or dollar-brace inside (it is a template string).
 
+import { LOADING_MARK_CSS } from '../logo.ts';
+
 export const APP_CSS = String.raw`
 :root {
   color-scheme: dark;
@@ -493,4 +495,5 @@ a.where.lnk { color: var(--text); text-decoration: underline; text-decoration-co
 .rstt { font-size: 20px; font-weight: 600; }
 .rsspin { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--accent); animation: rsspin 0.9s linear infinite; }
 @keyframes rsspin { to { transform: rotate(360deg); } }
-`;
+.ldg { display: inline-flex; align-items: center; gap: 6px; }
+` + LOADING_MARK_CSS;

@@ -270,7 +270,7 @@ function agDetailHtml(p){var mem=p.memory||[],chats=p.chats||[],dec=p.decisions|
     '</div></div>';}
 function agShelfCtl(){var el=$('#ag-shelfctl');if(!el)return;var h=DATA.agents_shelf==='hidden'&&(DATA.personas||[]).length?'<button type="button" class="agbtn" data-ag="shelf" data-state="open" title="Bring the agent shelf back to the sidebar">Show in sidebar</button>':'';if(el.dataset.h!==h){el.dataset.h=h;el.innerHTML=h;}}
 function renderAgents(){agLoad(false);var b=$('#ag-body');if(!b)return;agShelfCtl();
-  if(!AG.loaded){b.innerHTML='<div class="aghint">'+esc(AG.err||'Loading.')+'</div>';b.dataset.html='';return;}
+  if(!AG.loaded){b.innerHTML='<div class="aghint">'+(AG.err?esc(AG.err):loadingMark(14)+'Loading.')+'</div>';b.dataset.html='';return;}
   var html;
   if(!AG.list.length)html=agSugHtml()+'<div class="agcard" style="margin-top:14px"><div class="agempty">No agents yet. An agent is a named, long-lived helper that owns an area of work: a brief, a memory of lessons, a face, and its own list of chats. Write @name in any message box to reach it.</div></div>';
   else{var p=AG.list.find(function(x){return x.id===AG.sel;})||AG.list[0];

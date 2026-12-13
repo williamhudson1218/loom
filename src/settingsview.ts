@@ -247,7 +247,7 @@ function sxQuiet(){var q=sxv('quiet_hours')||{enabled:false,start:'22:00',end:'0
 function sxPr(n){var p=SX.data.probe;return p&&p.ok&&p.probe[n]&&p.probe[n].found?p.probe[n].path||'':'';}
 function sxDetected(n){var p=sxPr(n);return p?' <span class="def">Detected: <b>'+sxEsc(shortPath(p))+'</b>.</span>':'';}
 function sxGh(){var p=SX.data.probe;if(!p)return sxPill('off','Checking');if(!p.ok)return sxPill('off','Could not check');var g=p.probe.gh;if(!g.found)return sxPill('warn','gh not found');var v=g.version?'gh '+g.version.raw:'gh';return g.auth&&g.auth.loggedIn?sxPill('ok',v+' · logged in'+(g.auth.hosts&&g.auth.hosts.length?' to '+g.auth.hosts[0]:'')):sxPill('warn',v+' · not logged in')+'<span class="def">Connect it in the GitHub section.</span>';}
-function sxProjects(){if(!ALLP)return '<p class="sxempty">loading…</p>';var cp=sxv('channel_projects')||{};
+function sxProjects(){if(!ALLP)return '<p class="sxempty">'+loadingMark(14)+'loading…</p>';var cp=sxv('channel_projects')||{};
   var rows=ALLP.map(function(p){var ch=Object.keys(cp).filter(function(c){return cp[c]===p.path;}).join(', ');var n=DATA.chats.filter(function(c){return c.project_dir===p.path;}).length;
    return '<tr><td><input type="text" data-pname="'+p.id+'" value="'+sxEsc(p.name)+'" style="width:150px"></td><td><code>'+sxEsc(shortPath(p.path))+'</code></td><td>'+(ch?sxEsc(ch):'–')+'</td><td>'+n+'</td><td style="white-space:nowrap">'+(p.hidden?sxPill('off','Hidden')+' ':'')+sxBtn('phide',p.hidden?'Unhide':'Hide',{arg:p.id})+' '+sxBtn('prm','Remove',{arg:p.id,danger:true})+'</td></tr>';}).join('');
   var nat=window.loomNative&&window.loomNative.pickFolder;
@@ -303,7 +303,7 @@ function sxOAuthStart(){sxOAuthStop();var native=!!window.loomNative;var w=nativ
 function sxSlackSection(){var sl=SX.data.slack,mode=sxv('slack_mode'),st=sxs('slack_mode');
   var seg='<div class="seg">'+['direct','mcp','off'].map(function(m){return '<button type="button" data-act="smode" data-arg="'+m+'"'+(m===mode?' class="on"':'')+'>'+sxEsc(sxLab(m))+'</button>';}).join('')+'</div>';
   var h=sxRow('Connection','Direct app gives every feature. MCP only is reduced: no sending from the Outbox, no parked-thread polling, no names or previews.',seg);
-  if(!sl)return h+'<p class="sxempty">loading…</p>';
+  if(!sl)return h+'<p class="sxempty">'+loadingMark(14)+'loading…</p>';
   var env=sl.tokenSource==='env';var conn=sl.connected;
   var tok=conn?(env?sxPill('ok','Token from environment'):'<input type="password" disabled value="xoxp-••••••••••••••••" style="max-width:190px">'+sxBtn('stest','Test')+sxBtn('sreplace','Replace')+sxBtn('sdisc','Disconnect',{danger:true})):'';
   if(conn&&env)tok+=sxBtn('stest','Test');
@@ -366,7 +366,7 @@ function sxOutbox(){var slOn=sxv('slack_mode')==='direct';
 function sxGithub(){return sxRow('GitHub CLI','Connect GitHub runs gh auth login for github.com. It never changes a login gh already has unless you choose Sign in again.',cnGhHtml(CN_K_SX),true)+
    sxNote('Sign out or switch accounts with <code>gh auth logout</code> and <code>gh auth switch</code> in a terminal.');}
 function sxHelperPill(name){var pl=SX.data.plugin;if(!pl)return '';return pl.status==='not_installed'?sxPill('warn','Helpers not installed'):sxPill('ok','Installed');}
-function sxShip(){var sh=SX.data.ship;if(!sh)return '<p class="sxempty">loading…</p>';var rows=sh.projects||[];
+function sxShip(){var sh=SX.data.ship;if(!sh)return '<p class="sxempty">'+loadingMark(14)+'loading…</p>';var rows=sh.projects||[];
   var tb=rows.length?'<div class="sxtbl"><table><tr><th>Repo</th><th>Base branch</th><th>Launch command</th><th>Label staged work</th><th>Launch lock</th><th>On</th><th></th></tr>'+rows.map(function(p){var d=sxEsc(p.project_dir);
    return '<tr><td><code>'+sxEsc(shortPath(p.project_dir))+'</code><div class="def">'+sxEsc(p.repo_slug||'')+'</div></td><td><input type="text" data-ship="'+d+'" data-f="base_branch" value="'+sxEsc(p.base_branch)+'" style="width:90px"></td><td><input type="text" data-ship="'+d+'" data-f="ship_command" value="'+sxEsc(p.ship_command)+'" style="width:130px"></td><td><label class="tg"><input type="checkbox" data-ship="'+d+'" data-f="label_required"'+(p.label_required?' checked':'')+'><i></i></label></td><td><label class="tg"><input type="checkbox" data-ship="'+d+'" data-f="ship_lock"'+(p.ship_lock!==false?' checked':'')+'><i></i></label></td><td><label class="tg"><input type="checkbox" data-ship="'+d+'" data-f="enabled"'+(p.enabled?' checked':'')+'><i></i></label></td><td>'+sxBtn('shrm','Remove',{arg:p.project_dir,danger:true})+'</td></tr>';}).join('')+'</table></div><p class="def">Launch lock: while a launch runs from this repo, other chats can’t stage on its main branch.</p>':'<p class="sxempty">No repos yet. The first Launch click offers to add the current repo, or add one below.</p>';
   var have={};rows.forEach(function(p){have[p.project_dir]=1;});var cands=(ALLP||[]).filter(function(p){return !p.hidden&&!have[p.path];});
@@ -381,7 +381,7 @@ function sxOrch(){return sxKey('orchestrator_enabled',{kind:'toggle01',title:'Or
    sxKey('orchestrator_fresh_at_tokens',{title:'Start fresh at',help:'When it is idle and its context passes this size, Loom restarts it as a new session; the items carry over. 0 never does.',unit:'tokens',min:0})+
    sxKey('orchestrator_autostart',{title:'Start at launch',help:'Start it whenever Loom starts. Only matters when it is enabled.'})+
    sxPromptBlock();}
-function sxPromptBlock(){var pr=SX.data.prompt;if(!pr)return '<p class="sxempty">loading…</p>';if(!pr.ok)return sxNote('Could not read the prompt.','err');
+function sxPromptBlock(){var pr=SX.data.prompt;if(!pr)return '<p class="sxempty">'+loadingMark(14)+'loading…</p>';if(!pr.ok)return sxNote('Could not read the prompt.','err');
   return '<div class="sxset full"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div><b>Orchestrator prompt</b><span class="h">Loaded each time it starts. Edits are kept in orchestrator/prompt.override.md in your Loom data folder; '+(pr.active==='override'?'a custom prompt is in use.':'the default prompt is in use.')+'</span></div>'+sxBtn('preset','Reset to default',{ghost:true,dis:pr.active!=='override'})+'</div><textarea id="sx-prompt" rows="9" spellcheck="false" style="width:100%;box-sizing:border-box;margin-top:8px;background:var(--sx-ctl);color:var(--sx-text);border:1px solid var(--sx-ctl-line);border-radius:8px;padding:8px 10px;font:12px/1.5 var(--sx-mono);resize:vertical">'+sxEsc(pr.active==='override'?pr.override:pr['default'])+'</textarea><div class="sxrow">'+sxBtn('psave','Save prompt',{pri:true,sm:false})+'<span class="def" id="sx-pmsg2">Applies the next time the orchestrator starts.</span></div></div>';}
 function sxWatchers(){return sxNote('Watchers are edited on the Watchers tab: source, trigger, action, run mode, and a Test before anything fires.')+
    '<div class="sxrow">'+sxBtn('gowatch','Open the Watchers tab',{pri:true,sm:false})+'<span class="def">The master switch and safety limits live there too.</span></div>';}
@@ -400,7 +400,7 @@ function sxGate(g){var sm=sxv('slack_mode');var sh=(SX.data.ship&&SX.data.ship.p
   if(g==='slack')return sm==='off'?'Inactive: Slack is off':'';
   if(g==='outbox')return sm==='off'?'Inactive: Slack is off':sxv('outbox_chat_drafts')?'':'Inactive: chat drafts are off';
   if(g==='ship')return sh?'':'Inactive: no repo requires labels';return '';}
-function sxHelpers(){var pl=SX.data.plugin;if(!pl)return '<p class="sxempty">loading…</p>';var st=pl.status,inst=st==='installed'||st==='update_available';
+function sxHelpers(){var pl=SX.data.plugin;if(!pl)return '<p class="sxempty">'+loadingMark(14)+'loading…</p>';var st=pl.status,inst=st==='installed'||st==='update_available';
   var vtxt=pl.installedVersion?'v'+pl.installedVersion:'';
   var rows=SX_ITEMS.map(function(it){var g=inst?sxGate(it[3]):'';var pill=!inst?sxPill('off','Not installed'):g?sxPill('off',g):st==='update_available'?sxPill('warn','Update available'):sxPill('ok','Installed '+vtxt);
    return '<tr><td><b>'+sxEsc(it[0])+'</b></td><td>'+it[1]+'</td><td>'+sxEsc(it[2])+'</td><td>'+pill+'</td></tr>';}).join('');
@@ -453,7 +453,7 @@ function sxAbout(){var s=(typeof UPD!=='undefined'&&UPD&&UPD.state)||{};
   return '<div style="display:flex;align-items:center;gap:12px;margin:2px 0 14px">'+SX_LOGO+'<div><div style="font-weight:600;font-size:15px">Loom</div><div class="def">Claude Code meets Slack, GitHub and Gmail.</div></div></div>'+sxRow('Version','The version running now, and the commit it was built from.',sxPill('off','Loom '+(s.current||'?'))+(s.commit?'<span class="def"><code>'+sxEsc(String(s.commit).slice(0,12))+'</code></span>':''))+
    sxRow('Diagnostics','Copies the Loom, macOS, architecture and Claude Code versions and the last 100 lines of the Loom log, with tokens, emails and your home folder removed. Safe to paste into a GitHub issue.',sxBtn('aboutdiag','Copy diagnostics',{pri:true,sm:false})+sxBtn('openlogs','Open logs',{sm:false}));}
 function renderSettings(){var el=$('#settings-body');
-  if(!SET){el.innerHTML='<p class="meta">loading…</p>';sxLoadSettings();return;}
+  if(!SET){el.innerHTML='<p class="meta">'+loadingMark(14)+'loading…</p>';sxLoadSettings();return;}
   sxPrefetch();
   if(SX.sec==='devices')devEnter();
   if(SX.sec==='general')sxLoad('probe');if(SX.sec==='github'&&!SX.ghLoaded){SX.ghLoaded=1;cnGhLoad(sxRerender);}if(SX.sec==='outbox'&&!SX.gmLoaded){SX.gmLoaded=1;cnGmLoad(sxRerender);}if(SX.sec==='orch')sxLoad('prompt');if(SX.sec==='slack')sxLoad('dir');

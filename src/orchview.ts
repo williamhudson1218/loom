@@ -145,7 +145,8 @@ function orchChipsHtml(c,f){const chip=(k,label,n)=>'<button type="button" class
   return chip('conv','Conversation',c.conv)+chip('relay','Relays',c.relay)+chip('ev','Loom events',c.ev)+chip('sys','System',c.sys)+(c.failed?'<span class="olog bad" style="align-self:center">'+c.failed+' failed relay'+(c.failed>1?'s':'')+' always shown</span>':'');}
 function orchSaveFilt(){try{localStorage.setItem('loom.orchFilt',JSON.stringify({conv:ORCH_F.conv,relay:ORCH_F.relay,ev:ORCH_F.ev,sys:ORCH_F.sys}));}catch(e){}}
 function orchLoadEarlier(){if(ORCH_LOADING||!ORCH_STORE.length)return;const first=ORCH_STORE.find(m=>m.at);if(!first)return;ORCH_LOADING=true;
-  fetch('/api/orch?before='+first.at+'&limit='+ORCH_PAGE).then(r=>r.json()).then(j=>{ORCH_LOADING=false;if(!j.ok)return;orchMerge(ORCH_STORE,ORCH_KEYS,j.messages);ORCH_MORE=!!j.more;const w=$('#omsgs'),h=w.scrollHeight,t=w.scrollTop;OMSG_SIG='';renderOrch(false);w.scrollTop=t+(w.scrollHeight-h);}).catch(()=>{ORCH_LOADING=false;});}
+  const eb=$('#omsgs [data-oearlier]');if(eb){eb.disabled=true;eb.innerHTML=loadingMark(14)+'Loading…';}
+  fetch('/api/orch?before='+first.at+'&limit='+ORCH_PAGE).then(r=>r.json()).then(j=>{ORCH_LOADING=false;if(!j.ok)return;orchMerge(ORCH_STORE,ORCH_KEYS,j.messages);ORCH_MORE=!!j.more;const w=$('#omsgs'),h=w.scrollHeight,t=w.scrollTop;OMSG_SIG='';renderOrch(false);w.scrollTop=t+(w.scrollHeight-h);}).catch(()=>{ORCH_LOADING=false;if(eb){eb.disabled=false;eb.textContent='Load earlier';}});}
 function orchJumpLabel(i){return i.ref_type==='chat'?'Open chat':i.ref_type==='pr'?'Open PR':i.ref_type==='slack'?'Open Slack thread':'';}
 function orchItemChat(i){if(i.ref_type!=='chat')return null;const k=i.ref_id;const c=DATA.chats.find(x=>chatKey(x)===k||x.session_id===k);return c||null;}
 // Steps the orchestrator holds for chats that are over (closed, archived, ended): the step, where it came from,
@@ -182,7 +183,7 @@ function orchBannerHtml(o){if(o.live)return '';if(o.enabled===false)return '<div
   if(st==='prompt')return '<div class="banner"><div class="bt"><b>Waiting on a first-run question</b><span>'+esc(o.prompt||'')+'</span></div>'+(o.paneExists&&TERM_TOKEN?'<button type="button" class="mbtn pri" data-oa="show">Show it</button>':'')+'</div>';
   if(st==='starting')return '<div class="banner"><div class="bt"><b>Starting</b><span>Loom launched the orchestrator in a window of its own; it is not up yet.</span></div></div>';
   return '<div class="banner"><div class="bt"><b>'+(o.gaveUp?'The orchestrator keeps exiting':'The orchestrator exited, restarting')+'</b><span>'+(o.gaveUp?'It exited too many times in a short window; Loom will not restart it until Loom restarts.':'Loom restarts it in a window of its own on the next check.')+(o.status&&o.status.detail&&o.gaveUp?' '+esc(o.status.detail)+'.':'')+'</span></div></div>';}
-function renderOrch(toBottom){const o=ORCH;if(!o){$('#omsgs').innerHTML='<p class="muted">loading…</p>';return;}
+function renderOrch(toBottom){const o=ORCH;if(!o){$('#omsgs').innerHTML='<p class="muted">'+loadingMark(14)+'loading…</p>';return;}
   const h=orchHeadHtml(o);if($('#ohead').dataset.sig!==h){$('#ohead').dataset.sig=h;$('#ohead').innerHTML=h;}
   const b=orchBannerHtml(o);if($('#obanner').dataset.sig!==b){$('#obanner').dataset.sig=b;$('#obanner').innerHTML=b;}
   const r=orchRailHtml(o);if($('#orail').dataset.sig!==r){$('#orail').dataset.sig=r;$('#orail').innerHTML=r;}

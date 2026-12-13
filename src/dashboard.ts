@@ -1769,7 +1769,7 @@ function selectChat(sid,agent,arch){leaveHome();leaveColumns();leaveOrch();leave
   DETAIL=null;lastOpen=false;MSGS_SIG='';closeArm='';$('#mhead').dataset.sig='';$('#mtabs').dataset.sig='';$('#mbanner').dataset.sig='';
   mtab=(!sel.arch&&livePaneFor(sid,agent)&&TERM_TOKEN)?'terminal':'transcript';
   document.querySelectorAll('#sidelist .srow, #kanban .tk').forEach(el=>el.classList.toggle('sel',el.dataset.sid===sid&&el.dataset.agent===agent&&!!el.dataset.jsonl===!!arch));
-  $('#mmsgs').innerHTML='<p class="muted">loading…</p>';$('#mdetail').innerHTML='';$('#mfoot').innerHTML='';
+  $('#mmsgs').innerHTML='<p class="muted">'+loadingMark(14)+'loading…</p>';$('#mdetail').innerHTML='';$('#mfoot').innerHTML='';
   renderMain();loadTranscript(true);clearInterval(detailTimer);clearTimeout(detailRetry);
   if(!sel.arch){loadDetail();detailTimer=setInterval(loadDetail,20000);}}
 function archChatOf(sid){const h=archHits.find(x=>x.session_id===sid)||JUMP.hits.find(x=>x.session_id===sid);return h?archChat(h):null;}
@@ -2400,7 +2400,7 @@ function renderTrees(){renderTreeModes();renderPrune();
   $('#tree-hint').textContent=treeLoaded
     ?(treeCount()+' worktrees across '+TREES.repos.length+' repo'+(TREES.repos.length===1?'':'s')+' · scanned in '+TREES.scanMs+'ms '+rel(TREES.generatedAt))
     :'';
-  if(!treeLoaded){rail.innerHTML='';det.innerHTML='<div class="tempty">'+(treeBusy?'Scanning every repo Loom has seen a session in…':'Nothing scanned yet.')+'</div>';return;}
+  if(!treeLoaded){rail.innerHTML='';det.innerHTML='<div class="tempty">'+(treeBusy?loadingMark(14)+'Scanning every repo Loom has seen a session in…':'Nothing scanned yet.')+'</div>';return;}
   if(treeMode==='cleanup'){det.innerHTML=cleanupHtml();wireCleanup(det);return;}
   rail.innerHTML=TREES.repos.map(repoHtml).join('')||'<div class="tempty">No git repositories found.</div>';
   rail.querySelectorAll('.tgrp').forEach(function(el){el.onclick=function(){
@@ -2516,7 +2516,7 @@ const FILE_CAP=60;
 function filesHtml(d){const fs=d.files||[];if(!fs.length)return '<div class="dempty">'+(d.filesMode==='session'?'This session hasn’t edited any files.':'Nothing changed on this branch.')+'</div>';
   return '<div class="dfiles">'+fs.slice(0,FILE_CAP).map(f=>'<div class="dfile" title="'+esc(f.path)+'"><span class="fst '+f.state+'">'+esc(f.state)+'</span><span class="fp">&lrm;'+esc(f.path)+'</span></div>').join('')+
     (fs.length>FILE_CAP?'<div class="dfile dsub">+'+(fs.length-FILE_CAP)+' more</div>':'')+'</div>';}
-function prHtml(pr){if(!pr)return '';if(pr.loading)return '<div class="dempty">checking '+esc(pr.ref)+' on GitHub…</div>';
+function prHtml(pr){if(!pr)return '';if(pr.loading)return '<div class="dempty">'+loadingMark(12)+'checking '+esc(pr.ref)+' on GitHub…</div>';
   const st=pr.state==='MERGED'?'<span class="badge info">merged</span>':pr.state==='CLOSED'?'<span class="badge">closed</span>':(pr.isDraft?'<span class="badge">draft</span>':'<span class="badge good">ready</span>');
   const rv={APPROVED:['good','approved'],CHANGES_REQUESTED:['bad','changes requested'],REVIEW_REQUIRED:['warn','review required']}[pr.reviewDecision];
   const ci={pass:['good','CI ✓'],fail:['bad','CI ✕'],pending:['warn','CI …']}[pr.ci];
@@ -2539,7 +2539,7 @@ function renderAside(c,L){const box=$('#mdetail');if(!box)return;
   const head='<div class="dsec"><h3>Session</h3>'+(lb.topic?'<div class="dtitle">'+esc(lb.topic)+'</div>':'')+
     '<div class="drow">'+stageBadge(lb.stage)+(lb.name?'<span class="dname">@'+esc(lb.name)+'</span>':'')+'</div>'+
     '<div class="drow"><code class="sid copyable" data-id="'+id+'" title="click to copy the session id">'+id+'</code></div></div>';
-  if(!d){box.innerHTML=head+'<div class="dempty">loading…</div>';wireDetail(box,c);return;}
+  if(!d){box.innerHTML=head+'<div class="dempty">'+loadingMark(12)+'loading…</div>';wireDetail(box,c);return;}
   const pr=d.pr&&!d.pr.loading?d.pr:null;
   const last=d.last?'<div class="dsec"><h3>Last message'+(turn?' <span class="turnlbl">● waiting on you</span>':'')+'<span class="n">'+rel(d.last.at)+'</span></h3>'+
     '<div class="dlast'+(turn?' turn':'')+(lastOpen?' open':'')+'">'+d.last.html+'</div><button class="linkbtn" data-act="expand">'+(lastOpen?'collapse':'expand')+'</button></div>':'';
@@ -2557,7 +2557,7 @@ function slackHtml(d){const t=d.slack||[];if(!t.length)return '';
   return '<div class="dsec"><h3>'+brandIcon('slack')+'Slack <span class="n">'+t.length+'</span></h3>'+t.map(x=>{const sg=SLACK_STAGE[x.stage];
     return '<div class="sthread"><div class="drow"><span class="dmono">'+esc(x.label)+'</span>'+(sg?'<span class="badge '+sg[0]+'">'+sg[1]+'</span>':'')+
       '<span class="spacer"></span><button class="iconbtn ghost" data-tour="slack" data-slack="'+esc(x.key)+'" data-url="'+esc(x.url)+'" title="'+esc(x.deeplink)+'">Open in Slack</button></div>'+
-      '<div class="sprev">'+(x.preview===null?'<span class="dsub">loading the thread…</span>':(x.author?'<b>'+esc(x.author)+':</b> ':'')+esc(x.preview))+'</div>'+
+      '<div class="sprev">'+(x.preview===null?'<span class="dsub">'+loadingMark(12)+'loading the thread…</span>':(x.author?'<b>'+esc(x.author)+':</b> ':'')+esc(x.preview))+'</div>'+
       '<a class="dpath" href="'+esc(x.url)+'" target="_blank" rel="noopener">'+esc(x.url)+'</a></div>';}).join('')+'</div>';}
 function wireDetail(box,c){
   box.querySelectorAll('[data-slack]').forEach(b=>b.onclick=()=>slackPost({key:b.dataset.slack,url:b.dataset.url}));

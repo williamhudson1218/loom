@@ -10,6 +10,7 @@ import { SCROLLFOLLOW_JS } from './scrollfollow.ts';
 import { MDPARSE_JS } from './mdparse.ts';
 import { SLACKMD_JS } from '../slackmd.ts';
 import { BRAND_SVG } from '../brandicons.ts';
+import { loadingMark } from '../logo.ts';
 
 // The desktop's Slack renderer and brand logos, spliced into the phone's script. Two changes keep
 // the phone's own rules (tests/mobileweb.test.ts): custom emoji images are off, since the page
@@ -17,7 +18,7 @@ import { BRAND_SVG } from '../brandicons.ts';
 // does not need.
 const SLACKMD_PHONE = SLACKMD_JS.replace("cu.indexOf('https://')===0", 'false');
 if (SLACKMD_PHONE === SLACKMD_JS) throw new Error('slackmd.ts changed: the custom emoji image branch was not found');
-const BRAND_PHONE = 'var BRAND_ICON=' + JSON.stringify(Object.fromEntries(Object.entries(BRAND_SVG).map(([k, v]) => [k, v.replace(/ xmlns="[^"]*"/, '')]))) + ';\n';
+const BRAND_PHONE = 'var BRAND_ICON=' + JSON.stringify(Object.fromEntries(Object.entries({ ...BRAND_SVG, loading: loadingMark(14, 'lmkp') }).map(([k, v]) => [k, v.replace(/ xmlns="[^"]*"/, '')]))) + ';\n';
 
 export const APP_JS =
   String.raw`
@@ -153,6 +154,8 @@ var ICONS = {
   share: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Share icon" style="vertical-align:-2px"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 002 2h10a2 2 0 002-2v-6"></path></svg>'
 };
 // name: one of ICONS, or a brand logo (slack, gmail, github). Both are static strings of this script.
+// The app's loading mark (src/logo.ts) plus its short label; the mark rides in BRAND_ICON through icon(), the only place SVG text is parsed.
+function loadingRow(label) { return h('span', { class: 'ldg' }, icon('loading'), label); }
 function icon(name) { var t = document.createElement('span'); t.className = 'ico'; t.innerHTML = ICONS[name] || BRAND_ICON[name] || ''; return t; }
 // Markup from slkRender (escaped text inside a fixed set of tags) as elements. It is parsed inertly
 // and rebuilt from an allow-list, so nothing reaches the page that this function did not create:
@@ -1180,7 +1183,7 @@ function chatHomeScreen() {
   var last = ls(LAST_CHAT);
   if (!S.tried) {
     homeWait = true; // the first sessions answer tells whether the last chat is still there
-    screenEl.appendChild(h('div', { class: 'empty chome', text: 'Loading…' }));
+    screenEl.appendChild(h('div', { class: 'empty chome' }, loadingRow('Loading…')));
     return {};
   }
   if (chatKnown(last)) { location.replace('#s=' + encodeURIComponent(last)); return {}; }
@@ -1268,7 +1271,8 @@ function detailScreen(r) {
   earlierEl.addEventListener('click', loadEarlier);
   function paintEarlier() {
     earlierEl.style.display = histStart > 0 ? '' : 'none';
-    earlierEl.textContent = paging ? 'Loading…' : 'Load earlier messages';
+    clear(earlierEl);
+    if (paging) earlierEl.appendChild(loadingRow('Loading…')); else earlierEl.textContent = 'Load earlier messages';
   }
   scroller.addEventListener('scroll', function () {
     lastScrollAt = Date.now();
@@ -1803,7 +1807,7 @@ function draftKit(o) {
     if (st) {
       var going = verbOf(d) === 'Send' ? ['Sending…', 'Sent'] : ['Posting…', 'Posted'];
       return h('article', { class: 'draft is-' + st + (o.mini ? ' mini' : ''), 'aria-busy': st === 'sending' ? 'true' : 'false' }, top, ctx, body,
-        h('div', { class: 'dstatus', role: 'status' }, st === 'sending' ? h('span', { class: 'dspin' }) : h('span', { class: 'dcheck', text: '✓' }), h('span', { text: st === 'sending' ? going[0] : going[1] })));
+        h('div', { class: 'dstatus', role: 'status' }, st === 'sending' ? icon('loading') : h('span', { class: 'dcheck', text: '✓' }), h('span', { text: st === 'sending' ? going[0] : going[1] })));
     }
     return h('article', { class: 'draft' + (o.mini ? ' mini' : '') }, top, ctx, held, stale, body,
       h('div', { class: 'actions' },
@@ -2024,7 +2028,7 @@ function launchScreen() {
     if (next === sig) return;
     sig = next;
     clear(list);
-    if (repos === null) { list.appendChild(h('div', { class: 'empty', text: 'Loading…' })); return; }
+    if (repos === null) { list.appendChild(h('div', { class: 'empty' }, loadingRow('Loading…'))); return; }
     if (!repos.length) { list.appendChild(h('div', { class: 'empty', text: 'No repo is set up for launches. Add one in Settings › Ship on your Mac.' })); return; }
     repos.forEach(function (r) {
       var n = r.features.length;
@@ -2575,7 +2579,7 @@ function searchScreen() {
     clear(out);
     var r = SEARCH.res;
     if (!r) return;
-    if (r.busy) { out.appendChild(h('div', { class: 'empty', text: SEARCH.smart ? 'Asking Claude…' : 'Searching…' })); return; }
+    if (r.busy) { out.appendChild(h('div', { class: 'empty' }, loadingRow(SEARCH.smart ? 'Asking Claude…' : 'Searching…'))); return; }
     if (r.error) { out.appendChild(h('div', { class: 'empty', text: r.error })); return; }
     if (r.note) out.appendChild(h('div', { class: 'snote', text: r.note }));
     if (!r.results.length) { out.appendChild(h('div', { class: 'empty', text: 'No chats found.' })); return; }

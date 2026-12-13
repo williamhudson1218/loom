@@ -579,7 +579,7 @@ function wvDrawPicker(c,d,ap,mode){
   var list=wvEl('div','wvpickl');box.appendChild(list);
   function fill(){
     list.textContent='';
-    if(!ent.list){list.appendChild(wvEl('div','wvdef','Loading...'));list.firstChild.style.padding='8px 10px';return;}
+    if(!ent.list){var ld=wvEl('div','wvdef');ld.innerHTML=loadingMark(14)+'Loading...';ld.style.padding='8px 10px';list.appendChild(ld);return;}
     var m=wvInvMatch(ent.list,mode,WV.invQ);
     if(!m.length){list.appendChild(wvEl('div','wvdef','No '+noun+' match.'));list.firstChild.style.padding='8px 10px';return;}
     m.forEach(function(i){var b=wvEl('button','wvpi'+(ap.invoke.name===i.name?' sel':''));b.type='button';var t=wvEl('b','',i.name);b.appendChild(t);b.appendChild(wvEl('span','wvdef','  '+i.source));if(i.description)b.appendChild(wvEl('span','d',wvInvShort(i.description)));b.onclick=function(){ap.invoke.name=i.name;WV.dirty=true;wvDrawEditor();};list.appendChild(b);});

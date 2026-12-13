@@ -63,7 +63,7 @@ function schedWatchRow(w,now){var next=w.enabled?(w.next_poll_at?'next check '+s
   return '<div class="emrow sc-row'+(w.enabled?'':' sc-off')+(w.last_error?' w-err':' w-on')+'"><div class="sc-main"><div class="sc-title">'+esc(w.label)+'</div><div class="sc-sub">'+esc(w.source)+' · '+(w.run_mode==='live'?'live':'shadow')+' · '+esc(next)+'</div>'+(w.last_error?'<div class="sc-why">'+esc(w.last_error)+'</div>':'')+'</div><div class="sc-btns"><button type="button" data-sc="watch">Open</button></div></div>';}
 function schedSec(title,rows,empty){return '<div class="emtop"><h2 class="emtitle">'+esc(title)+' <span class="bcnt">'+rows.length+'</span></h2></div><div class="emfeed">'+(rows.length?rows.join(''):'<div class="sc-empty">'+esc(empty)+'</div>')+'</div>';}
 function renderSched(){schedLoad(false);var b=$('#sched-body');if(!b)return;
-  if(!SCHED.loaded){b.innerHTML='<div class="sc-empty">'+esc(SCHED.err||'Loading.')+'</div>';return;}
+  if(!SCHED.loaded){b.innerHTML='<div class="sc-empty">'+(SCHED.err?esc(SCHED.err):loadingMark(14)+'Loading.')+'</div>';return;}
   var now=Date.now();var g=schedGroups(SCHED.steps);var r=function(s){return schedStepRow(s,now);};
   var html=(g.needs.length?schedSec('Needs you',g.needs.map(r),''):'')+
     schedSec('At a time',g.timed.map(r),'No timed steps. A chat adds one with loom action add --when at:07:00.')+

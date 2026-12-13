@@ -67,7 +67,7 @@ function devStatus(){var d=DEV.d;if(!d)return DEV.err?['off','Unavailable']:['of
 function devQr(url){try{return loomQrSvg(url,196);}catch(e){return '<p class="sxempty">Could not draw the code. Open this address on the phone: '+sxEsc(url)+'</p>';}}
 function devAgo(v){var ms=devMs(v);return ms?sxAgo(ms):'never';}
 function sxDevices(){var d=DEV.d;
-  if(!d)return DEV.err?sxNote(sxEsc(DEV.err)+'. Loom may still be starting.','err'):'<p class="sxempty">loading…</p>';
+  if(!d)return DEV.err?sxNote(sxEsc(DEV.err)+'. Loom may still be starting.','err'):'<p class="sxempty">'+loadingMark(14)+'loading…</p>';
   var pa=d.phoneAccess||{},st=pa.state||'off',on=st==='on',h='';
   var pill=on?sxPill('ok','On'):st==='off'?sxPill('off','Off'):st==='no-tailscale'?sxPill('warn','Tailscale not found'):st==='logged-out'?sxPill('warn','Tailscale signed out'):sxPill('err','Error');
   h+=devChecklist(d);

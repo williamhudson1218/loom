@@ -178,7 +178,7 @@ function jumpRender(){
   JUMP.sections.forEach(function(s){h+='<div class="jh">'+esc(s.title)+'</div>';
     s.items.forEach(function(it){var lead=it.kind==='chat'?'<span class="sdot '+esc(it.dot||'')+'" style="margin-top:0"></span>':it.kind==='agent'?'<span class="ag-face sm" aria-hidden="true">'+(it.svg||'')+'</span>':'<span class="ji">'+(it.kind==='arch'?'❖':esc(it.icon||''))+'</span>';
       h+='<div class="jrow'+(idx===JUMP.sel?' sel':'')+'" role="option" data-i="'+idx+'">'+lead+'<span class="jt">'+esc(it.label)+'</span>'+(it.sub?'<span class="js">'+esc(it.sub)+'</span>':'')+(it.kind==='arch'&&jumpAge(it.ts)?'<span class="jage" title="last updated '+esc(new Date(it.ts<1e11?it.ts*1000:it.ts).toLocaleString())+'">'+esc(jumpAge(it.ts))+'</span>':'')+(it.kind==='arch'||(it.kind==='chat'&&it.live===false)?'<span class="jhint">Preview<kbd>⏎</kbd> · Resume<kbd>⌘⏎</kbd></span>':'')+'</div>';idx++;});
-    if(s.loading)h+='<div class="jload">Searching archived chats…</div>';});
+    if(s.loading)h+='<div class="jload">'+loadingMark(14)+'Searching archived chats…</div>';});
   if(!JUMP.flat.length&&!JUMP.sections.some(function(s){return s.loading;}))h+='<div class="jempty">Nothing matches “'+esc(JUMP.q.trim())+'”.</div>';
   box.innerHTML=h;var sel=box.querySelector('.jrow.sel');if(sel&&sel.scrollIntoView)sel.scrollIntoView({block:'nearest'});
 }
