@@ -1,7 +1,10 @@
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { defaultGh, type GhRunner } from './detail.ts';
 import { parsePrRef } from './prref.ts';
 import { SingleFlight } from './asyncexec.ts';
+import { TOOL_DIR } from './paths.ts';
 import type { PrFact } from './orchsweep.ts';
 
 // A PR's whole road to prod, as steps: checks → review → merged → deploy (per
@@ -327,6 +330,64 @@ interface Entry {
 }
 
 const store = new Map<string, Entry>();
+
+// The store is kept on disk so a restart serves every PR's last known road at once
+// and refetches on the usual schedule, instead of ~100 PRs' worth of gh calls in the
+// first minute. Overdue entries are spread over LOAD_SPREAD_MS rather than all due now.
+const PER_TICK = 4; // fetches one pass starts at most; the 5s tick picks up the rest
+const LOAD_SPREAD_MS = 90_000;
+const SAVE_DELAY_MS = 15_000;
+let storePath: string | null = process.env.VITEST ? null : path.join(TOOL_DIR, 'pipelines.json');
+let storeLoaded = false;
+let saveTimer: NodeJS.Timeout | null = null;
+
+function loadStore(now: number = Date.now()): void {
+  if (storeLoaded) return;
+  storeLoaded = true;
+  if (!storePath) return;
+  try {
+    const rows = JSON.parse(fs.readFileSync(storePath, 'utf8')) as { repo: string; number: number; value: Pipeline; nextAt: number }[];
+    if (!Array.isArray(rows)) return;
+    for (const r of rows) {
+      if (typeof r?.repo !== 'string' || typeof r.number !== 'number' || !r.value) continue;
+      const key = pipelineKey(r.repo, r.number);
+      if (store.has(key)) continue;
+      const nextAt = Math.max(Number(r.nextAt) || 0, now + Math.random() * LOAD_SPREAD_MS);
+      store.set(key, { repo: r.repo, number: r.number, value: r.value, nextAt, errors: 0, lastError: '', wantedAt: now, live: false });
+    }
+  } catch {
+    /* none yet, or unreadable: fetch as asked */
+  }
+}
+
+function scheduleSave(): void {
+  if (!storePath || saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    void savePipelineStore();
+  }, SAVE_DELAY_MS);
+  saveTimer.unref?.();
+}
+
+/** Write the store now (atomic rename). Best effort. */
+export async function savePipelineStore(): Promise<void> {
+  const file = storePath;
+  if (!file) return;
+  const rows = [...store.values()].filter((e) => e.value).map((e) => ({ repo: e.repo, number: e.number, value: e.value, nextAt: e.nextAt }));
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    await fs.promises.writeFile(tmp, JSON.stringify(rows));
+    await fs.promises.rename(tmp, file);
+  } catch {
+    /* best effort */
+  }
+}
+
+/** Tests: where the store persists (null: nowhere), and forget whether it was loaded. */
+export function _configurePipelineStore(o: { path?: string | null; reload?: boolean }): void {
+  if (o.path !== undefined) storePath = o.path;
+  if (o.reload) storeLoaded = false;
+}
 const runsCache = new Map<string, { at: number; rows: RunRow[]; inflight?: Promise<RunRow[]> }>();
 const jobsCache = new Map<number, any[]>(); // completed runs only: their jobs never change
 
@@ -336,6 +397,7 @@ export { parsePrRef };
 
 /** Register interest, and answer from cache. Never fetches; the tick does. */
 export function wantPipeline(repo: string, number: number, live: boolean, now: number = Date.now()): Pipeline | null {
+  loadStore(now);
   const key = pipelineKey(repo, number);
   let e = store.get(key);
   if (!e) {
@@ -351,6 +413,7 @@ export function wantPipeline(repo: string, number: number, live: boolean, now: n
 
 /** Why the last fetch failed, for a caller with no cached value to show. Null when nothing asked about this PR. */
 export function pipelineHealth(repo: string, number: number): { errors: number; lastError: string } | null {
+  loadStore();
   const e = store.get(pipelineKey(repo, number));
   return e ? { errors: e.errors, lastError: e.lastError } : null;
 }
@@ -363,10 +426,12 @@ export function prFactOf(p: Pipeline): PrFact {
 }
 
 export function cachedPipeline(repo: string, number: number): Pipeline | null {
+  loadStore();
   return store.get(pipelineKey(repo, number))?.value ?? null;
 }
 
 export function allPipelines(): Record<string, Pipeline> {
+  loadStore();
   const out: Record<string, Pipeline> = {};
   for (const [k, e] of store) if (e.value) out[k] = e.value;
   return out;
@@ -451,12 +516,18 @@ function interval(e: Entry): number {
  * nobody has asked about for a while are dropped. `live` re-marks which PRs
  * belong to a live chat this pass.
  */
-export async function tickPipelines(liveKeys: Set<string>, gh: GhRunner = defaultGh, now: number = Date.now(), concurrency = 2): Promise<number> {
+export async function tickPipelines(liveKeys: Set<string>, gh: GhRunner = defaultGh, now: number = Date.now(), concurrency = 2, perTick = PER_TICK): Promise<number> {
+  loadStore(now);
   for (const [k, e] of store) {
     if (now - e.wantedAt > 30 * 60_000) store.delete(k);
     else e.live = liveKeys.has(k);
   }
-  const due = [...store.values()].filter((e) => !e.inflight && e.nextAt <= now).sort((a, b) => Number(b.live) - Number(a.live) || a.nextAt - b.nextAt);
+  // Live chats' PRs first, then the longest overdue; a pass takes a few and leaves the
+  // rest for the next tick, so a cold start (or a backlog) is a trickle of gh calls, not a burst.
+  const due = [...store.values()]
+    .filter((e) => !e.inflight && e.nextAt <= now)
+    .sort((a, b) => Number(b.live) - Number(a.live) || a.nextAt - b.nextAt)
+    .slice(0, Math.max(1, perTick));
   let i = 0;
   let done = 0;
   const worker = async () => {
@@ -483,11 +554,13 @@ export async function tickPipelines(liveKeys: Set<string>, gh: GhRunner = defaul
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, due.length) }, worker));
+  if (done) scheduleSave();
   return done;
 }
 
 /** Ask for a refresh soon (e.g. the panel just opened on it). */
 export function nudgePipeline(repo: string, number: number, now: number = Date.now()): void {
+  loadStore(now);
   const e = store.get(pipelineKey(repo, number));
   if (e && !e.value) e.nextAt = Math.min(e.nextAt, now);
 }

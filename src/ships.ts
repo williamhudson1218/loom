@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { defaultGitAsync, type AsyncGitRunner } from './git.ts';
-import { defaultGh, parsePorcelainZ, type GhRunner, type PorcelainEntry } from './detail.ts';
-import { chatEditedFiles, scanTranscript } from './sessionscan.ts';
+import { defaultGh, parsePorcelainZ, sharedStatus, type GhRunner, type PorcelainEntry } from './detail.ts';
+import { chatEditedFilesAsync, scanTranscriptAsync } from './sessionscan.ts';
 import type { ChatView, LiveLoc } from './dashboard.ts';
 import { isViewSession } from './tmux.ts';
 import { applyOverrides, loadAllOverrides, type AttrOverride } from './shipview.ts';
@@ -271,7 +271,7 @@ const CHAT_WINDOW_MS = 48 * 3_600_000; // chats this recent can belong to a list
 const SHIPS_TTL_MS = 60_000;
 const SHIP_LIMIT = 12;
 
-/** Every recent Claude chat's edits inside `repo`, repo-relative. Yields between transcripts. */
+/** Every recent Claude chat's edits inside `repo`, repo-relative. Reads asynchronously, yielding between chunks. */
 export async function chatEditsFor(repo: string, views: ChatView[], live: Record<string, LiveLoc>, now: number = Date.now(), windowMs: number = CHAT_WINDOW_MS): Promise<ChatEdits[]> {
   const out: ChatEdits[] = [];
   const prefix = repo.endsWith('/') ? repo : repo + '/';
@@ -279,9 +279,9 @@ export async function chatEditsFor(repo: string, views: ChatView[], live: Record
     if (v.agent !== 'claude') continue;
     const key = `${v.agent}:${v.session_id}`;
     if (!live[key] && now - v.last_active_at > windowMs) continue;
-    const s = scanTranscript(v.jsonl_path);
+    const s = await scanTranscriptAsync(v.jsonl_path);
     // Edit/Write calls, files written or staged from Bash, and the chat's subagents' edits.
-    const ed = chatEditedFiles(v.jsonl_path);
+    const ed = await chatEditedFilesAsync(v.jsonl_path);
     const edits: ChatEdits['edits'] = {};
     for (const [abs, last] of Object.entries(ed.last)) {
       if (!abs.startsWith(prefix)) continue;
@@ -338,7 +338,8 @@ export async function buildShipBoard(
   // Without a configured base, main or master counts (the older behaviour).
   const base = config?.base ?? 'main';
   const onMain = config ? branch === config.base : branch === 'main' || branch === 'master';
-  const status = onMain ? parsePorcelainZ(await q(git, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], repo)) : new Map<string, PorcelainEntry>();
+  // Shared with the git marks and the detail panel (src/detail.ts sharedStatus): one status per checkout per few seconds.
+  const status = onMain ? parsePorcelainZ(await sharedStatus(repo, git, now).catch(() => '')) : new Map<string, PorcelainEntry>();
   const chats = applyOverrides(await chatEditsFor(repo, views, live, now), overrides.filter((o) => o.repo === repo), now);
   const next = groupNextShip(status, chats);
 

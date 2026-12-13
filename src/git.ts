@@ -20,8 +20,13 @@ export type GitRunner = (args: string[], cwd: string) => string;
 // status buffer has to be generous or the read throws instead of reporting.
 const MAX_BUFFER = 64 * 1024 * 1024;
 
+// GIT_OPTIONAL_LOCKS=0: Loom only reads. Without it `git status` takes index.lock to write back
+// its refreshed stat cache, which collides with a chat running `git add` in the same checkout
+// ("index.lock: File exists"). Real writes still take their locks.
+const GIT_ENV = { ...process.env, GIT_OPTIONAL_LOCKS: '0' };
+
 export const defaultGit: GitRunner = (args, cwd) =>
-  execFileSync('git', args, { cwd, encoding: 'utf-8', timeout: 20_000, maxBuffer: MAX_BUFFER });
+  execFileSync('git', args, { cwd, encoding: 'utf-8', timeout: 20_000, maxBuffer: MAX_BUFFER, env: GIT_ENV });
 
 // Enough untracked names to judge whether the files matter, not enough to ship a
 // 3907-entry array to the browser.
@@ -325,7 +330,7 @@ export function inspectWorktrees(repoRoot: string, opts: InspectOptions = {}): W
 export type AsyncGitRunner = (args: string[], cwd: string) => Promise<string>;
 
 export const defaultGitAsync: AsyncGitRunner = async (args, cwd) => {
-  const { stdout } = await execFileAsync('git', args, { cwd, encoding: 'utf-8', timeout: 20_000, maxBuffer: MAX_BUFFER });
+  const { stdout } = await execFileAsync('git', args, { cwd, encoding: 'utf-8', timeout: 20_000, maxBuffer: MAX_BUFFER, env: GIT_ENV });
   return stdout;
 };
 

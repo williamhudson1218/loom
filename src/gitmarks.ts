@@ -1,5 +1,5 @@
 import { defaultGitAsync, type AsyncGitRunner } from './git.ts';
-import { parsePorcelainZ, type PorcelainEntry } from './detail.ts';
+import { parsePorcelainZ, sharedStatus, type PorcelainEntry } from './detail.ts';
 import { chatEditsFor, fileState, groupNextShip, type NextShip, type ShipBoard, type ShipFileState } from './ships.ts';
 import type { ChatView, LiveLoc } from './dashboard.ts';
 
@@ -90,7 +90,7 @@ async function statusFor(top: string, git: AsyncGitRunner, now: number): Promise
   const hit = statusCache.get(top);
   if (hit && now - hit.at < STATUS_TTL_MS) return hit.status;
   try {
-    const status = parsePorcelainZ(await git(['status', '--porcelain=v1', '-z', '--untracked-files=all'], top));
+    const status = parsePorcelainZ(await sharedStatus(top, git, now));
     statusCache.set(top, { at: now, status });
     return status;
   } catch {

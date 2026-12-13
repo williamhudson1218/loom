@@ -5,7 +5,7 @@ import path from 'node:path';
 import { defaultGitAsync, parseAheadBehind, resolveBaseRefAsync, type AsyncGitRunner } from './git.ts';
 import { repoRootFor } from './trees.ts';
 import { renderMarkdown } from './markdown.ts';
-import { runningBackground, scanTranscript, type BackgroundTask, type Todo } from './sessionscan.ts';
+import { runningBackground, scanTranscript, scanTranscriptAsync, type BackgroundTask, type Todo } from './sessionscan.ts';
 import { readTranscript } from './transcript.ts';
 import type { ChatView, LiveLoc } from './dashboard.ts';
 import { threadsFor, type OwnedThread } from './slack.ts';
@@ -198,6 +198,132 @@ async function q(git: AsyncGitRunner, args: string[], cwd: string): Promise<stri
   }
 }
 
+/* ------------------------------------------------------------- git caches */
+
+// `git status --untracked-files=all` and `git log --all` are the expensive calls on
+// a big checkout, and the ship tick, the git marks and every detail poll ask for
+// them. The callers need individual untracked paths (a chat's new file is matched by
+// its path), so the flag stays `all`; instead identical asks share one answer.
+
+/** The checkout's git dir: `<top>/.git`, or where a worktree's `.git` file points. '' when unknown. */
+function gitDirOf(top: string): string {
+  const dot = path.join(top, '.git');
+  try {
+    if (fs.statSync(dot).isDirectory()) return dot;
+    const m = fs.readFileSync(dot, 'utf8').match(/^gitdir:\s*(.+)\s*$/m);
+    return m ? path.resolve(top, m[1].trim()) : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * What changes when the index or HEAD does, read without spawning git: the index's
+ * mtime and size (any add, reset or commit rewrites it), HEAD, and the toplevel
+ * directory's mtime (a new or deleted file at the top). Edits inside tracked files
+ * don't show here; the TTL covers those.
+ */
+export function statusSignature(top: string): string {
+  const dir = gitDirOf(top);
+  if (!dir) return '';
+  const st = (p: string) => {
+    try {
+      const s = fs.statSync(p);
+      return `${s.mtimeMs}:${s.size}`;
+    } catch {
+      return '-';
+    }
+  };
+  let head = '';
+  try {
+    head = fs.readFileSync(path.join(dir, 'HEAD'), 'utf8').trim();
+  } catch {
+    /* none */
+  }
+  return `${st(path.join(dir, 'index'))}|${head}|${st(top)}`;
+}
+
+export const STATUS_SHARE_MS = 10_000;
+export const STATUS_ARGS = ['status', '--porcelain=v1', '-z', '--untracked-files=all'];
+
+interface StatusHit {
+  at: number;
+  sig: string;
+  out: string;
+  inflight?: Promise<string>;
+}
+// Per runner, so tests with their own fakes never share answers.
+const statusShared = new WeakMap<AsyncGitRunner, Map<string, StatusHit>>();
+
+/**
+ * `git status --porcelain=v1 -z --untracked-files=all` for `top`, shared: a call
+ * within `ttlMs` of the last one, with the index and HEAD unchanged, gets the same
+ * answer, and concurrent calls share one process. Staging or committing shows at
+ * once; an edit to a tracked file shows within `ttlMs`. Throws when git does.
+ */
+export async function sharedStatus(top: string, git: AsyncGitRunner = defaultGitAsync, now: number = Date.now(), ttlMs: number = STATUS_SHARE_MS): Promise<string> {
+  let m = statusShared.get(git);
+  if (!m) statusShared.set(git, (m = new Map()));
+  const sig = statusSignature(top);
+  const hit = m.get(top);
+  if (hit?.inflight) return hit.inflight;
+  if (hit && sig && hit.sig === sig && now - hit.at < ttlMs) return hit.out;
+  const entry: StatusHit = hit ?? { at: 0, sig: '', out: '' };
+  entry.inflight = git(STATUS_ARGS, top)
+    .then((out) => {
+      entry.out = out;
+      // Read after: `git status` refreshes the index itself, so the signature from before
+      // it ran would never match again. A change landing in that instant waits out the TTL.
+      entry.sig = statusSignature(top);
+      entry.at = now;
+      return out;
+    })
+    .finally(() => {
+      entry.inflight = undefined;
+    });
+  m.set(top, entry);
+  return entry.inflight;
+}
+
+/**
+ * The refs `git log --all` walks from: every ref and HEAD, one cheap `git show-ref --head`.
+ * The same refs give the same `--all` history, so the log can be reused until one moves.
+ */
+async function refsState(top: string, git: AsyncGitRunner): Promise<string> {
+  try {
+    return await git(['show-ref', '--head'], top);
+  } catch {
+    return '';
+  }
+}
+
+const LOG_CACHE_MAX = 200;
+const logCache = new WeakMap<AsyncGitRunner, Map<string, { refs: string; files: string[] }>>();
+
+/** Paths touched on any ref since `since` (`git log --all --name-only -n 2000`), cached until a ref moves. */
+export async function committedSince(top: string, since: string, git: AsyncGitRunner = defaultGitAsync): Promise<string[]> {
+  let m = logCache.get(git);
+  if (!m) logCache.set(git, (m = new Map()));
+  const key = `${top}\0${since}`;
+  const refs = await refsState(top, git);
+  const hit = m.get(key);
+  if (hit && refs && hit.refs === refs) {
+    m.delete(key); // most recently used last
+    m.set(key, hit);
+    return hit.files;
+  }
+  const files = (await q(git, ['log', '--all', `--since=${since}`, '--format=', '--name-only', '-n', '2000'], top))
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (refs) {
+    m.delete(key);
+    m.set(key, { refs, files });
+    while (m.size > LOG_CACHE_MAX) m.delete(m.keys().next().value as string);
+  }
+  return files;
+}
+
 const BASE_BRANCHES = new Set(['main', 'master']);
 
 export async function whereFor(cwd: string, git: AsyncGitRunner = defaultGitAsync, root: (d: string) => string | null = repoRootFor): Promise<Where> {
@@ -220,7 +346,13 @@ export async function filesFor(
   git: AsyncGitRunner = defaultGitAsync,
 ): Promise<{ mode: 'branch' | 'session'; files: DetailFile[] }> {
   if (where.kind === 'none') return { mode: 'session', files: sessionFileStates(edited, '', new Map(), new Set()) };
-  const status = parsePorcelainZ(await q(git, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], where.top));
+  let statusOut = '';
+  try {
+    statusOut = await sharedStatus(where.top, git);
+  } catch {
+    /* not a repo any more */
+  }
+  const status = parsePorcelainZ(statusOut);
   if (where.kind !== 'main') {
     const ns = parseNameStatus(await q(git, ['diff', '--name-status', `${where.base}...HEAD`], where.top));
     return { mode: 'branch', files: branchFileStates(ns, status) };
@@ -232,9 +364,7 @@ export async function filesFor(
   const committed = new Set<string>();
   if (sinceMs && edited.length) {
     const since = new Date(sinceMs).toISOString();
-    for (const l of (await q(git, ['log', '--all', `--since=${since}`, '--format=', '--name-only', '-n', '2000'], where.top)).split('\n')) {
-      if (l.trim()) committed.add(l.trim());
-    }
+    for (const f of await committedSince(where.top, since, git)) committed.add(f);
   }
   // Gitignored files (scripts/local, scratch) never show in status; say so rather than "unchanged".
   const inside = edited.map((f) => path.relative(where.top, f)).filter((r) => r && !r.startsWith('..') && !path.isAbsolute(r));
@@ -294,7 +424,7 @@ export function prLookup(ref: string, cwd: string, repo: string, gh: GhRunner = 
 const LAST_CHARS = 6000; // the TAIL of a long reply is the part that asks the question
 
 export async function buildDetail(view: ChatView, live: LiveLoc | undefined, git: AsyncGitRunner = defaultGitAsync, gh: GhRunner = defaultGh): Promise<Detail> {
-  const scan = view.agent === 'claude' ? scanTranscript(view.jsonl_path) : null;
+  const scan = view.agent === 'claude' ? await scanTranscriptAsync(view.jsonl_path) : null;
   const labels = live ? paneLabels(live.pane_id) : { topic: '', stage: '', name: '' };
   if (live?.name && !labels.name) labels.name = live.name;
   const where = await whereFor(live?.cwd || view.project_dir, git);

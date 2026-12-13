@@ -1,6 +1,11 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  _configurePipelineStore,
   _resetPipelineStore,
+  savePipelineStore,
   assemblePipeline,
   cachedPipeline,
   pipelineHealth,
@@ -199,5 +204,56 @@ describe('pipelineHealth', () => {
     fail = false;
     await tickPipelines(new Set(['acme/app#1']), gh, 10 * 60_000);
     expect(pipelineHealth('acme/app', 1)).toEqual({ errors: 0, lastError: '' });
+  });
+});
+
+describe('restart: stagger and persistence', () => {
+  beforeEach(() => _resetPipelineStore());
+  it('starts at most perTick fetches a pass, live PRs first', async () => {
+    const asked: string[] = [];
+    const gh = async (args: string[]) => {
+      asked.push(args[2]);
+      return JSON.stringify(openPr());
+    };
+    for (let n = 1; n <= 10; n++) wantPipeline('o/r', n, false, 0);
+    wantPipeline('o/r', 99, true, 0);
+    expect(await tickPipelines(new Set(['o/r#99']), gh, 0, 2, 4)).toBe(4);
+    expect(asked[0]).toBe('99');
+    expect(asked).toHaveLength(4);
+    await tickPipelines(new Set(['o/r#99']), gh, 0, 2, 4);
+    await tickPipelines(new Set(['o/r#99']), gh, 0, 2, 4);
+    expect(asked).toHaveLength(11);
+    expect(new Set(asked).size).toBe(11);
+  });
+
+  it('a restart serves the saved values at once and spreads the overdue refreshes', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pipes-'));
+    const file = path.join(dir, 'pipelines.json');
+    _configurePipelineStore({ path: file, reload: true });
+    try {
+      const gh = async () => JSON.stringify(openPr());
+      for (let n = 1; n <= 20; n++) wantPipeline('o/r', n, false, 0);
+      for (let i = 0; i < 5; i++) await tickPipelines(new Set(), gh, 0, 2, 4);
+      await savePipelineStore();
+      const before = cachedPipeline('o/r', 3);
+      expect(before).not.toBeNull();
+
+      _resetPipelineStore(); // the restart
+      _configurePipelineStore({ reload: true });
+      const now = 10 * 3_600_000; // long after: every entry overdue
+      let calls = 0;
+      const gh2 = async () => {
+        calls++;
+        return JSON.stringify(openPr());
+      };
+      await tickPipelines(new Set(), gh2, now, 2, 100);
+      expect(calls).toBe(0); // all spread past `now`
+      expect(cachedPipeline('o/r', 3)).toEqual(before); // yet served at once
+      await tickPipelines(new Set(), gh2, now + 91_000, 2, 100);
+      expect(calls).toBe(20);
+    } finally {
+      _configurePipelineStore({ path: null, reload: true });
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
