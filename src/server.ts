@@ -270,7 +270,9 @@ type Snap = { defaultAgent: LaunchPreference; views: ChatView[]; live: Record<st
 // The board poll, the orchestrator view, the EM/ship ticks and the detail route all ask within
 // the same second, so they share one copy for SNAP_TTL_MS. Not reused under
 // vitest, where tests change tmux between calls.
-const SNAP_TTL_MS = 1500;
+// 3 s: the board polls every 5 s and the idle outbox tick no longer rebuilds every second, so a
+// request reuses a recent build rather than blocking on a new one.
+const SNAP_TTL_MS = 3000;
 let snapMemo: { at: number; snap: Snap } | null = null;
 // The background ticks refresh the memo with snapshotAsync (tmux and ps off the
 // main thread), so a request landing inside SNAP_TTL_MS of a tick builds nothing.
@@ -1948,20 +1950,24 @@ export function createServer(): http.Server {
     }
 
     if (url.pathname === '/api/data') {
-      const { defaultAgent, views, live } = snapshot();
-      let launches = recentLaunches();
-      if (launches.length) {
-        confirmLaunches(live);
-        const have = new Set(views.map((v) => agentSessionKey(v.agent, v.session_id)));
-        indexFreshLaunches(launches, live, (agent, sid) => have.has(`${agent}:${sid}`));
-      }
-      launches = launches.map(launchView) as typeof launches;
-      const { pipes, chatPr } = boardPipes(views, live);
-      // A live session with no chat row yet shows as a provisional row until the live indexer lands it.
-      // Standing watcher chats ride separately, for the Watchers tab, never as board rows.
-      const { board, standing, refs } = boardSplit(views, live);
-      const chats = [...board, ...provisionalForLive(views, live, refs)];
-      return sendBoardData(req, res, JSON.stringify({ defaultAgent, slackMode: slackModeSafe(), connections: connectionsSafe(), archiveSearch: findChatBin !== null, port: { actual: serverPort(), base: preferredPort() }, codexVisible: codexVisibleSafe(), chats, standing, live, slackOwners: threadOwners(), slackCounts: slackCountsFor(), testLinks: testLinksForBoard(), slackStarts: recentStarts(), drafts: pendingDrafts(), actions: actionsForBoard(), parked: parkedForBoard(), launches, pipes, chatPr, ships: shipBoards(), gitMarks: gitMarks(), projects: projectList(), defaultProject: defaultProjectSafe(), orch: orchSummary(live), watchersUnreviewed: watchersUnreviewedSafe(), autoRestore: lastAutoRestore, tags: tagList(), groups: groupList(), terminal: { kind: currentTerminal(), label: terminalLabel(currentTerminal()) }, focus: insideFocusState(), ...personasForBoard(views, live) }));
+      // The board poll builds its snapshot off the main thread (or reuses a fresh one): the sync build is
+      // ~170 ms of blocking work, and every main-thread stall also stalls the terminal and the window.
+      void snapshotAsync().then(({ defaultAgent, views, live }) => {
+        let launches = recentLaunches();
+        if (launches.length) {
+          confirmLaunches(live);
+          const have = new Set(views.map((v) => agentSessionKey(v.agent, v.session_id)));
+          indexFreshLaunches(launches, live, (agent, sid) => have.has(`${agent}:${sid}`));
+        }
+        launches = launches.map(launchView) as typeof launches;
+        const { pipes, chatPr } = boardPipes(views, live);
+        // A live session with no chat row yet shows as a provisional row until the live indexer lands it.
+        // Standing watcher chats ride separately, for the Watchers tab, never as board rows.
+        const { board, standing, refs } = boardSplit(views, live);
+        const chats = [...board, ...provisionalForLive(views, live, refs)];
+        return sendBoardData(req, res, JSON.stringify({ defaultAgent, slackMode: slackModeSafe(), connections: connectionsSafe(), archiveSearch: findChatBin !== null, port: { actual: serverPort(), base: preferredPort() }, codexVisible: codexVisibleSafe(), chats, standing, live, slackOwners: threadOwners(), slackCounts: slackCountsFor(), testLinks: testLinksForBoard(), slackStarts: recentStarts(), drafts: pendingDrafts(), actions: actionsForBoard(), parked: parkedForBoard(), launches, pipes, chatPr, ships: shipBoards(), gitMarks: gitMarks(), projects: projectList(), defaultProject: defaultProjectSafe(), orch: orchSummary(live), watchersUnreviewed: watchersUnreviewedSafe(), autoRestore: lastAutoRestore, tags: tagList(), groups: groupList(), terminal: { kind: currentTerminal(), label: terminalLabel(currentTerminal()) }, focus: insideFocusState(), ...personasForBoard(views, live) }));
+      }).catch((e) => json(res, 500, { ok: false, detail: (e as Error).message }));
+      return;
     }
 
     // The detail panel: git, gh and a transcript scan for ONE chat. Deliberately
@@ -2973,7 +2979,9 @@ export function startGhTicks(): void {
   // Outbox: a chat posting its own draft shows in its transcript within a second.
   // The 2-minute thread reconcile (read-only) settles drafts posted any other way.
   // It reads the snapshot (tickSnapshot), so refresh that off the main thread first.
+  // Nothing pending, nothing to watch: no snapshot (a whole-machine ps and tmux reads) every second for nothing.
   const watchOutbox = guardTick(async () => {
+    if (!Object.values(readOutboxShared()).some((d) => d.status === 'pending')) return;
     await snapshotAsync();
     await outboxWatch.tick();
   }, (e) => console.error('[loom] outbox watch failed:', (e as Error).message));
