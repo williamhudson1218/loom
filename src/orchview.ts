@@ -38,7 +38,7 @@ export const ORCH_VIEW_CSS = String.raw`
   #osearch { flex:1 1 120px; min-width:90px; max-width:220px; height:26px; padding:0 10px; border-radius:13px; border:1px solid #2b2f40; background:#0c0e15; color:#c4ccdc; font:inherit; font-size:12px; }
   #omsgs .oearlier { align-self:center; flex:none; }
   /* display:flex above beats the hidden attribute: without this the messages stay up and squeeze the terminal. */
-  #omsgs[hidden], #oterm[hidden], #ofilt[hidden] { display:none; }
+  #omsgs[hidden], #oterm[hidden], #ofilt[hidden], .oinput[hidden] { display:none; }
   #oterm { flex:1 1 auto; min-height:0; margin:14px 20px; padding:6px 0 0 8px; border-radius:10px; border:1px solid #232634; background:#07080c; overflow:hidden; }
   .olog { align-self:center; max-width:92%; font-size:11.5px; line-height:1.45; color:#8a90a2; text-align:center; overflow-wrap:anywhere; }
   .olog b { color:#c4ccdc; font-weight:600; }
@@ -88,7 +88,7 @@ export const ORCH_VIEW_HTML = String.raw`<div id="orchview" aria-label="Orchestr
       <div id="ofilt"><span id="ochips"></span><input id="osearch" type="search" autocomplete="off" placeholder="Search the feed" aria-label="Search the feed"/></div>
       <div id="omsgs"></div>
       <div id="oterm" hidden></div>
-      <div class="oinput"><label for="oinput" class="ovh">Message the orchestrator</label><input id="oinput" type="text" autocomplete="off" placeholder="Ask where anything stands, or tell an agent what to do"/><button type="button" class="mbtn pri" id="osend">Send</button></div>
+      <div class="oinput" id="oinrow"><label for="oinput" class="ovh">Message the orchestrator</label><input id="oinput" type="text" autocomplete="off" placeholder="Ask where anything stands, or tell an agent what to do"/><button type="button" class="mbtn pri" id="osend">Send</button></div>
     </section>
     <aside id="orail" aria-label="Status"></aside>
   </div>
@@ -96,7 +96,8 @@ export const ORCH_VIEW_HTML = String.raw`<div id="orchview" aria-label="Orchestr
 
 export const ORCH_VIEW_JS = String.raw`
 // ---- Orchestrator ----------------------------------------------------------------
-var orchSel=false,ORCH=null,orchTimer=null,OMSG_SIG='',orchTermOn=false,ORCH_STORE=[],ORCH_KEYS={},ORCH_MORE=null,ORCH_LOADING=false;
+// The orchestrator opens on its terminal, like any other chat; the feed is one click away and the choice is remembered.
+var orchSel=false,ORCH=null,orchTimer=null,OMSG_SIG='',orchTermOn=(function(){try{return localStorage.getItem('loom.orchTerm')!=='0';}catch(e){return true;}})(),ORCH_STORE=[],ORCH_KEYS={},ORCH_MORE=null,ORCH_LOADING=false;
 var ORCH_F={conv:true,relay:false,ev:false,sys:false,q:''};try{const sv=JSON.parse(localStorage.getItem('loom.orchFilt')||'{}');['conv','relay','ev','sys'].forEach(k=>{if(typeof sv[k]==='boolean')ORCH_F[k]=sv[k];});}catch(e){}
 var ORCH_PAGE=120;
 var ORCH_SVG='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8fb4ff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><circle cx="4" cy="5" r="1.6"></circle><circle cx="20" cy="5" r="1.6"></circle><circle cx="4" cy="19" r="1.6"></circle><circle cx="20" cy="19" r="1.6"></circle><path d="M5.3 6.2l4.6 4M18.7 6.2l-4.6 4M5.3 17.8l4.6-4M18.7 17.8l-4.6-4"></path></svg>';
@@ -110,7 +111,8 @@ function renderOrchPin(){const el=$('#orchpin');if(!el)return;const h=orchPinHtm
 function selectOrch(){leaveHome();leaveColumns();leaveTerminal();if(tab!=='board'&&tab!=='saved'){tab='board';stateFilter='all';syncControls();liveToggle();chips();render();}
   if(sel)deselect();orchSel=true;OMSG_SIG='';$('#ohead').dataset.sig='';$('#orail').dataset.sig='';renderOrchPin();renderMain();loadOrch(true);
   clearInterval(orchTimer);orchTimer=setInterval(()=>{if(!document.hidden)loadOrch(false);},4000);setTimeout(()=>{const i=$('#oinput');if(i&&!orchTermOn)i.focus();},0);}
-function leaveOrch(){if(!orchSel)return;orchSel=false;clearInterval(orchTimer);orchTimer=null;if(termKey.indexOf('orch|')===0)closeTerm();orchTermOn=false;renderOrchPin();}
+function leaveOrch(){if(!orchSel)return;orchSel=false;clearInterval(orchTimer);orchTimer=null;if(termKey.indexOf('orch|')===0)closeTerm();renderOrchPin();}
+function setOrchTerm(on){orchTermOn=on;try{localStorage.setItem('loom.orchTerm',on?'1':'0');}catch(e){}}
 function loadOrch(toBottom){fetch('/api/orch').then(r=>r.json()).then(j=>{if(!orchSel||!j.ok)return;ORCH=j;orchMerge(ORCH_STORE,ORCH_KEYS,j.messages);if(ORCH_MORE===null)ORCH_MORE=(j.messages||[]).length>=ORCH_PAGE;DATA.orch=Object.assign({},DATA.orch||{},{needsYou:j.needsYou,live:j.live,enabled:j.enabled,sessionId:j.sessionId});renderOrchPin();renderOrch(toBottom);}).catch(()=>{});}
 function hhmm(ms){if(!ms)return '';const d=new Date(ms);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');}
 // Conversation + Loom's own log, by time. An event batch is already in the
@@ -173,7 +175,7 @@ function orchHeadHtml(o){const on=!!o.live;
   return '<div class="mh-l"><div class="mh-t"><h1>Orchestrator</h1><span class="mpill rc'+(on?'':' off')+'">'+PHONE_SVG+esc(orchStatusText(o))+'</span></div><div class="mh-sub">Watches every chat, PR and Slack thread Loom knows about. Messages your phone only when something needs you.</div></div>'+
     '<div class="mh-r"><button type="button" class="mbtn" data-oa="notify" title="notify on a new Needs you item">Notify: '+(o.notify==='off'?'Off':'Needs you only')+'</button>'+
     '<button type="button" class="mbtn" data-oa="phone"'+(o.remoteUrl?'':' disabled title="'+(on?'the Remote Control link is not on its screen':'not running')+'"')+'>Copy phone link</button>'+
-    '<button type="button" class="mbtn'+(orchTermOn?' on':'')+'" data-oa="term"'+(o.paneExists&&TERM_TOKEN?'':' disabled')+' title="the session itself, for anything it asks on screen">Terminal</button>'+'</div>';}
+    (orchTermOn?'<button type="button" class="mbtn" data-oa="term" title="the conversation as a feed, with Loom\'s relays and events">Feed</button>':'<button type="button" class="mbtn" data-oa="term"'+(o.paneExists&&TERM_TOKEN?'':' disabled')+' title="the session itself, like any other chat">Terminal</button>')+'</div>';}
 function orchBannerHtml(o){if(o.live)return '';if(o.enabled===false)return '<div class="banner"><div class="bt"><b>The orchestrator is off</b><span>It was turned off in settings (orchestrator_enabled = 0, or LOOM_ORCHESTRATOR=0).</span></div></div>';
   if(!o.supervised)return '<div class="banner"><div class="bt"><b>The orchestrator is not running</b><span>The Loom app starts it; this server only serves its data.</span></div></div>';
   const st=o.startState;
@@ -185,7 +187,7 @@ function renderOrch(toBottom){const o=ORCH;if(!o){$('#omsgs').innerHTML='<p clas
   const b=orchBannerHtml(o);if($('#obanner').dataset.sig!==b){$('#obanner').dataset.sig=b;$('#obanner').innerHTML=b;}
   const r=orchRailHtml(o);if($('#orail').dataset.sig!==r){$('#orail').dataset.sig=r;$('#orail').innerHTML=r;}
   const showTerm=orchTermOn&&o.paneExists&&TERM_TOKEN&&o.paneId;
-  $('#oterm').hidden=!showTerm;$('#omsgs').hidden=!!showTerm;$('#ofilt').hidden=!!showTerm;
+  $('#oterm').hidden=!showTerm;$('#omsgs').hidden=!!showTerm;$('#ofilt').hidden=!!showTerm;$('#oinrow').hidden=!!showTerm;
   if(showTerm){const k='orch|'+o.paneId;if(termKey!==k){openTerm(o.paneId,$('#oterm'));termKey=k;}return;}
   if(termKey.indexOf('orch|')===0)closeTerm();
   const tl=orchTimeline(o,ORCH_STORE);const last=tl.length?tl[tl.length-1]:null;const f=ORCH_F;
@@ -212,8 +214,8 @@ function wireOrch(){
   [$('#ohead'),$('#obanner')].forEach(el=>el.addEventListener('click',e=>{const b=e.target.closest('button[data-oa]');if(!b||b.disabled||!ORCH)return;const a=b.dataset.oa;
     if(a==='notify'){const mode=ORCH.notify==='off'?'needs_you':'off';postJ('/api/orch/notify',{mode}).then(j=>{if(j.ok){ORCH.notify=j.notify;renderOrch(false);toast(j.notify==='off'?'notifications off':'notifying on Needs you only');}}).catch(()=>toast('server off','#8a2b2e'));}
     if(a==='phone'&&ORCH.remoteUrl)copyText(ORCH.remoteUrl,'phone link copied');
-    if(a==='show'){orchTermOn=true;$('#ohead').dataset.sig='';OMSG_SIG='';renderOrch(true);return;}
-    if(a==='term'){orchTermOn=!orchTermOn;$('#ohead').dataset.sig='';OMSG_SIG='';renderOrch(true);}}));
+    if(a==='show'){setOrchTerm(true);$('#ohead').dataset.sig='';OMSG_SIG='';renderOrch(true);return;}
+    if(a==='term'){setOrchTerm(!orchTermOn);$('#ohead').dataset.sig='';OMSG_SIG='';renderOrch(true);}}));
   $('#orail').addEventListener('click',e=>{if(!ORCH)return;const items=ORCH.items||[];
     const j=e.target.closest('[data-jump]');if(j){orchJump(items.find(i=>String(i.id)===j.dataset.jump));return;}
     const r=e.target.closest('[data-resolve]');if(r){postJ('/api/orch/resolve',{id:Number(r.dataset.resolve)}).then(x=>{if(!x.ok)toast(x.detail||'failed','#8a2b2e');loadOrch(false);}).catch(()=>toast('server off','#8a2b2e'));return;}
