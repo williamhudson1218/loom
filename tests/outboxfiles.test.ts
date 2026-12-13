@@ -55,14 +55,20 @@ describe('files on a draft', () => {
     expect(readOutbox(f).x.files).toEqual([[], [a]]);
   });
 
-  it('serves only an image recorded on the draft, by index', () => {
+  it('serves only an image or previewable file recorded on the draft, by index', () => {
     const f = store();
     const a = png('a.png');
-    const txt = path.join(dir, 'secret.txt');
-    fs.writeFileSync(txt, 'nope');
-    add(f, { messages: ['top', 'two'], files: [[a], [txt]] });
+    const zip = path.join(dir, 'bundle.zip');
+    fs.writeFileSync(zip, 'nope');
+    const txt = path.join(dir, 'notes.txt');
+    fs.writeFileSync(txt, 'hello');
+    const pdf = path.join(dir, 'form.pdf');
+    fs.writeFileSync(pdf, '%PDF-1.4');
+    add(f, { messages: ['top', 'two', 'three'], files: [[a], [zip], [txt, pdf]] });
     expect(draftImage('x', 0, 0, { file: f })?.type).toBe('image/png');
-    expect(draftImage('x', 1, 0, { file: f })).toBeNull(); // not an image
+    expect(draftImage('x', 1, 0, { file: f })).toBeNull(); // not previewable
+    expect(draftImage('x', 2, 0, { file: f })?.type).toBe('text/plain; charset=utf-8');
+    expect(draftImage('x', 2, 1, { file: f })?.type).toBe('application/pdf');
     expect(draftImage('x', 0, 1, { file: f })).toBeNull();
     expect(draftImage('nope', 0, 0, { file: f })).toBeNull();
   });
@@ -216,5 +222,29 @@ describe('the card shows where files land', () => {
   });
   it('an images-only message still passes the Send guard in the page script', () => {
     expect(OUTBOX_VIEW_JS).toContain('!t.trim()&&!draftFilesOf(d,i).length');
+  });
+});
+
+describe('outbox previews and the typing guard', () => {
+  const lib = new Function(`${OUTBOX_PURE_JS}; return { fileIsPreviewable };`)() as any;
+  it('knows which files open in the preview', () => {
+    expect(lib.fileIsPreviewable('/a/form.PDF')).toBe(true);
+    expect(lib.fileIsPreviewable('/a/notes.md')).toBe(true);
+    expect(lib.fileIsPreviewable('/a/bundle.zip')).toBe(false);
+  });
+  it('makes thumbnails and previewable chips open the overlay', () => {
+    expect(OUTBOX_VIEW_JS).toContain('data-lb="img"');
+    expect(OUTBOX_VIEW_JS).toContain('data-lb="doc"');
+    expect(OUTBOX_VIEW_JS).toContain("closest('[data-lb]')");
+    expect(OUTBOX_VIEW_JS).toContain('function openLightbox(');
+  });
+  it('never lets a typed key press a focused outbox button', () => {
+    const g = new Function(`${OUTBOX_VIEW_JS.match(/function typingOnButton[^\n]*\n/)![0]}; return typingOnButton;`)() as (e: unknown) => boolean;
+    const btn = { tagName: 'BUTTON' };
+    expect(g({ target: btn, key: ' ' })).toBe(true);
+    expect(g({ target: btn, key: 'h' })).toBe(true);
+    expect(g({ target: btn, key: 'Enter' })).toBe(false); // Enter stays the confirm's key
+    expect(g({ target: btn, key: 'c', metaKey: true })).toBe(false); // a shortcut
+    expect(g({ target: { tagName: 'TEXTAREA' }, key: 'h' })).toBe(false); // editing a draft
   });
 });

@@ -2351,7 +2351,8 @@ export function createServer(): http.Server {
       const q = url.searchParams;
       const img = draftImage(q.get('id') ?? '', Number(q.get('m')), Number(q.get('f')));
       if (!img) return json(res, 404, { ok: false, detail: 'no such image' });
-      res.writeHead(200, { 'content-type': img.type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      // Text is shown as text, in a sandbox: an attachment never runs script in Loom's origin.
+      res.writeHead(200, { 'content-type': img.type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...(img.type.startsWith('text/') ? { 'content-security-policy': 'sandbox' } : {}) });
       return res.end(img.bytes);
     }
 

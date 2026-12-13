@@ -102,6 +102,13 @@ export const OUTBOX_VIEW_CSS = String.raw`
   .slk-fwhere.top { color:#7fd6a0; }
   .slk-fthumbs { display:flex; flex-wrap:wrap; gap:6px; }
   .slk-thumb { max-width:100%; max-height:180px; border-radius:6px; border:1px solid rgba(255,255,255,.12); object-fit:contain; background:#111; }
+  .slk-thumb { cursor:zoom-in; }
+  button.slk-fchip { color:#9cc0ff; cursor:zoom-in; font:inherit; font-size:12px; }
+  button.slk-fchip:hover { text-decoration:underline; }
+  #outlight { position:fixed; inset:0; z-index:9999; background:rgba(0,0,0,.82); display:flex; align-items:center; justify-content:center; flex-direction:column; gap:10px; cursor:zoom-out; }
+  #outlight img { max-width:92vw; max-height:86vh; object-fit:contain; border-radius:6px; background:#111; box-shadow:0 8px 40px rgba(0,0,0,.6); cursor:default; }
+  #outlight iframe { width:min(92vw,1100px); height:86vh; border:0; border-radius:6px; background:#fff; cursor:default; }
+  #outlight .lb-cap { color:#c9cdd8; font-size:12.5px; }
   .slk-fchip { font-size:12px; padding:3px 8px; border-radius:6px; background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.1); }
   .slk-noimg { color:#8a90a2; font-style:italic; }
   .slk-burst.queued { opacity:.55; }
@@ -188,6 +195,8 @@ function threadsUnder(d){return !!d&&!d.thread_ts&&!d.email&&!!d.channel&&!/^[D@
 // Where a message lands: in the draft's thread; in the thread under message 1 (a new channel post's later messages, or a DM's images-only follow-up); or at the top level.
 function fileWhere(d,i,text){if(d&&d.thread_ts)return 'thread';if(i>0&&(threadsUnder(d)||(!String(text||'').trim()&&draftFilesOf(d,i).length)))return 'thread';return 'channel';}
 function fileIsImage(p){return /[.](png|jpe?g|gif|webp)$/i.test(p||'');}
+// A file the outbox can open in its preview besides an image (the server's PREVIEW_TYPES).
+function fileIsPreviewable(p){return /[.](pdf|txt|md|csv|json|log)$/i.test(p||'');}
 function filesLabel(d,i,text){var w=fileWhere(d,i,text);return w==='thread'?(d.thread_ts?'Posts in the thread':'Posts as a thread reply under message 1'):'Posts top-level in the channel';}
 function draftStaleReason(d,all,now){
   if(!d)return '';
@@ -378,7 +387,10 @@ function draftHeadHtml(d,stale){if(d.email){const e=d.email;const tl=e.threadId&
 // The message exactly as Slack lays it out: one sender header, then a bubble per message.
 function draftFilesHtml(d,i,text){const fl=draftFilesOf(d,i);if(!fl.length)return '';const w=fileWhere(d,i,text);
   return '<div class="slk-files"><div class="slk-fwhere '+(w==='thread'?'thr':'top')+'">'+esc(filesLabel(d,i,text))+' \u00b7 '+fl.length+(fl.length===1?' file':' files')+'</div><div class="slk-fthumbs">'+fl.map(function(f,j){
-    return fileIsImage(f)?'<img class="slk-thumb" alt="'+esc(f.split('/').pop())+'" src="/api/outbox/file?id='+encodeURIComponent(d.id)+'&m='+i+'&f='+j+'">':'<span class="slk-fchip">'+esc(f.split('/').pop())+'</span>';}).join('')+'</div></div>';}
+    const src='/api/outbox/file?id='+encodeURIComponent(d.id)+'&m='+i+'&f='+j;const nm=esc(f.split('/').pop());
+    return fileIsImage(f)?'<img class="slk-thumb" alt="'+nm+'" title="Click to enlarge" data-lb="img" data-lbsrc="'+esc(src)+'" src="'+esc(src)+'">'
+      :fileIsPreviewable(f)?'<button type="button" class="slk-fchip" title="Preview" data-lb="doc" data-lbsrc="'+esc(src)+'" data-lbname="'+nm+'">'+nm+'</button>'
+      :'<span class="slk-fchip">'+nm+'</span>';}).join('')+'</div></div>';}
 function msgExtras(d,texts){return texts.map(function(t,i){return draftFilesHtml(d,i,t);});}
 function slkRowHtml(d,texts,extras){const t=draftDate(d);return '<div class="slk-row">'+avatarHtml()+'<div class="slk-main"><div class="slk-meta"><b>'+esc(senderName())+'</b><span>'+esc(t?hhmm(t):'')+'</span></div>'+slkBubbles(texts.map(function(x){return x.trim()?x:'_(images only)_';}),slkCtx(),t?hhmm(t):'',extras)+'</div></div>';}
 function threadHead(n){return '<div class="slk-thead">Thread \u00b7 '+n+(n===1?' reply':' replies')+'</div>';}
@@ -536,10 +548,27 @@ function draftAction(act,id,btn){const d=(DATA.drafts||[]).find(x=>x.id===id);if
       renderOutbox();setTimeout(refresh,800);}).catch(()=>{delete SEND_LOCAL[id];draftConfirm=null;draftMsg[id]='server off';renderOutbox();});return;}
   if(act==='discard'){if(draftArmDiscard!==id){draftArmDiscard=id;renderOutbox();setTimeout(()=>{if(draftArmDiscard===id){draftArmDiscard=null;renderOutbox();}},2500);return;}
     draftArmDiscard=null;fetch('/api/outbox/discard',{method:'POST',headers:{'content-type':'application/json','x-loom-term-token':(typeof TERM_TOKEN==='string'?TERM_TOKEN:'')},body:JSON.stringify({id})}).then(r=>r.json()).then(j=>{draftMsg[id]=j.ok?'':(j.detail||'failed');if(j.ok){setDrafts((DATA.drafts||[]).filter(x=>x.id!==id));}renderOutbox();setTimeout(refresh,300);}).catch(()=>{});}}
+// A printable key (a letter, a digit, Space) on a focused button, not a shortcut. Enter is not printable: it stays the confirm's key.
+function typingOnButton(e){const t=e.target;if(!t||t.tagName!=='BUTTON'||e.metaKey||e.ctrlKey||e.isComposing)return false;return typeof e.key==='string'&&e.key.length===1;}
+// The preview overlay: an image at full size, or a PDF / text file in a frame. Click outside it or Esc closes.
+function closeLightbox(){const o=document.getElementById('outlight');if(o)o.remove();document.removeEventListener('keydown',lightboxKey,true);}
+function lightboxKey(e){if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeLightbox();}}
+function openLightbox(kind,src,name){if(!src)return;closeLightbox();const o=document.createElement('div');o.id='outlight';o.setAttribute('role','dialog');o.setAttribute('aria-label',name||'Preview');
+  const el=document.createElement(kind==='img'?'img':'iframe');el.src=src;if(kind==='img')el.alt=name||'';else el.title=name||'Preview';
+  const cap=document.createElement('div');cap.className='lb-cap';cap.textContent=(name?name+' \u00b7 ':'')+'Esc or click outside to close';
+  o.appendChild(el);o.appendChild(cap);o.addEventListener('click',function(e){if(e.target===o||e.target===cap)closeLightbox();});
+  document.body.appendChild(o);document.addEventListener('keydown',lightboxKey,true);}
 function wireOutbox(){['#outrail'].forEach(q=>{const box=$(q);
-  box.addEventListener('click',e=>{const r=e.target.closest('button[data-rail]');if(r){outCollapsed=r.dataset.rail==='close';if(outRailKey)railSave(outRailKey,outCollapsed);railRender();return;}
+  box.addEventListener('click',e=>{const lb=e.target.closest('[data-lb]');if(lb){e.preventDefault();openLightbox(lb.dataset.lb,lb.dataset.lbsrc,lb.dataset.lbname||lb.getAttribute('alt')||'');return;}
+    const r=e.target.closest('button[data-rail]');if(r){outCollapsed=r.dataset.rail==='close';if(outRailKey)railSave(outRailKey,outCollapsed);railRender();return;}
     const sa=e.target.closest('[data-sall]');if(sa){if(!sa.disabled)sendAllAction(sa.dataset.sall);return;}
     const b=e.target.closest('[data-dact]');if(!b)return;const card=b.closest('.draft');if(card)draftAction(b.dataset.dact,card.dataset.id,b);});
+  // Typing while a button in the outbox has focus (after a click, or the confirm's Send) must never press it:
+  // Space and Enter click a focused button natively, so a sentence typed into the wrong place could post.
+  // A printable key there is swallowed, focus leaves the button, and an open confirm closes.
+  box.addEventListener('keydown',e=>{if(typingOnButton(e)){e.preventDefault();e.stopPropagation();e.target.blur();
+      if(draftConfirm){delete BLOCK[draftConfirm];draftConfirm=null;}if(BATCH&&BATCH.phase==='confirm')BATCH=null;renderOutbox();}},true);
+  box.addEventListener('keyup',e=>{if(e.key===' '&&e.target&&e.target.tagName==='BUTTON')e.preventDefault();},true);
   box.addEventListener('keydown',e=>{const sc=BATCH&&BATCH.phase==='confirm'&&e.target.closest&&e.target.closest('[data-sallconf]');
     if(sc){if(e.key==='Escape'){e.preventDefault();e.stopPropagation();sendAllAction('cancel');return;}
       if(e.key!=='Enter'||e.isComposing)return;

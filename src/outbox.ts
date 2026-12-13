@@ -1398,9 +1398,21 @@ const IMAGE_TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'imag
  * Only a file recorded on that draft (message `m`, file `f`) is ever read: the
  * request names an index, never a path. Non-images are not served.
  */
+/** Attachments the outbox can preview besides images: a PDF, and plain text shown as text (never rendered). */
+const PREVIEW_TYPES: Record<string, string> = {
+  ...IMAGE_TYPES,
+  '.pdf': 'application/pdf',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/plain; charset=utf-8',
+  '.csv': 'text/plain; charset=utf-8',
+  '.json': 'text/plain; charset=utf-8',
+  '.log': 'text/plain; charset=utf-8',
+};
+
+/** A draft's attachment by message and index, when it is an image or a previewable file. Only files the draft lists. */
 export function draftImage(id: string, m: number, f: number, o?: StoreOpts | string): { type: string; bytes: Buffer } | null {
   const file = readOutbox(o)[id]?.files?.[m]?.[f];
-  const type = file ? IMAGE_TYPES[path.extname(file).toLowerCase()] : undefined;
+  const type = file ? PREVIEW_TYPES[path.extname(file).toLowerCase()] : undefined;
   if (!file || !type) return null;
   try {
     return { type, bytes: fs.readFileSync(file) };
