@@ -845,6 +845,10 @@ ${GITMARK_CSS}
   .srow.age-today:hover, .srow.age-yday:hover, .srow.age-old:hover { background:#151925; }
   .srow.sel.age-today, .srow.sel.age-yday, .srow.sel.age-old { background:#1a2033; }
   .srow.ghost { opacity:.7; cursor:default; }
+  .srow.ghost .sstage { display:block; margin-top:3px; font-size:11.5px; color:#a3a9be; }
+  .srow.ghost .sbarw { position:relative; display:block; width:120px; max-width:100%; height:2px; margin-top:6px; border-radius:2px; overflow:hidden; background:rgba(238,241,251,.08); }
+  .srow.ghost .sbarw i { position:absolute; top:0; bottom:0; width:40%; border-radius:2px; background:linear-gradient(90deg, transparent, #ff5f8f, #ffb238, #5ec8ff, transparent); animation:mpsl-comet 1.6s ease-in-out infinite; }
+  html.anim-idle .srow.ghost .sbarw i { animation:none; left:30%; }
   .srow.ghost.failed { opacity:1; background:#2a1215; border-color:#7a3236; }
   .srow.ghost.failed .stitle { color:#ff8b8f; }
   .sdot.d-failed { background:#e5484d; }
@@ -950,7 +954,7 @@ ${TEST_LINKS_CSS}
   @keyframes mpsl-in { from { opacity:0; } }
   @keyframes mpsl-weave { 0% { stroke-dashoffset:1; } 45%, 70% { stroke-dashoffset:0; } 100% { stroke-dashoffset:-1; } }
   @keyframes mpsl-comet { from { left:-40%; } to { left:100%; } }
-  @media (prefers-reduced-motion:reduce) { #mpending.mpslack { animation:none; } .mpslack .mpsl-mark path[pathLength] { animation:none; stroke-dashoffset:0; } .mpslack .mpsl-bar i { animation:none; left:30%; } }
+  @media (prefers-reduced-motion:reduce) { .srow.ghost .sbarw i { animation:none; left:30%; } #mpending.mpslack { animation:none; } .mpslack .mpsl-mark path[pathLength] { animation:none; stroke-dashoffset:0; } .mpslack .mpsl-bar i { animation:none; left:30%; } }
   /* ...and the row that was selected before stops looking selected while it is up. */
   body.slackopen #sidelist .srow.sel { background:transparent; border-color:transparent; }
   body.slackopen #sidelist .srow.sel.age-today { background:#16150f; }
@@ -1566,7 +1570,7 @@ function sidebarRows(rows,noStale){famReset();let h=ghostRows();const selKey=sel
 // Placeholder rows for launches whose chat is not on the board yet.
 function ghostRows(){if(tab!=='board')return '';const L=DATA.launches||[];return L.filter(g=>g.status==='failed'||!DATA.chats.some(c=>{const x=DATA.live[chatKey(c)];return x&&x.pane_id===g.pane_id&&c.last_active_at>=g.at-5000;})).map(g=>{const t=esc((g.prompt||'').split(NL)[0].slice(0,90)||'New thread');
   if(g.status==='failed')return '<div class="srow ghost failed" data-lid="'+esc(g.id)+'"><span class="sdot d-failed"></span><span class="sbody"><span class="stitle">Chat didn\u2019t start in '+esc(g.where)+'</span><span class="ssub">'+esc(g.project)+' \u00b7 '+t+'</span><pre class="lpane">'+esc((g.lines||[]).join(NL)||'(the pane was empty)')+'</pre><span class="lacts"><button data-lact="retry">Retry</button><button data-lact="edit">Edit in composer</button><button data-lact="dismiss">Dismiss</button></span></span></div>';
-  return '<div class="srow ghost"><span class="sdot d-working"></span><span class="sbody"><span class="stitle">'+t+'</span><span class="ssub">'+esc(g.project)+' \u00b7 '+esc(g.where)+'</span></span><span class="sright"><span class="sage">Starting\u2026</span></span></div>';}).join('');}
+  return '<div class="srow ghost"><span class="sdot d-working"></span><span class="sbody"><span class="stitle">'+t+'</span><span class="ssub">'+esc(g.project)+' \u00b7 '+esc(g.where)+'</span><span class="sstage" data-gid="'+esc(g.id)+'">'+esc(LAUNCH_STAGE[g.id]||g.stageText||'Opening a tmux window')+'</span><span class="sbarw" aria-hidden="true"><i></i></span></span></div>';}).join('');}
 // Retry / Edit / Dismiss on a launch that never started.
 function launchAct(act,id,btn){const g=(DATA.launches||[]).find(x=>x.id===id);if(!g)return;
   if(act==='edit'){openComposer({prompt:g.fullPrompt||g.prompt,project:g.projectDir});fetch('/api/new-thread/dismiss',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id})}).then(()=>refresh());return;}
@@ -2184,7 +2188,7 @@ $('#tbcancel').onclick=closeTermBox;$('#tbgo').onclick=createTermSession;
 $('#termbox').addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();closeTermBox();}else if(e.key==='Enter'){e.preventDefault();createTermSession();}});
 loadTerminals();setInterval(visOnly(loadTerminals),5000);
 var lastRenderAt=0;
-function dataSig(){return DATA.defaultAgent+'##'+(DATA.groups||[]).map(g=>g.id+g.name+'~'+(g.session_pattern||'')).join(',')+'##'+DATA.chats.map(c=>chatKey(c)+':'+(c.state||'')+':'+(c.summary_pending?'p':'')+':'+(c.saved?'s':'')+':'+(c.tags||[]).join(',')+':'+(c.group?c.group.id:'')).sort().join('|')+'##'+Object.keys(DATA.live).sort().map(k=>k+(DATA.live[k].working?'⚡':'')).join(',')+'##'+(DATA.slackOwners||[]).slice().sort().join(',')+JSON.stringify(DATA.slackCounts||{})+'##'+(DATA.slackStarts||[]).map(x=>x.key+'@'+x.at).join(',')+'##'+(DATA.drafts||[]).map(x=>x.id+(x.stale?'~':'')).join(',')+'##'+(DATA.parked||[]).map(x=>x.session_id+x.state+x.label).join(',')+'##'+JSON.stringify(DATA.personas||[])+JSON.stringify(DATA.persona_chats||{})+(DATA.agents_shelf||'')+JSON.stringify(DATA.agent_suggestions||[])+'##'+(DATA.launches||[]).map(x=>x.id+(x.status||'')).join(',')+'##'+pipeSig()+'##'+shipSig()+'##'+JSON.stringify(DATA.gitMarks||{})+'##'+JSON.stringify(DATA.orch||null)+'##'+JSON.stringify(DATA.tags||[])+JSON.stringify(DATA.groups||[])+'##'+JSON.stringify(DATA.testLinks||{})+'##'+JSON.stringify(DATA.actions||{})+'##'+(DATA.standing||[]).map(x=>x.watcher_id+'='+chatKey(x.chat)+':'+(x.chat.state||'')+':'+(x.chat.title||'')).join(',');}
+function dataSig(){return DATA.defaultAgent+'##'+(DATA.groups||[]).map(g=>g.id+g.name+'~'+(g.session_pattern||'')).join(',')+'##'+DATA.chats.map(c=>chatKey(c)+':'+(c.state||'')+':'+(c.summary_pending?'p':'')+':'+(c.saved?'s':'')+':'+(c.tags||[]).join(',')+':'+(c.group?c.group.id:'')).sort().join('|')+'##'+Object.keys(DATA.live).sort().map(k=>k+(DATA.live[k].working?'⚡':'')).join(',')+'##'+(DATA.slackOwners||[]).slice().sort().join(',')+JSON.stringify(DATA.slackCounts||{})+'##'+(DATA.slackStarts||[]).map(x=>x.key+'@'+x.at).join(',')+'##'+(DATA.drafts||[]).map(x=>x.id+(x.stale?'~':'')).join(',')+'##'+(DATA.parked||[]).map(x=>x.session_id+x.state+x.label).join(',')+'##'+JSON.stringify(DATA.personas||[])+JSON.stringify(DATA.persona_chats||{})+(DATA.agents_shelf||'')+JSON.stringify(DATA.agent_suggestions||[])+'##'+(DATA.launches||[]).map(x=>x.id+(x.status||'')+(x.stage||'')).join(',')+'##'+pipeSig()+'##'+shipSig()+'##'+JSON.stringify(DATA.gitMarks||{})+'##'+JSON.stringify(DATA.orch||null)+'##'+JSON.stringify(DATA.tags||[])+JSON.stringify(DATA.groups||[])+'##'+JSON.stringify(DATA.testLinks||{})+'##'+JSON.stringify(DATA.actions||{})+'##'+(DATA.standing||[]).map(x=>x.watcher_id+'='+chatKey(x.chat)+':'+(x.chat.state||'')+':'+(x.chat.title||'')).join(',');}
 function syncDefaultAgent(){$('#default-agent').value=DATA.defaultAgent;agentMenuSync();}
 // The board poll sends back the last ETag; an unchanged board is a bodiless 304 and nothing is re-processed.
 // Any write the page makes (POST etc.) drops the ETag, so local optimistic edits are always reconciled by a full reply.
@@ -2675,12 +2679,16 @@ function addImageFile(f){if(!f||f.type.indexOf('image/')!==0)return;const r=new 
 function launchThread(){if(composerBusy)return;const prompt=$('#cprompt').value;if(!prompt.trim()&&!CIMAGES.length){$('#cmsg').textContent='Write a prompt first.';return;}
   if(agRouteText(prompt,'')){agComposerSend(prompt);return;}
   if($('#cproj').value==='__add__'){$('#cmsg').textContent='Choose a project first.';return;}const body={prompt,project:$('#cproj').value,lane:$('#ctarget').value,prefer:lsGet('loom.lastLane'),agent:$('#cagent').value,focus:$('#cfocus').checked,trust:!$('#ctrustrow').hidden&&$('#ctrust').checked,images:CIMAGES.map(i=>({name:i.name,type:i.type,data:i.data}))};
-  composerBusy=true;$('#claunch').disabled=true;$('#cmsg').textContent='launching…';
+  // "Focus it" in Loom's own terminal: the sky screen takes the main area and names each stage until the chat opens.
+  const open=body.focus&&DATA.terminal&&DATA.terminal.kind==='inside'&&typeof setPending==='function';const pname=String(body.project||'').split('/').filter(Boolean).pop()||'';
+  composerBusy=true;$('#claunch').disabled=true;$('#cmsg').textContent='Opening a tmux window';
+  if(open){closeComposer();setPending({kind:'slack',label:'Starting your chat',where:pname,detail:'Opening a tmux window'});}
   fetch('/api/new-thread',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).then(j=>{
-    if(!j.ok){$('#cmsg').textContent='✕ '+(j.detail||'failed');return;}
+    if(!j.ok){if(open){setPending({label:'Could not start the chat',detail:j.detail||'failed',state:'error'});openComposer();}$('#cmsg').textContent='✕ '+(j.detail||'failed');return;}
     lsSet('loom.lastPrompt',JSON.stringify({t:Date.now(),text:prompt}));lsSet('loom.lastProject',body.project);const m=/^loom-(.+)-\\d+ /.exec(j.where||'');if(m)lsSet('loom.lastLane',m[1]);
-    $('#cmsg').textContent='✓ started in '+(j.where||j.pane_id);resetComposer();refresh();setTimeout(refresh,2000);setTimeout(refresh,5000);setTimeout(closeComposer,1100);
-  }).catch(e=>{$('#cmsg').textContent='✕ launch failed ('+((e&&e.message)||'server off?')+') \\u2014 your text is kept';}).finally(()=>{composerBusy=false;$('#claunch').disabled=false;});}
+    $('#cmsg').textContent='✓ started in '+(j.where||j.pane_id);resetComposer();refresh();setTimeout(refresh,2000);setTimeout(refresh,5000);if(!open)setTimeout(closeComposer,500);
+    if(j.id&&typeof loomWatchLaunch==='function')loomWatchLaunch({id:j.id,pane:j.pane_id,where:pname,open:open});
+  }).catch(e=>{if(open){setPending({label:'Could not start the chat',detail:'The Loom server did not answer.',state:'error'});openComposer();}$('#cmsg').textContent='✕ launch failed ('+((e&&e.message)||'server off?')+') \\u2014 your text is kept';}).finally(()=>{composerBusy=false;$('#claunch').disabled=false;});}
 $('#newbtn').onclick=()=>openComposer();
 $('#ccancel').onclick=closeComposer;
 $('#claunch').onclick=launchThread;

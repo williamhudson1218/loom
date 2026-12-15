@@ -116,6 +116,30 @@ window.loomOpenResumed=function(agent,sid,pane,retried,how){const verb=how==='st
         if(Date.now()-t0>PENDING_WAIT_MS){fail('It did not appear on the board within '+Math.round(PENDING_WAIT_MS/1000)+' seconds.',tail);return;}
         setTimeout(look,1500);});});};
   look();return true;};
+// A chat started from the composer: follow it by id, painting the server's stage line (what the pane is
+// really doing) into its placeholder row and, when open is set, onto the sky screen, until the chat is on
+// the board. A started chat opens when open is set and the screen is still up; a failed one shows its pane.
+var LAUNCH_STAGE={};
+function paintLaunchStage(id,text){const nodes=document.querySelectorAll('.sstage[data-gid="'+id+'"]');for(let i=0;i<nodes.length;i++){if(nodes[i].textContent!==text)nodes[i].textContent=text;}}
+window.loomWatchLaunch=function(l){const gen=PENDING_GEN;const t0=Date.now();let lastRefresh=0;
+  const find=function(){const k=Object.keys(DATA.live).find(function(x){return DATA.live[x].pane_id===l.pane;});if(!k)return null;return DATA.chats.find(function(x){return chatKey(x)===k;})||null;};
+  const mine=function(){return l.open&&gen===PENDING_GEN;};
+  const end=function(){delete LAUNCH_STAGE[l.id];};
+  const next=function(){if(Date.now()-t0>120000){end();return;}setTimeout(tick,300);};
+  const tick=function(){fetch('/api/new-thread/stage?id='+encodeURIComponent(l.id),{cache:'no-store'}).then(function(r){return r.json();}).then(function(j){
+    if(!j||!j.ok){end();return;}
+    if(j.status==='failed'){end();refresh();
+      if(mine())setPending({label:'This chat did not start',state:'error',pane:l.pane,output:(j.lines||[]).join('\n'),detail:'Loom started it in pane '+l.pane+'; the pane shows what happened.'});
+      return;}
+    if(j.text){LAUNCH_STAGE[l.id]=j.text;paintLaunchStage(l.id,j.text);if(mine()&&PENDING&&PENDING.detail!==j.text)setPending(Object.assign({},PENDING,{detail:j.text}));}
+    if(Date.now()-lastRefresh<1200){next();return;}
+    lastRefresh=Date.now();
+    return Promise.resolve(refresh()).catch(function(){}).then(function(){const c=find();
+      if(!c){next();return;}
+      end();
+      if(mine()){const q=$('#q');if(q&&q.value)q.value='';onlyGroup=null;openInBoard(c.session_id,c.agent);if(TERM_TOKEN)mtab='terminal';renderMain();setPending(null);setTimeout(refresh,1500);}});
+  }).catch(next);};
+  tick();return true;};
 // app/main.ts: a chat started from the CLI (POST /api/cli/sessions, focus) is in this pane; its session id is not known,
 // so wait for the board to show a live chat in the pane, then open it. Same wait and failure card as loomOpenResumed.
 window.loomOpenPane=function(pane){

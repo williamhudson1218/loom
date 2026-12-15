@@ -300,6 +300,79 @@ describe('launch confirmation', () => {
     expect(order).toEqual(['first waiting', 'first typed', 'second waiting', 'second typed']);
   });
 
+  it('an early launch answers once the pane exists, then types after the shell is ready', async () => {
+    const { startThreadAsync, launchById, launchView } = await import('../src/newthread.ts');
+    const w = world('zsh');
+    const order: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const r = await startThreadAsync(mk({ prompt: 'early one', early: true }), w.run, {
+      launch: () => (order.push('typed'), { ok: true, detail: 'started' }),
+      readyAsync: async () => (order.push('waiting'), await gate, true),
+      observe: async () => ({ command: 'zsh', screen: '' }),
+    });
+    expect(r.ok).toBe(true);
+    expect(r.id).toBeTruthy();
+    expect(order).toEqual(['waiting']);
+    const l = launchById(r.id!)!;
+    expect(l.status).toBe('starting');
+    expect(l.stage).toBe('shell');
+    expect(launchView(l).stageText).toBe('Opening a tmux window');
+    release();
+    await new Promise((res) => setTimeout(res, 20));
+    expect(order).toEqual(['waiting', 'typed']);
+    expect(l.stage).toBe('agent');
+    l.status = 'failed'; // stop the watcher
+  });
+
+  it('an early launch that cannot type turns into a failed launch, not a silent one', async () => {
+    const { startThreadAsync, launchById } = await import('../src/newthread.ts');
+    const w = world('zsh');
+    const r = await startThreadAsync(mk({ prompt: 'early two', early: true }), w.run, { launch: () => ({ ok: true, detail: 'x' }), readyAsync: async () => false });
+    expect(r.ok).toBe(true);
+    await new Promise((res) => setTimeout(res, 20));
+    const l = launchById(r.id!)!;
+    expect(l.status).toBe('failed');
+    expect(l.lines?.[0]).toMatch(/no shell ready/);
+  });
+
+  it('an early launch still refuses at once when no pane can be had', async () => {
+    const { startThreadAsync } = await import('../src/newthread.ts');
+    const r = await startThreadAsync(mk({ prompt: '', images: [], early: true }), world('zsh').run, {});
+    expect(r.ok).toBe(false);
+  });
+
+  it('watchLaunchStage files the stage the pane shows, and stops when the chat is started', async () => {
+    const { watchLaunchStage, launchView } = await import('../src/newthread.ts');
+    const screens = [
+      { command: 'zsh', screen: "cd '/p' && claude" },
+      { command: '2.1.347', screen: ' Claude Code v2.1.347\n· Propagating… (running SessionStart hooks… 1/5 · 0s)\n' },
+      { command: '2.1.347', screen: ' Claude Code v2.1.347\n❯ \n  bypass permissions on\n' },
+    ];
+    let i = 0;
+    const l = { id: 'w1', pane_id: '%9', where: 'w', project: 'p', projectDir: '/p', agent: 'claude' as const, prompt: 'x', at: 0, status: 'starting' as const };
+    const seen: (string | undefined)[] = [];
+    let t = 1000;
+    await watchLaunchStage(l, async () => screens[Math.min(i, screens.length - 1)], {
+      now: () => t,
+      sleep: async (ms) => {
+        seen.push(l.stage);
+        t += ms;
+        if (++i >= screens.length) (l as { status: string }).status = 'started';
+      },
+    });
+    expect(seen).toEqual(['agent', 'hooks', 'ready']);
+    expect(launchView({ ...l, status: 'starting' }, t).stageText).toBe('Almost ready');
+  });
+
+  it('the stage line changes to a second message when a stage runs long', async () => {
+    const { launchView } = await import('../src/newthread.ts');
+    const l = { id: 'w2', pane_id: '%9', where: 'w', project: 'p', projectDir: '/p', agent: 'claude' as const, prompt: 'x', at: 1000, status: 'starting' as const, stage: 'mcp' as const, stageAt: 1000 };
+    expect(launchView(l, 2000).stageText).toBe('Loading MCP servers');
+    expect(launchView(l, 9000).stageText).toBe('Some MCP servers are slow to connect');
+    expect(launchView({ ...l, status: 'started' }, 2000).stageText).toBeUndefined();
+  });
+
   it('keeps the full prompt and marks a typed launch as starting', async () => {
     const { r, recentLaunches } = await startOne();
     expect(r.ok).toBe(true);

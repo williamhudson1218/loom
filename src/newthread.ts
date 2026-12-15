@@ -8,12 +8,13 @@ import { upsertChat } from './indexer.ts';
 import { defaultRun, laneTargets, nextOpenPane, parseLane, readWorld, type TmuxRunner, type WorldState } from './compact.ts';
 import { parentEnv } from './chatparents.ts';
 import { launchInPane, type GotoResult } from './goto.ts';
-import { isViewSession, paneHome } from './tmux.ts';
+import { isViewSession, paneHome, tmuxAsync } from './tmux.ts';
 import { nameNewPanes } from './panenames.ts';
 import { isValidProjectDir } from './findchat.ts';
 import { acquireManagedPane, pickStrategy } from './managed.ts';
 import { explainTmuxFailure, ptyRefusal, ptyUsage } from './ptys.ts';
 import { currentTerminal } from './terminal.ts';
+import { detectStage, stageText, type LaunchStage } from './launchstage.ts';
 import { notifyUser } from './notify.ts';
 import { detectFirstRunPrompt, pretrustFolder } from './orchstart.ts';
 import type { Agent } from './types.ts';
@@ -48,6 +49,7 @@ export interface NewThreadInput {
   parent?: string; // '<agent>:<session id>' of the chat that started this one (`loom route new`); exported to it as LOOM_PARENT
   sessionId?: string; // Claude only: a pre-chosen --session-id, so the caller knows the transcript up front
   systemPromptFile?: string; // Claude only: a file whose contents ride as --append-system-prompt (a Loom agent's identity)
+  early?: boolean; // answer as soon as the pane exists; the shell wait, the typing and the stage tracking go on after (the desktop route)
   trust?: boolean; // the composer's "trust this folder" box: pre-accept Claude's trust dialog for projectDir
 }
 
@@ -148,6 +150,8 @@ export interface Launched {
   status?: LaunchStatus; // absent = a launch made elsewhere (Slack auto-start): never judged
   fullPrompt?: string; // the whole prompt, images included, kept server-side for Retry / Edit
   lines?: string[]; // the pane's last lines, captured when the launch failed
+  stage?: LaunchStage; // what the chat is doing now, read off its pane while it starts
+  stageAt?: number; // when it entered that stage
 }
 
 /** How long a launch may show neither the agent process nor a transcript before it counts as failed. */
@@ -172,9 +176,17 @@ export function recentLaunches(now: number = Date.now()): Launched[] {
 }
 
 /** What the board receives: the full prompt only for a failed launch, which Edit in composer needs. */
-export function launchView(l: Launched): Omit<Launched, 'fullPrompt'> & { fullPrompt?: string } {
+export function launchView(l: Launched, now: number = Date.now()): Omit<Launched, 'fullPrompt'> & { fullPrompt?: string; stageText?: string } {
   const { fullPrompt, ...rest } = l;
-  return l.status === 'failed' ? { ...rest, fullPrompt } : rest;
+  const text = l.status === 'starting' && l.stage ? stageText(l.stage, now - (l.stageAt ?? l.at), l.agent) : undefined;
+  const out = text ? { ...rest, stageText: text } : rest;
+  return l.status === 'failed' ? { ...out, fullPrompt } : out;
+}
+
+function setStage(l: Launched, stage: LaunchStage, now: number = Date.now()): void {
+  if (l.stage === stage) return;
+  l.stage = stage;
+  l.stageAt = now;
 }
 
 export function dismissLaunch(id: string): boolean {
@@ -188,7 +200,7 @@ export function launchById(id: string): Launched | undefined {
   return recent.find((l) => l.id === id);
 }
 
-const AGENT_COMMAND = /^(\d+\.\d+\.\d+\S*|claude|node|codex)$/;
+const AGENT_COMMAND = /^(\d+\.\d+\.\d+\S*|claude(?:\.exe)?|node|codex)$/;
 
 /** Is the agent process running in the pane? Claude shows its version as the command. */
 export function agentRunningIn(paneId: string, run: TmuxRunner = defaultRun): boolean {
@@ -429,6 +441,13 @@ export function acquirePaneAuto(projectDir: string, lane: string, prefer: string
   return m.ok ? { ok: true, paneId: m.paneId, split: false, managed: true } : m;
 }
 
+// The async wait polls twice as often and needs less quiet than the blocking one: a prompt that has
+// sat unchanged for 300 ms (150 ms in a pane that was already idle) is a prompt, and the yes/no and
+// cursor-column checks below still guard the cases a short quiet could miss.
+export const ASYNC_STEP_MS = 50;
+export const ASYNC_QUIET_MS = 300;
+export const IDLE_QUIET_MS = 150;
+
 /**
  * waitForShellReady without blocking the thread. Loom's server runs inside the
  * Electron main process, so the blocking version froze the whole app (every
@@ -439,7 +458,7 @@ export async function waitForShellReadyAsync(
   run: TmuxRunner = defaultRun,
   opts: { maxMs?: number; quietMs?: number; stepMs?: number; sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<boolean> {
-  const maxMs = opts.maxMs ?? 8000, quietMs = opts.quietMs ?? 500, stepMs = opts.stepMs ?? 100;
+  const maxMs = opts.maxMs ?? 8000, quietMs = opts.quietMs ?? ASYNC_QUIET_MS, stepMs = opts.stepMs ?? ASYNC_STEP_MS;
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const step = shellReadyWatcher(paneId, run, quietMs, stepMs);
   for (let waited = 0; waited < maxMs; waited += stepMs) {
@@ -457,7 +476,8 @@ export async function acquirePaneAutoAsync(
   prefer: string,
   run: TmuxRunner = defaultRun,
   exclude: string[] = [],
-): Promise<AcquiredPane & { readyMs?: number; ready?: boolean }> {
+  wait = true, // false: the caller waits for a fresh pane's shell itself (`fresh` says whether it must)
+): Promise<AcquiredPane & { readyMs?: number; ready?: boolean; fresh?: boolean }> {
   let r: AcquiredPane;
   let fresh = false;
   if (pickStrategy(readWorld(run)) === 'lanes') {
@@ -469,7 +489,8 @@ export async function acquirePaneAutoAsync(
     r = m.ok ? { ok: true, paneId: m.paneId, split: false, managed: true } : m;
     fresh = m.ok;
   }
-  if (!r.ok || !fresh) return r;
+  if (!r.ok) return r;
+  if (!wait || !fresh) return { ...r, fresh };
   const t = Date.now();
   const ready = await waitForShellReadyAsync(r.paneId, run);
   return { ...r, readyMs: Date.now() - t, ready };
@@ -507,7 +528,7 @@ export interface StartDeps {
   pretrust?: (dir: string) => unknown;
 }
 
-type StartResult = GotoResult & { pane_id?: string; where?: string; images?: string[] };
+type StartResult = GotoResult & { pane_id?: string; where?: string; images?: string[]; id?: string };
 
 function beginThread(input: NewThreadInput): { ok: true; id: string; images: string[] } | { ok: false; detail: string } {
   if (!isValidProjectDir(input.projectDir)) return { ok: false, detail: 'invalid project dir' };
@@ -520,24 +541,35 @@ function beginThread(input: NewThreadInput): { ok: true; id: string; images: str
   }
 }
 
-function finishThread(
+function paneWhere(paneId: string, run: TmuxRunner): string {
+  let where = paneId;
+  try {
+    where = run(['display-message', '-p', '-t', paneId, '#{session_name} · pane #{pane_index}']).trim();
+    // A bare pane resolves to an attached view of its group; name the real session.
+    if (isViewSession(where.split(' · ')[0])) where = (paneHome(paneId, run)?.session ?? paneId) + ' · pane ' + where.split(' · pane ')[1];
+  } catch {
+    /* the id is still a usable address */
+  }
+  return where;
+}
+
+/** Type the launch command into a pane that is ready for it. */
+function typeLaunch(
   input: NewThreadInput,
   pane: { paneId: string; split: boolean; managed: boolean },
   ready: (paneId: string) => boolean,
-  begun: { id: string; images: string[] },
+  prompt: string,
   run: TmuxRunner,
   deps: StartDeps,
-): StartResult {
-  const { paneId, split, managed } = pane;
-  const { id, images } = begun;
-  const prompt = promptWithImages(input.prompt, images);
+): GotoResult {
+  const { paneId, managed } = pane;
   const prep = prepareForTyping(paneId, run, ready);
   if (!prep.ok) return prep;
   // A folder Claude Code has never been trusted in opens on its "do you trust this
   // folder" dialog, which a chat in a background pane waits on forever. The user
   // ticked the composer's box to trust it, so accept it up front.
   if (input.trust && input.agent === 'claude') (deps.pretrust ?? pretrustFolder)(input.projectDir);
-  const r = (deps.launch ?? launchInPane)({
+  return (deps.launch ?? launchInPane)({
     paneId,
     projectDir: input.projectDir,
     sessionId: input.agent === 'claude' ? input.sessionId ?? '' : '',
@@ -549,20 +581,31 @@ function finishThread(
     parent: parentEnv(input.parent) || undefined,
     focus: !!input.focus && !(managed && currentTerminal() === 'inside'), // Loom's own terminal shows a managed window; an external one is switched to it
   });
-  if (!r.ok) return r;
-  let where = paneId;
-  try {
-    where = run(['display-message', '-p', '-t', paneId, '#{session_name} · pane #{pane_index}']).trim();
-    // A bare pane resolves to an attached view of its group; name the real session.
-    if (isViewSession(where.split(' · ')[0])) where = (paneHome(paneId, run)?.session ?? paneId) + ' · pane ' + where.split(' · pane ')[1];
-  } catch {
-    /* the id is still a usable address */
-  }
-  recent.push({ id, pane_id: paneId, where, project: path.basename(input.projectDir), projectDir: input.projectDir, agent: input.agent, prompt: prompt.slice(0, 200), at: Date.now(), status: 'starting', fullPrompt: prompt });
+}
+
+function judgeLater(deps: StartDeps, run: TmuxRunner): void {
   // Judge it even when no board is open to poll: a silent failure is what this exists to catch.
   const timer = setTimeout(() => confirmLaunches(deps.liveByPane?.() ?? {}, run), LAUNCH_CONFIRM_MS + 1000);
   timer.unref?.();
-  return { ...r, pane_id: paneId, where, images, detail: r.detail + (split ? ' (split a new pane)' : '') };
+}
+
+function finishThread(
+  input: NewThreadInput,
+  pane: { paneId: string; split: boolean; managed: boolean },
+  ready: (paneId: string) => boolean,
+  begun: { id: string; images: string[] },
+  run: TmuxRunner,
+  deps: StartDeps,
+): StartResult {
+  const { paneId, split } = pane;
+  const { id, images } = begun;
+  const prompt = promptWithImages(input.prompt, images);
+  const r = typeLaunch(input, pane, ready, prompt, run, deps);
+  if (!r.ok) return r;
+  const where = paneWhere(paneId, run);
+  recent.push({ id, pane_id: paneId, where, project: path.basename(input.projectDir), projectDir: input.projectDir, agent: input.agent, prompt: prompt.slice(0, 200), at: Date.now(), status: 'starting', fullPrompt: prompt, stage: 'agent', stageAt: Date.now() });
+  judgeLater(deps, run);
+  return { ...r, pane_id: paneId, where, images, id, detail: r.detail + (split ? ' (split a new pane)' : '') };
 }
 
 export function startThread(input: NewThreadInput, run: TmuxRunner = defaultRun, deps: StartDeps = {}): StartResult {
@@ -581,22 +624,112 @@ export function startThread(input: NewThreadInput, run: TmuxRunner = defaultRun,
  */
 let launchChain: Promise<unknown> = Promise.resolve();
 
-export function startThreadAsync(
-  input: NewThreadInput,
-  run: TmuxRunner = defaultRun,
-  deps: StartDeps & { readyAsync?: (paneId: string) => Promise<boolean> } = {},
-): Promise<StartResult> {
+type AsyncDeps = StartDeps & { readyAsync?: (paneId: string) => Promise<boolean>; observe?: (paneId: string) => Promise<{ command: string; screen: string }> };
+
+export function startThreadAsync(input: NewThreadInput, run: TmuxRunner = defaultRun, deps: AsyncDeps = {}): Promise<StartResult> {
   // One at a time, as the blocking version was: two launches in flight would both pick the same idle pane.
+  if (input.early) {
+    const slot = launchChain.then(() => startThreadEarly(input, run, deps));
+    // The next launch waits for this one's typing, not for its chat to come up.
+    launchChain = slot.then((s) => s.done).catch(() => {});
+    return slot.then((s) => s.early);
+  }
   const next = launchChain.then(() => startThreadNow(input, run, deps));
   launchChain = next.catch(() => {});
   return next;
 }
 
-async function startThreadNow(input: NewThreadInput, run: TmuxRunner, deps: StartDeps & { readyAsync?: (paneId: string) => Promise<boolean> }): Promise<StartResult> {
+async function startThreadNow(input: NewThreadInput, run: TmuxRunner, deps: AsyncDeps): Promise<StartResult> {
   const begun = beginThread(input);
   if (!begun.ok) return begun;
   const pane = await acquirePaneAutoAsync(input.projectDir, input.lane ?? '', input.prefer ?? '', run, input.exclude ?? []);
   if (!pane.ok) return pane;
-  const ready = pane.ready ?? (await (deps.readyAsync ?? ((id: string) => waitForShellReadyAsync(id, run)))(pane.paneId));
+  const ready = pane.ready ?? (await (deps.readyAsync ?? ((id: string) => waitForShellReadyAsync(id, run, { quietMs: IDLE_QUIET_MS })))(pane.paneId));
   return finishThread(input, pane, () => ready, begun, run, deps);
+}
+
+/** What the watcher reads off a starting chat's pane. */
+async function observePane(paneId: string, run: TmuxRunner): Promise<{ command: string; screen: string }> {
+  const ask = run === defaultRun ? tmuxAsync : (a: string[]) => Promise.resolve().then(() => run(a));
+  const [command, screen] = await Promise.all([ask(['display-message', '-p', '-t', paneId, '#{pane_current_command}']), ask(['capture-pane', '-p', '-t', paneId])]);
+  return { command: command.trim(), screen };
+}
+
+export const STAGE_POLL_MS = 250;
+export const STAGE_WATCH_MS = LAUNCH_CONFIRM_MS + 5000;
+
+/**
+ * Follow a launch's pane until it is judged: each tick reads the pane's process and screen and
+ * files the stage on the launch, so the loading screen names what is really happening.
+ * Stops once the launch is started or failed, or after STAGE_WATCH_MS.
+ */
+export async function watchLaunchStage(
+  l: Launched,
+  observe: (paneId: string) => Promise<{ command: string; screen: string }>,
+  opts: { pollMs?: number; maxMs?: number; sleep?: (ms: number) => Promise<void>; now?: () => number; liveByPane?: () => LiveMap } = {},
+): Promise<void> {
+  const pollMs = opts.pollMs ?? STAGE_POLL_MS, maxMs = opts.maxMs ?? STAGE_WATCH_MS, now = opts.now ?? Date.now;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref?.()));
+  const t0 = now();
+  while (l.status === 'starting' && now() - t0 < maxMs) {
+    try {
+      const o = await observe(l.pane_id);
+      const running = AGENT_COMMAND.test(o.command);
+      const first = running && detectFirstRunPrompt(capturePaneText(o.screen));
+      const live = opts.liveByPane?.() ?? {};
+      const tied = Object.values(live).some((x) => x.pane_id === l.pane_id && x.agent === l.agent);
+      if (l.status !== 'starting') return;
+      setStage(l, tied ? 'started' : detectStage({ agentRunning: running, typed: true, screen: o.screen, firstRunPrompt: !!first }), now());
+    } catch {
+      /* the pane may be mid-change; the next tick reads it again */
+    }
+    await sleep(pollMs);
+  }
+}
+
+function capturePaneText(screen: string): string {
+  return screen.split('\n').slice(-40).join('\n');
+}
+
+function markFailed(l: Launched, detail: string, run: TmuxRunner): void {
+  l.status = 'failed';
+  l.lines = [detail, ...capturePaneLines(l.pane_id, run)].slice(0, CAPTURE_LINES);
+  notifyLaunchFailed(l);
+}
+
+/**
+ * startThread that answers as soon as the pane exists. The launch is on the board at once as
+ * 'starting', and the rest (the new shell's wait, typing the command, following the chat's start)
+ * goes on behind the reply; a failure there turns the launch into the red card, as one that never
+ * started always did.
+ */
+async function startThreadEarly(input: NewThreadInput, run: TmuxRunner, deps: AsyncDeps): Promise<{ early: StartResult; done: Promise<void> }> {
+  const none = Promise.resolve();
+  const begun = beginThread(input);
+  if (!begun.ok) return { early: begun, done: none };
+  const pane = await acquirePaneAutoAsync(input.projectDir, input.lane ?? '', input.prefer ?? '', run, input.exclude ?? [], false);
+  if (!pane.ok) return { early: pane, done: none };
+  const prompt = promptWithImages(input.prompt, begun.images);
+  const where = paneWhere(pane.paneId, run);
+  const t = Date.now();
+  const l: Launched = { id: begun.id, pane_id: pane.paneId, where, project: path.basename(input.projectDir), projectDir: input.projectDir, agent: input.agent, prompt: prompt.slice(0, 200), at: t, status: 'starting', fullPrompt: prompt, stage: 'shell', stageAt: t };
+  recent.push(l);
+  const early: StartResult = { ok: true, detail: 'starting' + (pane.split ? ' (split a new pane)' : ''), pane_id: pane.paneId, where, images: begun.images, id: begun.id };
+  const done = (async () => {
+    try {
+      const wait = deps.readyAsync ?? ((id: string) => waitForShellReadyAsync(id, run, { quietMs: pane.fresh ? ASYNC_QUIET_MS : IDLE_QUIET_MS }));
+      const ready = await wait(pane.paneId);
+      const r = typeLaunch(input, pane, () => ready, prompt, run, deps);
+      if (!r.ok) {
+        markFailed(l, r.detail, run);
+        return;
+      }
+      setStage(l, 'agent');
+      judgeLater(deps, run);
+      void watchLaunchStage(l, deps.observe ?? ((id) => observePane(id, run)), { liveByPane: deps.liveByPane });
+    } catch (e) {
+      markFailed(l, (e as Error).message, run);
+    }
+  })();
+  return { early, done };
 }

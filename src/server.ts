@@ -1806,7 +1806,7 @@ function wireMobile(): void {
     defaultProject: defaultProjectSafe,
     start: (i) => startNewThread({ prompt: i.prompt, projectDir: i.project, agent: 'claude', images: i.images }),
     personaSend: (text, project) => sendPersonaText(getPersonaDeps(), text, { project }),
-    launches: () => recentLaunches().map(launchView),
+    launches: () => recentLaunches().map((l) => launchView(l)),
     retryLaunch: async (id) => {
       const r = await retryFailedLaunch(id);
       return { status: r.status, ok: r.body.ok === true, detail: String(r.body.detail ?? '') };
@@ -1965,7 +1965,7 @@ export function createServer(): http.Server {
             const have = new Set(views.map((v) => agentSessionKey(v.agent, v.session_id)));
             indexFreshLaunches(launches, live, (agent, sid) => have.has(`${agent}:${sid}`));
           }
-          launches = launches.map(launchView) as typeof launches;
+          launches = launches.map((l) => launchView(l)) as typeof launches;
           const { pipes, chatPr } = boardPipes(views, live);
           // A live session with no chat row yet shows as a provisional row until the live indexer lands it.
           // Standing watcher chats ride separately, for the Watchers tab, never as board rows.
@@ -2603,11 +2603,20 @@ export function createServer(): http.Server {
           focus: b.focus === true,
           images,
           trust: b.trust === true,
+          early: true,
         })
           .then((r) => json(res, r.ok ? 200 : 409, r))
           .catch((e) => json(res, 500, { ok: false, detail: (e as Error).message }));
       });
       return;
+    }
+
+    // Where a launch started from the composer has got to, for the loading screen (polled every few hundred ms).
+    if (url.pathname === '/api/new-thread/stage' && req.method === 'GET') {
+      const l = launchById(url.searchParams.get('id') ?? '');
+      if (!l) return json(res, 404, { ok: false, detail: 'no such launch' });
+      const v = launchView(l);
+      return json(res, 200, { ok: true, id: l.id, status: l.status ?? 'started', stage: l.stage ?? null, text: v.stageText ?? (l.status === 'started' ? 'Almost ready' : ''), pane_id: l.pane_id, where: l.where, project: l.project, agent: l.agent, lines: l.status === 'failed' ? l.lines ?? [] : undefined });
     }
 
     // A launch that never started: Retry relaunches its prompt (images are already in

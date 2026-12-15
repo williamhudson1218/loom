@@ -627,3 +627,13 @@ describe('tag UI wiring', () => {
   });
 });
 
+
+describe('new chat loading state', () => {
+  it('the starting row names its stage, and the composer follows the launch by id', () => {
+    const html = renderDashboard([], 9999, {}, 'claude');
+    expect(html).toContain('class="sstage" data-gid=');
+    expect(html).toContain('window.loomWatchLaunch=');
+    expect(html).toContain("/api/new-thread/stage?id=");
+    expect(html).toContain("loomWatchLaunch({id:j.id");
+  });
+});
