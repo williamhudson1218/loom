@@ -5,11 +5,11 @@ import { summarizeDirty, defaultRunner, analyzerConfig, type ClaudeRunner } from
 import { getSetting } from './settingsSchema.ts';
 import { writeDashboard } from './dashboard.ts';
 import { restore } from './restore.ts';
-import { writeLayout } from './snapshot.ts';
+import { chatCount, latestArchive, readLayout, writeLayout } from './snapshot.ts';
 import { attachGhosttyTabs, readGhosttyWindows } from './ghostty.ts';
 import { attachedSessions } from './placements.ts';
 import { movePane, ungroupPane, defaultGroupDeps } from './compact.ts';
-import { DASHBOARD_PATH, SESSION_PREFIX, TOOL_DIR } from './paths.ts';
+import { DASHBOARD_PATH, LAYOUT_PATH, SESSION_PREFIX, TOOL_DIR } from './paths.ts';
 import { execFileSync } from 'node:child_process';
 import { readServerJson } from './serverjson.ts';
 import { bundleOf } from './updater.ts';
@@ -43,12 +43,31 @@ async function main() {
 
   if (cmd === 'restore') {
     const dryRun = process.argv.includes('--dry-run');
-    const attachCmd = attachCmdSetting();
     const noOpen = process.argv.includes('--no-open'); // rebuild tmux only, skip Ghostty tabs
-    const r = restore({ dryRun, prefix: SESSION_PREFIX });
+    const src = restoreSource(process.argv.slice(3));
+    if ('error' in src) {
+      console.error(src.error);
+      process.exit(1);
+    }
+    const layout = readLayout(src.file);
+    if (!layout) {
+      console.error(`[loom] no layout snapshot readable at ${src.file}`);
+      process.exit(1);
+    }
+    console.log(`[loom] restoring from ${src.file} (${layout.sessions.length} sessions, ${chatCount(layout)} chats)`);
+    // layout.json can be a post-crash capture that slipped past the hold; say
+    // so when the newest archive has more chats, rather than restoring silently short.
+    const arch = src.file === LAYOUT_PATH ? latestArchive() : null;
+    const archLayout = arch ? readLayout(arch) : null;
+    if (arch && chatCount(archLayout) > chatCount(layout)) {
+      console.log(`[loom] note: ${arch} holds ${chatCount(archLayout)} chats; restore from it with --latest-archive`);
+    }
+    const attachCmd = attachCmdSetting();
+    const r = restore({ dryRun, prefix: SESSION_PREFIX, layout });
     if (dryRun) {
       console.log(r.log.join('\n'));
       console.log(`\n[dry-run] would restore ${r.restored.length} sessions: ${r.restored.join(', ') || '(none)'}`);
+      if (r.filled.length) console.log(`[dry-run] would add chats back to: ${r.filled.join(', ')}`);
       if (r.skipped.length) console.log(`[dry-run] skipped (already running): ${r.skipped.join(', ')}`);
       if (r.attach.length && !noOpen) {
         const g = attachGhosttyTabs(r.attach, { dryRun: true, windows: readGhosttyWindows(), saved: r.windows, attached: attachedSessions(), attachCmd });
@@ -57,6 +76,7 @@ async function main() {
       }
     } else {
       console.log(`[loom] restored ${r.restored.length} session(s): ${r.restored.join(', ') || '(none)'}`);
+      if (r.filled.length) console.log(`  chats added back: ${r.filled.join(', ')}`);
       if (r.skipped.length) console.log(`  skipped (already running): ${r.skipped.join(', ')}`);
       if (r.attach.length && !noOpen) {
         const g = attachGhosttyTabs(r.attach, { attached: attachedSessions(), saved: r.windows, attachCmd });
@@ -77,7 +97,7 @@ async function main() {
 
   if (cmd === 'snapshot') {
     const l = writeLayout(Date.now());
-    console.log(l ? `[loom] snapshot saved: ${l.sessions.length} sessions` : '[loom] no tmux sessions — snapshot skipped');
+    console.log(l ? `[loom] snapshot saved: ${l.sessions.length} sessions` : '[loom] snapshot skipped: no tmux sessions, or held after a gap (see stderr)');
     return;
   }
 
@@ -122,7 +142,7 @@ async function main() {
   }
 
   if (cmd !== 'run') {
-    console.error(`unknown command: ${cmd}. Usage: chat-manager run | snapshot | restore [--dry-run] | move <pane> --to <pane> | ungroup <pane> | restart`);
+    console.error(`unknown command: ${cmd}. Usage: chat-manager run | snapshot | restore [--dry-run] [--no-open] [--from <file> | --latest-archive] | move <pane> --to <pane> | ungroup <pane> | restart`);
     process.exit(1);
   }
   const db = openDb();
@@ -133,6 +153,26 @@ async function main() {
       `summarized ${res.analyze.succeeded} (${res.analyze.heuristic} heuristic, ${res.analyze.failed} failed); ` +
       `dashboard ${res.dashboard.count} chats -> ${res.dashboard.path}`,
   );
+}
+
+/**
+ * Which layout `restore` reads: layout.json by default, `--from <file>`, or
+ * `--latest-archive` for the newest copy in layouts/ (the snapshotter archives
+ * the last layout before every gap, so after a crash that is the pre-crash one).
+ */
+export function restoreSource(args: string[], deps: { layoutPath?: string; latest?: () => string | null } = {}): { file: string } | { error: string } {
+  const at = args.indexOf('--from');
+  const wantsLatest = args.includes('--latest-archive');
+  if (at >= 0 && wantsLatest) return { error: 'restore: use --from or --latest-archive, not both' };
+  if (at >= 0) {
+    const f = args[at + 1];
+    return f && !f.startsWith('--') ? { file: f } : { error: 'usage: chat-manager restore --from <layout file>' };
+  }
+  if (wantsLatest) {
+    const f = (deps.latest ?? latestArchive)();
+    return f ? { file: f } : { error: '[loom] no archived layouts found' };
+  }
+  return { file: deps.layoutPath ?? LAYOUT_PATH };
 }
 
 /** The command line of a pid, or '' when it is gone. */

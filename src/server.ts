@@ -19,8 +19,8 @@ import { gotoPane, launchInPane, closeSession, closeSessionAsync, sendToPane } f
 import { readTranscript } from './transcript.ts';
 import { readLayout, writeLayoutAsync } from './snapshot.ts';
 import { lastTurnAtFromTail, lastTurnAtFromTailAsync } from './parser.ts';
-import { existingSessions, restore } from './restore.ts';
-import { autoRestoreGate, sessionsToRestore, type AutoRestoreEvent, type AutoRestoreMode } from './autorestore.ts';
+import { existingSessions, liveChatIds, restore, tmuxServerStartedAt } from './restore.ts';
+import { autoRestoreGate, makeSnapshotTick, sessionsToRestore, type AutoRestoreEvent, type AutoRestoreMode } from './autorestore.ts';
 import { attachGhosttyTabs } from './ghostty.ts';
 import { searchArchive, isValidProjectDir, isValidTranscriptPath, findChatFromSettings, setFindChatBin } from './findchat.ts';
 import { startPluginStateSync } from './pluginmgr.ts';
@@ -634,12 +634,12 @@ async function startRedraft(id: string): Promise<{ ok: boolean; detail: string; 
  * Rebuild any workspace (loom-*) session not already running, then open a Ghostty
  * tab attached to each newly-restored session. The menu item and auto-restore share it.
  */
-function restoreWorkspaceNow(): { ok: boolean; restored: string[]; skipped: string[]; opened: number; reused: number; detail: string } {
+function restoreWorkspaceNow(): { ok: boolean; restored: string[]; filled: string[]; skipped: string[]; opened: number; reused: number; detail: string } {
   let r;
   try {
     r = restore({ prefix: SESSION_PREFIX });
   } catch (e) {
-    return { ok: false, restored: [], skipped: [], opened: 0, reused: 0, detail: (e as Error).message };
+    return { ok: false, restored: [], filled: [], skipped: [], opened: 0, reused: 0, detail: (e as Error).message };
   }
   // Tab rehoming is Ghostty-only; for any other terminal restore just rebuilds tmux.
   const g = !r.attach.length
@@ -647,7 +647,7 @@ function restoreWorkspaceNow(): { ok: boolean; restored: string[]; skipped: stri
     : currentTerminal() === 'ghostty'
       ? attachGhosttyTabs(r.attach, { attached: attachedSessions(), saved: r.windows })
       : { ok: true, opened: 0, reused: 0, detail: 'tmux sessions rebuilt; attach to them from your terminal' };
-  return { ok: g.ok, restored: r.restored, skipped: r.skipped, opened: g.opened, reused: g.reused, detail: g.detail };
+  return { ok: g.ok, restored: r.restored, filled: r.filled, skipped: r.skipped, opened: g.opened, reused: g.reused, detail: g.detail };
 }
 
 // The last automatic restore (shown once on the page) and when it ran (the loop guard).
@@ -656,10 +656,13 @@ let lastAutoRestoreAt = 0;
 let autoRestoreHeldLogged = false;
 
 /** Restore the saved workspace on its own: at startup any saved session not running, while running only after tmux died. */
-function autoRestoreTick(mode: AutoRestoreMode): void {
+export function autoRestoreTick(mode: AutoRestoreMode): void {
   try {
     if (!withDbHandle((db) => getSetting(db, 'auto_restore'))) return;
-    const missing = sessionsToRestore(readLayout(), existingSessions(), mode, SESSION_PREFIX);
+    const missing = sessionsToRestore(readLayout(), existingSessions(), mode, SESSION_PREFIX, {
+      serverStartedAt: tmuxServerStartedAt(),
+      liveChats: liveChatIds,
+    });
     const now = Date.now();
     const gate = autoRestoreGate(missing, lastAutoRestoreAt, now);
     if (gate === 'none') {
@@ -673,8 +676,9 @@ function autoRestoreTick(mode: AutoRestoreMode): void {
     }
     lastAutoRestoreAt = now;
     const r = restoreWorkspaceNow();
-    lastAutoRestore = { at: now, ok: r.ok, restored: r.restored, detail: r.detail };
-    console.log(`[loom] auto-restore (${mode}): ${r.restored.length} session(s) ${r.restored.join(', ')}; ${r.detail}`);
+    const back = [...r.restored, ...r.filled];
+    lastAutoRestore = { at: now, ok: r.ok, restored: back, detail: r.detail };
+    console.log(`[loom] auto-restore (${mode}): ${back.length} session(s) ${back.join(', ')}; ${r.detail}`);
   } catch (e) {
     console.error('[loom] auto-restore failed:', (e as Error).message);
   }
@@ -3094,18 +3098,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`[loom] server on http://localhost:${choice.port}`);
   });
   // Capture a full tmux-layout snapshot for crash recovery while tmux is healthy.
-  const snap = guardTick(async () => {
-    // Restore before snapshotting, so a session Loom itself starts (a terminal view) is never
-    // the first thing written over the saved workspace.
-    autoRestoreTick(firstSnap ? 'startup' : 'running');
-    firstSnap = false;
-    try {
-      await writeLayoutAsync(Date.now());
-    } catch {
-      /* tmux not running */
-    }
-  });
-  let firstSnap = true;
+  const snap = guardTick(makeSnapshotTick({ autoRestore: autoRestoreTick, write: () => writeLayoutAsync(Date.now()) }));
   void snap();
   setInterval(() => void snap(), 15_000);
 

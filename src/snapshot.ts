@@ -51,6 +51,9 @@ export interface Layout {
   // When the tab bar was last read — including a read carryTabMap declined,
   // so an uninformative tab bar is not re-read every tick.
   ghostty_tabs_at?: number;
+  // When the snapshotter first declined to overwrite this layout with a
+  // post-gap capture holding far fewer chats (holdAfterGap). Unset otherwise.
+  held_since?: number;
 }
 
 export interface CaptureLayoutInput {
@@ -230,6 +233,7 @@ export interface WriteLayoutOpts {
   path?: string;
   prefix?: string;
   readWindows?: () => SavedGhosttyWindow[];
+  lastRestoreAt?: number; // tests; defaults to the mark restore leaves beside the layout
 }
 
 // The snapshotter writes every 15s, so a saved layout this much older than now
@@ -255,6 +259,73 @@ export function archiveStaleLayout(prev: Layout | null, now: number, file: strin
   return out;
 }
 
+/** How many agent chats a layout holds (agent panes with a known chat). */
+export function chatCount(layout: Layout | null): number {
+  if (!layout) return 0;
+  let n = 0;
+  for (const s of layout.sessions) for (const w of s.windows) for (const p of w.panes) if (p.kind === 'claude' && p.session_id) n++;
+  return n;
+}
+
+// Restore leaves a mark beside layout.json, so the snapshotter can tell "the
+// workspace came back short and nobody has restored yet" from "a restore ran
+// and this is what it rebuilt".
+const restoreMarkPath = (file: string): string => path.join(path.dirname(file), 'last-restore.json');
+
+export function markRestored(now: number, file: string = LAYOUT_PATH): void {
+  try {
+    fs.writeFileSync(restoreMarkPath(file), JSON.stringify({ at: now }), 'utf-8');
+  } catch {
+    /* no mark: the hold falls back to its time limit */
+  }
+}
+
+export function lastRestoreAt(file: string = LAYOUT_PATH): number {
+  try {
+    return Number(JSON.parse(fs.readFileSync(restoreMarkPath(file), 'utf-8')).at) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+// How long the snapshotter keeps declining a short post-gap capture before it
+// accepts it as the new workspace. The archive in layouts/ still holds the old one.
+export const LAYOUT_HOLD_MS = 2 * 60 * 60_000;
+
+/**
+ * Whether to keep `prev` instead of writing `next` over it. The rule: after a
+ * gap (the snapshotter stopped for SNAPSHOT_GAP_MS: a crash, a reboot, a quit),
+ * a capture holding fewer than half of the previous snapshot's chats, when the
+ * previous one held at least 3, is a workspace that has not come back yet, not
+ * one Will trimmed. Keep the old layout so `restore` still has the chats to
+ * bring back, until a restore runs (then the capture is what it rebuilt) or
+ * LAYOUT_HOLD_MS passes (then the smaller workspace is real).
+ *
+ * On 2026-12-14 the first capture after a reboot held only the orchestrator's
+ * fresh loom-managed, and it replaced a 12-session, 17-chat layout; restore,
+ * which reads only layout.json, then had nothing to do.
+ */
+export function holdAfterGap(prev: Layout | null, next: Layout, now: number, restoredAt: number): boolean {
+  if (!prev || now - prev.taken_at < SNAPSHOT_GAP_MS) return false;
+  if (restoredAt > prev.taken_at) return false;
+  if (prev.held_since && now - prev.held_since >= LAYOUT_HOLD_MS) return false;
+  const before = chatCount(prev);
+  return before >= 3 && chatCount(next) * 2 < before;
+}
+
+/** The newest archived layout (layouts/layout-<taken_at>.json beside `file`), or null. */
+export function latestArchive(file: string = LAYOUT_PATH): string | null {
+  const dir = path.join(path.dirname(file), 'layouts');
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir).filter((f) => /^layout-\d+\.json$/.test(f));
+  } catch {
+    return null;
+  }
+  names.sort((a, b) => Number(a.slice(7, -5)) - Number(b.slice(7, -5)));
+  return names.length ? path.join(dir, names[names.length - 1]) : null;
+}
+
 // Only overwrite the saved snapshot when tmux actually has sessions — never clobber
 // a good snapshot with an empty one (e.g. right after a crash before restore).
 export function writeLayout(now: number, opts: WriteLayoutOpts = {}): Layout | null {
@@ -266,12 +337,21 @@ export async function writeLayoutAsync(now: number, opts: WriteLayoutOpts = {}):
   return saveLayout(await captureLayoutAsync(now, opts.prefix ?? SESSION_PREFIX), now, opts);
 }
 
-function saveLayout(layout: Layout, now: number, opts: WriteLayoutOpts): Layout | null {
+/** Write a capture over the saved layout, unless it is empty or held (holdAfterGap). */
+export function saveLayout(layout: Layout, now: number, opts: WriteLayoutOpts): Layout | null {
   const file = opts.path ?? LAYOUT_PATH;
   if (layout.sessions.length === 0) return null;
 
   const prev = readLayout(file);
   archiveStaleLayout(prev, now, file);
+  if (prev && holdAfterGap(prev, layout, now, opts.lastRestoreAt ?? lastRestoreAt(file))) {
+    if (!prev.held_since) {
+      prev.held_since = now;
+      fs.writeFileSync(file, JSON.stringify(prev, null, 2), 'utf-8');
+      console.error(`[loom] snapshot held: ${chatCount(layout)} chat(s) running after a gap, ${chatCount(prev)} saved; keeping layout.json until a restore runs`);
+    }
+    return null;
+  }
   const stale = now - (prev?.ghostty_tabs_at ?? 0) >= GHOSTTY_TABS_TTL_MS;
   const read = stale ? (opts.readWindows ?? (() => savedWindowsFrom(readGhosttyWindows())))() : null;
   carryTabMap(layout, prev, read, now);

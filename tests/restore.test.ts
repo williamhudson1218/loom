@@ -37,7 +37,7 @@ const codexLayout: Layout = {
 
 describe('restore (dry-run)', () => {
   it('emits new-session, geometry, and per-kind launch commands', () => {
-    const r = restore({ dryRun: true, layout, existing: new Set() });
+    const r = restore({ dryRun: true, layout, liveChats: new Set(), existing: new Set() });
     const log = r.log.join('\n');
     expect(r.restored).toEqual(['taxpilot']);
     expect(log).toContain('tmux new-session -d -s taxpilot');
@@ -51,13 +51,15 @@ describe('restore (dry-run)', () => {
   });
 
   it('skips sessions that already exist', () => {
-    const r = restore({ dryRun: true, layout, existing: new Set(['taxpilot']) });
+    // Its one chat is already running, so there is nothing to add back.
+    const r = restore({ dryRun: true, layout, liveChats: new Set(['sess-1']), existing: new Set(['taxpilot']) });
     expect(r.restored).toEqual([]);
+    expect(r.filled).toEqual([]);
     expect(r.skipped).toEqual(['taxpilot']);
   });
 
   it('restores Codex panes with codex resume', () => {
-    expect(restore({ dryRun: true, layout: codexLayout, existing: new Set() }).log.join('\n')).toContain('codex resume');
+    expect(restore({ dryRun: true, layout: codexLayout, liveChats: new Set(), existing: new Set() }).log.join('\n')).toContain('codex resume');
   });
 
   it('snapshots a recorded Codex launch and restores its native session', () => {
@@ -69,12 +71,12 @@ describe('restore (dry-run)', () => {
     const snap = captureLayoutFrom({ now: 0, panes: [pane], agentPanes: new Map([['%9', 'codex']]), live });
 
     expect(snap.sessions[0].windows[0].panes[0]).toMatchObject({ agent: 'codex', session_id: 'codex-session' });
-    expect(restore({ dryRun: true, layout: snap, existing: new Set() }).log.join('\n')).toContain('codex resume');
+    expect(restore({ dryRun: true, layout: snap, liveChats: new Set(), existing: new Set() }).log.join('\n')).toContain('codex resume');
   });
 
   it('restores every session when no prefix is given', () => {
     const mixed: Layout = { taken_at: 0, sessions: [{ name: 'scratch', windows: [] }, { name: 'loom-work', windows: [] }] };
-    const r = restore({ dryRun: true, layout: mixed, existing: new Set() });
+    const r = restore({ dryRun: true, layout: mixed, liveChats: new Set(), existing: new Set() });
     expect(r.restored).toEqual(['scratch', 'loom-work']);
   });
 
@@ -88,7 +90,7 @@ describe('restore (dry-run)', () => {
     };
     const r = restore({
       dryRun: true, layout: mixed, prefix: 'loom-',
-      existing: new Set(['loom-b', 'loom-c']),
+      liveChats: new Set(), existing: new Set(['loom-b', 'loom-c']),
       attached: new Set(['loom-c']),
     });
     expect(r.restored).toEqual(['loom-a']);
@@ -101,18 +103,18 @@ describe('restore (dry-run)', () => {
       ghostty_tabs: ['loom-c', 'loom-a', 'loom-b'],
       sessions: [{ name: 'loom-a', windows: [] }, { name: 'loom-b', windows: [] }, { name: 'loom-c', windows: [] }],
     };
-    const r = restore({ dryRun: true, layout: mixed, prefix: 'loom-', existing: new Set(), attached: new Set() });
+    const r = restore({ dryRun: true, layout: mixed, prefix: 'loom-', liveChats: new Set(), existing: new Set(), attached: new Set() });
     expect(r.attach).toEqual(['loom-c', 'loom-a', 'loom-b']);
   });
 
   it('suppresses the resume-from-summary prompt on restored Claude panes', () => {
-    const log = restore({ dryRun: true, layout, existing: new Set(), attached: new Set() }).log.join('\n');
+    const log = restore({ dryRun: true, layout, liveChats: new Set(), existing: new Set(), attached: new Set() }).log.join('\n');
     expect(log).toContain('CLAUDE_CODE_RESUME_THRESHOLD_MINUTES=99999999');
   });
 
   it('restores only prefix-matched sessions when a prefix is given', () => {
     const mixed: Layout = { taken_at: 0, sessions: [{ name: 'scratch', windows: [] }, { name: 'loom-work', windows: [] }] };
-    const r = restore({ dryRun: true, layout: mixed, existing: new Set(), prefix: 'loom-' });
+    const r = restore({ dryRun: true, layout: mixed, liveChats: new Set(), existing: new Set(), prefix: 'loom-' });
     expect(r.restored).toEqual(['loom-work']);
   });
 });
@@ -127,20 +129,20 @@ describe('restore window grouping', () => {
       ghostty_windows: [{ tabs: ['loom-c'], bounds: { x: 0, y: 0, w: 10, h: 10 } }, { tabs: ['loom-a', 'loom-b'] }],
       sessions,
     };
-    const r = restore({ dryRun: true, layout: l, prefix: 'loom-', existing: new Set(), attached: new Set() });
+    const r = restore({ dryRun: true, layout: l, prefix: 'loom-', liveChats: new Set(), existing: new Set(), attached: new Set() });
     expect(r.attach).toEqual(['loom-c', 'loom-a', 'loom-b']);
     expect(r.windows).toEqual(l.ghostty_windows);
   });
 
   it('treats a legacy flat snapshot as a single window', () => {
     const l: Layout = { taken_at: 0, ghostty_tabs: ['loom-b', 'loom-a'], sessions };
-    const r = restore({ dryRun: true, layout: l, prefix: 'loom-', existing: new Set(), attached: new Set() });
+    const r = restore({ dryRun: true, layout: l, prefix: 'loom-', liveChats: new Set(), existing: new Set(), attached: new Set() });
     expect(r.windows).toEqual([{ tabs: ['loom-b', 'loom-a'] }]);
     expect(r.attach).toEqual(['loom-b', 'loom-a', 'loom-c']);
   });
 
   it('returns no windows when nothing about Ghostty was remembered', () => {
-    const r = restore({ dryRun: true, layout: { taken_at: 0, sessions }, existing: new Set(), attached: new Set() });
+    const r = restore({ dryRun: true, layout: { taken_at: 0, sessions }, liveChats: new Set(), existing: new Set(), attached: new Set() });
     expect(r.windows).toEqual([]);
   });
 });

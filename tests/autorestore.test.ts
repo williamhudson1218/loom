@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { AUTO_RESTORE_COOLDOWN_MS, autoRestoreGate, sessionsToRestore } from '../src/autorestore.ts';
+import fs from 'node:fs';
+import path from 'node:path';
+import { AUTO_RESTORE_COOLDOWN_MS, autoRestoreGate, makeSnapshotTick, sessionsToRestore } from '../src/autorestore.ts';
 import type { Layout } from '../src/snapshot.ts';
 
 const layout = (...names: string[]): Layout => ({ sessions: names.map((name) => ({ name })) }) as unknown as Layout;
@@ -30,5 +32,31 @@ describe('autoRestoreGate', () => {
     expect(autoRestoreGate(['loom-a'], 0, 1000)).toBe('go');
     expect(autoRestoreGate(['loom-a'], 1000, 1000 + AUTO_RESTORE_COOLDOWN_MS - 1)).toBe('held');
     expect(autoRestoreGate(['loom-a'], 1000, 1000 + AUTO_RESTORE_COOLDOWN_MS)).toBe('go');
+  });
+});
+
+describe('makeSnapshotTick', () => {
+  it('restores before every snapshot: startup on the first tick, running after, and a throw still snapshots', async () => {
+    const calls: string[] = [];
+    let boom = true;
+    const tick = makeSnapshotTick({
+      autoRestore: (mode) => {
+        calls.push(`restore:${mode}`);
+        if (boom) {
+          boom = false;
+          throw new Error('x');
+        }
+      },
+      write: async () => void calls.push('write'),
+    });
+    await tick();
+    await tick();
+    expect(calls).toEqual(['restore:startup', 'write', 'restore:running', 'write']);
+  });
+
+  it('is what Loom.app runs, not just the standalone server (the app never auto-restored before)', () => {
+    const main = fs.readFileSync(path.join(__dirname, '..', 'app', 'main.ts'), 'utf-8');
+    expect(main).toMatch(/makeSnapshotTick\(\{\s*autoRestore:\s*autoRestoreTick/);
+    expect(main).toMatch(/void layoutTick\(\);/);
   });
 });

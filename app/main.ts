@@ -8,7 +8,8 @@ import { pickLog } from '../src/picklog.ts';
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createServer, startGhTicks, loomWriteHeaders } from '../src/server.ts';
+import { autoRestoreTick, createServer, startGhTicks, loomWriteHeaders } from '../src/server.ts';
+import { makeSnapshotTick } from '../src/autorestore.ts';
 import { openUrl, realDeps as realOpenDeps } from '../src/openurl.ts';
 import { serverPort } from '../src/serverport.ts';
 import { startListening, startFailure } from '../src/serverstart.ts';
@@ -545,6 +546,7 @@ function doRestore(): void {
         : { ok: true, detail: 'tmux sessions rebuilt; attach to them from your terminal' };
     const detail =
       `Recreated ${r.restored.length} session(s)${r.restored.length ? ': ' + r.restored.join(', ') : ''}\n` +
+      (r.filled.length ? `Chats added back: ${r.filled.join(', ')}\n` : '') +
       (r.skipped.length ? `Already running: ${r.skipped.join(', ')}\n` : '') +
       `\nTabs: ${g.detail}`;
     dialog.showMessageBox({ type: 'info', title: 'Loom', message: 'Workspace restore', detail });
@@ -1237,14 +1239,15 @@ app.whenReady().then(() => {
   setInterval(() => void runOnce(), 10 * 60 * 1000);
   noteTmuxState(Date.now(), 'loom-start');
   const watchTmux = makeTmuxWatcher();
+  // Restore-then-snapshot (src/autorestore.ts makeSnapshotTick): the automatic
+  // restore rides this tick, and runs once right away so a reboot is handled
+  // before the orchestrator or anything else starts sessions of its own.
+  const snapshotTick = makeSnapshotTick({ autoRestore: autoRestoreTick, write: () => writeLayoutAsync(Date.now()) });
   const layoutTick = guardTick(async () => {
     watchTmux(Date.now(), 'tmux-server-changed');
-    try {
-      await writeLayoutAsync(Date.now());
-    } catch {
-      /* tmux down */
-    }
+    await snapshotTick();
   });
+  void layoutTick();
   setInterval(() => void layoutTick(), 15 * 1000);
   // Name new workspace panes on the fast tick, so a pane opened a moment ago is
   // addressable by name within seconds; once at startup for whatever is open.
