@@ -477,6 +477,14 @@ a.where.lnk { color: var(--text); text-decoration: underline; text-decoration-co
 .ogc { flex: none; font-size: 18px; color: var(--muted); }
 .kindico { flex: none; display: inline-flex; color: var(--muted); }
 .kindico.big { margin-top: 2px; }
+.itrow { display: flex; align-items: center; gap: 10px; padding: 11px 14px; }
+.itrow + .itrow { border-top: 1px solid var(--border); }
+.itmain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ittitle { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.itwhy { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.itacts { flex: none; display: flex; gap: 6px; }
+.itbtn { padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--text2); font-size: 13px; font-weight: 600; text-decoration: none; }
+.itbtn.q { color: var(--muted); }
 .hlist .hrow + .hrow { border-top: 1px solid var(--border); }
 .hrow { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; }
 .hbody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }

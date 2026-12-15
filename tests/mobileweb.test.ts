@@ -103,6 +103,11 @@ describe('index html under the CSP', () => {
 });
 
 describe('phone shell', () => {
+  it('has an Action items screen beside the Outbox that reads and resolves rail items', () => {
+    expect(APP_JS).toContain('items: itemsScreen');
+    expect(APP_JS).toContain("/m/api/items/resolve");
+    expect(APP_JS).toContain('Needs you');
+  });
   it('has four tabs, no header rows, and New chat only in the floating pill', () => {
     expect(APP_JS).toContain("[['chat', 'Chat'], ['outbox', 'Outbox'], ['launch', 'Launch'], ['settings', 'Settings']]");
     expect(APP_JS).not.toContain("class: 'hdr'");

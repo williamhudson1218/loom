@@ -477,6 +477,7 @@ function parseHash() {
   var x = (location.hash || '').replace(/^#/, '');
   if (x.indexOf('s=') === 0) { try { return { screen: 'detail', key: decodeURIComponent(x.slice(2)) }; } catch (e) {} }
   if (x === 'outbox') return { screen: 'outbox' };
+  if (x === 'items') return { screen: 'items' };
   // An old #outbox?s=<key> link (the chat's drafts used to be their own screen) opens the chat.
   if (x.indexOf('outbox?s=') === 0) { try { return { screen: 'detail', key: decodeURIComponent(x.slice(9)) }; } catch (e) {} }
   if (x === 'launch') return { screen: 'launch' };
@@ -497,7 +498,7 @@ function route() {
   screenEl.style.removeProperty('--dtop');
   topEl = h('div', { class: 'ftop' });
   screenEl.appendChild(topEl);
-  setActiveTab(r.screen === 'detail' || r.screen === 'chat' || r.screen === 'new' ? 'chat' : r.screen);
+  setActiveTab(r.screen === 'detail' || r.screen === 'chat' || r.screen === 'new' ? 'chat' : r.screen === 'items' ? 'outbox' : r.screen);
   if (r.screen === 'detail' && r.key.indexOf('archive:') !== 0) ls(LAST_CHAT, r.key);
   curScreen = SCREENS[r.screen](r) || {};
   fitTop();
@@ -2062,7 +2063,7 @@ function outboxScreen() {
   var seg = h('div', { class: 'seg obseg', role: 'tablist' });
   var line = h('p', { class: 'oline', text: '' });
   var list = h('div', { class: 'list', style: 'gap:12px;padding-top:0' });
-  var scroller = h('div', { class: 'scroll padtop' }, h('div', { class: 'list', style: 'padding-bottom:0' }, seg), list);
+  var scroller = h('div', { class: 'scroll padtop' }, h('div', { class: 'list', style: 'padding-bottom:0' }, obNav('outbox'), seg), list);
   screenEl.appendChild(h('div', { class: 'scr' }, scroller));
   var alive = true, loaded = {}, closed = { sent: [], discarded: [] };
   var kit = draftKit({ render: render, reload: loadOutbox });
@@ -2121,6 +2122,54 @@ function outboxScreen() {
   render();
   var p = poll(loadOutbox, 5000);
   return { stop: function () { alive = false; p.stop(); kit.stop(); } };
+}
+
+// ---- orchestrator items: the rail's open items beside the Outbox, from /m/api/items ----------
+function obNav(on) {
+  return h('div', { class: 'seg obseg', role: 'tablist' }, [['outbox', 'Drafts'], ['items', 'Action items']].map(function (x) {
+    return h('button', { role: 'tab', text: x[1], 'aria-pressed': on === x[0] ? 'true' : 'false', on: { click: function () { if (on !== x[0]) location.hash = '#' + x[0]; } } });
+  }));
+}
+var ITEM_GROUPS = [['needs_you', 'Needs you'], ['blocked', 'Blocked'], ['moving', 'Moving'], ['done', 'Done today']];
+function itemsScreen() {
+  setFloat({ label: 'Action items' });
+  var list = h('div', { class: 'list', style: 'gap:12px;padding-top:0' });
+  var scroller = h('div', { class: 'scroll padtop' }, h('div', { class: 'list', style: 'padding-bottom:0' }, obNav('items')), list);
+  screenEl.appendChild(h('div', { class: 'scr' }, scroller));
+  var alive = true, data = null;
+  function itemRow(it, group) {
+    var sub = group === 'blocked' && it.who ? 'on ' + it.who : group === 'moving' && it.who ? it.who : '';
+    var why = [sub, it.why].filter(Boolean).join(' · ');
+    var main = h('div', { class: 'itmain' }, h('span', { class: 'ittitle', text: it.title }), why ? h('span', { class: 'itwhy', text: why }) : null);
+    var j = it.jump;
+    var acts = h('div', { class: 'itacts' });
+    if (j && j.type === 'chat') acts.appendChild(h('button', { class: 'itbtn', text: 'Chat', on: { click: function () { location.hash = '#s=' + encodeURIComponent(j.key); } } }));
+    else if (j && j.type === 'link') acts.appendChild(h('a', { class: 'itbtn', href: j.url, target: '_blank', rel: 'noopener noreferrer', text: j.label }));
+    if (group !== 'done') acts.appendChild(h('button', { class: 'itbtn q', text: 'Resolve', on: { click: function (e) {
+      var b = e.currentTarget; b.disabled = true;
+      api('/m/api/items/resolve', { body: { id: it.id } }).then(function (x) { if (!x.ok) { b.disabled = false; toast('Could not resolve that'); } load(); });
+    } } }));
+    return h('div', { class: 'itrow' }, main, acts);
+  }
+  function render() {
+    if (!alive || !data) return;
+    var keep = scroller.scrollTop;
+    clear(list);
+    var any = false;
+    ITEM_GROUPS.forEach(function (g) {
+      var rows = data[g[0]] || [];
+      if (!rows.length) return;
+      any = true;
+      list.appendChild(h('section', { class: 'ogrp' }, h('div', { class: 'ogh' }, h('span', { class: 'ogt', text: g[1] + ' · ' + rows.length })), h('div', { class: 'card hlist' }, rows.map(function (it) { return itemRow(it, g[0]); }))));
+    });
+    if (!any) list.appendChild(h('div', { class: 'empty', text: 'Nothing on the orchestrator’s rail.' }));
+    scroller.scrollTop = keep;
+  }
+  function load() {
+    return api('/m/api/items').then(function (x) { if (!x.ok || !alive) return; data = x.json; render(); });
+  }
+  var p = poll(load, 5000);
+  return { stop: function () { alive = false; p.stop(); } };
 }
 
 // ---- push ------------------------------------------------------------------------
@@ -2617,7 +2666,7 @@ function searchScreen() {
 }
 
 // ---- boot ------------------------------------------------------------------------
-var SCREENS = { chat: chatHomeScreen, new: newChatScreen, search: searchScreen, detail: detailScreen, outbox: outboxScreen, launch: launchScreen, settings: settingsScreen };
+var SCREENS = { chat: chatHomeScreen, new: newChatScreen, search: searchScreen, detail: detailScreen, outbox: outboxScreen, items: itemsScreen, launch: launchScreen, settings: settingsScreen };
 function startApp() {
   buildShell();
   stopPollsOnly();

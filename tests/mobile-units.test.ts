@@ -575,3 +575,23 @@ describe('draftUrl', () => {
     expect(draftUrl({ ...base, channel: '', thread_url: 'javascript:alert(1)' })).toBeUndefined();
   });
 });
+
+describe('the phone Action items view', () => {
+  const mk = (o: Partial<import('../src/orchestrator.ts').OrchItem>) => ({ id: 1, kind: 'needs_you', ref_type: '', ref_id: '', title: 't', why: '', who: '', opened_at: 1, updated_at: 1, resolved_at: 0, resolved_why: '', ...o }) as import('../src/orchestrator.ts').OrchItem;
+  it('groups open items by kind, puts resolved ones in done, and resolves jump targets', async () => {
+    const { itemsPayload } = await import('../src/mobile/api.ts');
+    const chat = { agent: 'claude', session_id: 'abc' } as never;
+    const p = itemsPayload([
+      mk({ id: 1, kind: 'needs_you', ref_type: 'chat', ref_id: 'claude:abc' }),
+      mk({ id: 2, kind: 'blocked', who: 'Heather', ref_type: 'pr', ref_id: 'https://github.com/o/r/pull/1' }),
+      mk({ id: 3, kind: 'moving', ref_type: 'chat', ref_id: 'gone' }),
+      mk({ id: 4, kind: 'needs_you', resolved_at: 5, updated_at: 5 }),
+      mk({ id: 5, kind: 'done', resolved_at: 9, updated_at: 9 }),
+      mk({ id: 6, kind: 'blocked', ref_type: 'slack', ref_id: 'javascript:x' }),
+    ], [chat]);
+    expect(p.needs_you.map((r) => [r.id, r.jump])).toEqual([[1, { type: 'chat', key: 'claude:abc' }]]);
+    expect(p.blocked.map((r) => [r.id, r.jump?.type ?? null])).toEqual([[2, 'link'], [6, null]]);
+    expect(p.moving.map((r) => [r.id, r.jump])).toEqual([[3, null]]);
+    expect(p.done.map((r) => r.id)).toEqual([5, 4]);
+  });
+});

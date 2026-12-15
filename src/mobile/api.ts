@@ -22,6 +22,7 @@ import { paneLiveStatus } from './livestatus.ts';
 import type Database from 'better-sqlite3';
 import { openDb as realOpenDb } from '../db.ts';
 import { listTestLinks } from '../testlinks.ts';
+import { listItems, resolveItem, startOfDay, type OrchItem } from '../orchestrator.ts';
 import { suggestReplies } from './suggest.ts';
 import { launchCount, launchRepo, launchSessions, type LaunchRepo, type LaunchStart } from './launchview.ts';
 import { newChallenge, passkeyOf, registerPasskey, rpIdOf, verifyAssertion } from './passkey.ts';
@@ -1360,6 +1361,52 @@ async function interrupt(ctx: RouteCtx): Promise<void> {
   }
 }
 
+
+/* ------------------------------------------------------------------ orchestrator items */
+
+export interface ItemRow {
+  id: number;
+  kind: OrchItem['kind'];
+  title: string;
+  why: string;
+  who: string;
+  /** What the row jumps to: a chat on the board (key), a link (url), or nothing. */
+  jump: { type: 'chat'; key: string } | { type: 'link'; url: string; label: string } | null;
+  updated_at: number;
+}
+
+/** The orchestrator's rail as the phone lists it: open needs_you, blocked and moving, then what closed today. */
+export function itemsPayload(items: OrchItem[], chats: MobileChat[]) {
+  const jumpOf = (i: OrchItem): ItemRow['jump'] => {
+    if (!i.ref_id) return null;
+    if (i.ref_type === 'chat') {
+      const c = chats.find((x) => sessionKey(x) === i.ref_id || x.session_id === i.ref_id);
+      return c ? { type: 'chat', key: sessionKey(c) } : null;
+    }
+    if ((i.ref_type === 'pr' || i.ref_type === 'slack') && /^https:\/\//.test(i.ref_id)) return { type: 'link', url: i.ref_id, label: i.ref_type === 'pr' ? 'PR' : 'Slack' };
+    return null;
+  };
+  const row = (i: OrchItem): ItemRow => ({ id: i.id, kind: i.kind, title: i.title, why: i.why, who: i.who, jump: jumpOf(i), updated_at: i.updated_at });
+  const open = items.filter((i) => !i.resolved_at && i.kind !== 'done');
+  const by = (k: OrchItem['kind']) => open.filter((i) => i.kind === k).map(row);
+  const done = items.filter((i) => i.resolved_at || i.kind === 'done').sort((a, b) => b.updated_at - a.updated_at).map(row);
+  return { needs_you: by('needs_you'), blocked: by('blocked'), moving: by('moving'), done };
+}
+
+async function getItems(ctx: RouteCtx): Promise<void> {
+  me(ctx);
+  const items = deps.withDb((db) => listItems(db, startOfDay(Date.now())));
+  ctx.json(200, { ok: true, ...itemsPayload(items, lookupChats()) });
+}
+
+async function resolveItemRoute(ctx: RouteCtx): Promise<void> {
+  me(ctx);
+  const id = Number((await ctx.body())?.id);
+  if (!Number.isInteger(id)) return ctx.json(400, { ok: false, detail: 'id is required' });
+  const item = deps.withDb((db) => resolveItem(db, id, Date.now()));
+  ctx.json(item ? 200 : 404, item ? { ok: true } : { ok: false, detail: 'no open item' });
+}
+
 /** `?session=<agent>:<session id>` narrows the outbox to one chat's drafts. */
 export const SESSION_KEY_RE = /^[a-z][a-z0-9-]{0,31}:[A-Za-z0-9._-]{1,128}$/;
 
@@ -1510,6 +1557,8 @@ export const MOBILE_ROUTES: RouteDef[] = [
   dv('POST', '/m/api/new/retry', (ctx) => launchAction(ctx, true)),
   dv('POST', '/m/api/new/dismiss', (ctx) => launchAction(ctx, false)),
   dv('GET', '/m/api/outbox', getOutbox),
+  dv('GET', '/m/api/items', getItems),
+  dv('POST', '/m/api/items/resolve', resolveItemRoute),
   dv('POST', '/m/api/outbox/send', outboxSend),
   dv('POST', '/m/api/outbox/discard', outboxDiscard),
   dv('POST', '/m/api/outbox/redraft', outboxRedraft),
