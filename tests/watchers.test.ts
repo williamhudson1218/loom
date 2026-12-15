@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { applySchema } from '../src/schema.ts';
+import { standingRefs } from '../src/standingchats.ts';
 import { LEGACY_LAUNCH_SETTINGS, SAFE_LAUNCH_SETTINGS } from '../src/launch.ts';
 import type { LanePane, WorldState } from '../src/compact.ts';
 import type { SlackMessage } from '../src/slack.ts';
@@ -1063,6 +1064,18 @@ describe('standing chat', () => {
     expect([label, agent, sid, opts]).toEqual(['Findings', 'claude', 'sid-old', { bare: true }]);
     expect(text).toBe(`/pm-skill ${events()[0].brief_path}`);
     expect(events().map((e) => e.result)).toEqual(['sent', 'sent', 'sent']);
+    expect(db.prepare(`SELECT DISTINCT session_id FROM watcher_events`).all()).toEqual([{ session_id: 'sid-old' }]);
+  });
+  it('a chat that took batches stays the watcher\'s after a replacement', async () => {
+    const w = add(db, draft());
+    setStandingSid(db, w.id, 'sid-old');
+    await tickWatchers(db, mk([f('k1', 'ITEM-1')]), newEngineState());
+    const dead = mk([f('k2', 'ITEM-2')], { now: () => NOW + WORK_POLL_MS, relay: () => ({ status: 'failed', detail: 'that chat is not running; it has no pane to type into' }) });
+    await tickWatchers(db, dead, newEngineState());
+    expect(getWatcher(db, w.id)!.standing_sid).toBe('sid-new');
+    const refs = standingRefs(db);
+    expect(refs.get('sid-old')).toMatchObject({ watcher_id: w.id, current: false });
+    expect(refs.get('sid-new')).toMatchObject({ watcher_id: w.id, current: true });
   });
   it('a queued relay counts as delivered', async () => {
     const w = add(db, draft());

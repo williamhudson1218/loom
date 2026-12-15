@@ -32,6 +32,33 @@ print(sid, "codex" if codex else "claude")' 2>/dev/null)"
 [ -z "$SID" ] && exit 0
 [ -z "$AGENT" ] && AGENT=claude
 
+# Only the pane's own agent may claim the pane. A Claude or Codex process started from
+# inside another chat (a headless `claude -p` run by a tool or hook) inherits $TMUX_PANE,
+# and its placement would be the newest for the pane, so the chat that really lives there
+# would read as not running until its next prompt (a standing watcher chat was replaced
+# that way). Walk up from this hook to the pane's process: more than one agent on the
+# way means this session is nested; never reaching the pane means $TMUX_PANE was
+# inherited by something that is not in the pane. Either way, record nothing. When the
+# pane's pid cannot be read, record as before.
+PANE_PID=$(tmux display-message -p -t "$TMUX_PANE" '#{pane_pid}' 2>/dev/null)
+if [ -n "$PANE_PID" ]; then
+  AGENTS=0
+  UNDER=0
+  P=$PPID
+  HOPS=0
+  while [ -n "$P" ] && [ "$P" -gt 1 ] 2>/dev/null && [ "$HOPS" -lt 40 ]; do
+    if [ "$P" = "$PANE_PID" ]; then UNDER=1; break; fi
+    COMM=$(ps -o comm= -p "$P" 2>/dev/null)
+    case "${COMM##*/}" in
+      claude | claude.exe | codex | [0-9]*.[0-9]*.[0-9]*) AGENTS=$((AGENTS + 1)) ;;
+    esac
+    P=$(ps -o ppid= -p "$P" 2>/dev/null | tr -d ' ')
+    HOPS=$((HOPS + 1))
+  done
+  [ "$UNDER" = 0 ] && exit 0
+  [ "$AGENTS" -gt 1 ] && exit 0
+fi
+
 INFO=$(tmux display-message -p -t "$TMUX_PANE" \
   '#{session_name}	#{window_index}	#{pane_index}	#{pane_current_path}' 2>/dev/null)
 IFS=$'\t' read -r TS WI PI CWD <<< "$INFO"

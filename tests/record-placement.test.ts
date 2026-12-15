@@ -58,6 +58,51 @@ describe('record-placement hook', () => {
     expect(placements.get('codex:no-transcript')?.agent).toBe('codex');
   });
 
+  // A fake tmux on PATH answers the hook's pane_pid lookup; the hook walks up from itself to it.
+  function withPanePid(panePid: number | string): { dir: string; env: Record<string, string> } {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-hook-bin-'));
+    fs.writeFileSync(path.join(dir, 'tmux'), `#!/bin/sh\ncase "$*" in *pane_pid*) echo ${panePid} ;; *) printf 'loom-tp-1\\t1\\t0\\t/x\\n' ;; esac\n`, { mode: 0o755 });
+    return { dir, env: { PATH: `${dir}:${process.env.PATH}` } };
+  }
+  const claudePayload = { session_id: 'nest-me', transcript_path: '/Users/x/.claude/projects/-x/nest-me.jsonl', cwd: '/x', hook_event_name: 'SessionStart' };
+
+  it('records the pane its own agent runs in', () => {
+    const { env } = withPanePid(process.pid);
+    expect(runHook(claudePayload, env).get('claude:nest-me')?.pane_id).toBe('%42');
+  });
+
+  it('writes nothing for a process that inherited $TMUX_PANE but does not run in that pane', () => {
+    const { env } = withPanePid(999_999_999);
+    expect(runHook(claudePayload, env).size).toBe(0);
+  });
+
+  // Run the hook under `depth` processes named claude (a symlink to sh), as a chat's hooks run.
+  function runUnderAgents(depth: number): ReturnType<typeof readPlacements> {
+    const { dir, env } = withPanePid(process.pid);
+    const claude = path.join(dir, 'claude');
+    fs.symlinkSync('/bin/sh', claude);
+    const loomHome = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-hook-'));
+    const payload = path.join(loomHome, 'payload.json');
+    fs.writeFileSync(payload, JSON.stringify(claudePayload));
+    // `; true` keeps each sh alive as a parent instead of exec'ing its last command.
+    let cmd = `"${HOOK}" < "${payload}"; true`;
+    for (let i = 1; i < depth; i++) cmd = `"${claude}" -c '${cmd.replace(/'/g, `'\\''`)}'; true`;
+    execFileSync(claude, ['-c', cmd], {
+      env: { ...process.env, ...env, LOOM_HOME: loomHome, TMUX: `${path.join(loomHome, 'no-such-tmux-server')},1,0`, TMUX_PANE: '%42' },
+      encoding: 'utf-8',
+    });
+    return readPlacements(path.join(loomHome, 'placements.jsonl'));
+  }
+
+  it('records a chat whose hook runs under the pane\'s one agent', () => {
+    expect(runUnderAgents(1).get('claude:nest-me')?.pane_id).toBe('%42');
+  });
+
+  it('writes nothing for an agent started from inside the pane\'s agent', () => {
+    // The outer chat and a nested `claude -p` both sit between the hook and the pane.
+    expect(runUnderAgents(2).size).toBe(0);
+  });
+
   it('writes nothing outside tmux, where there is no pane to record', () => {
     const loomHome = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-hook-'));
     const env: NodeJS.ProcessEnv = { ...process.env, LOOM_HOME: loomHome };

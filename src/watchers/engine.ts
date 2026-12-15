@@ -422,7 +422,10 @@ async function drainStanding(db: Database.Database, w: Watcher, deps: EngineDeps
     if (!writeBatch()) return { started: 0, waiting: queued.length };
     const out = deps.relay(w.label, 'claude', w.standing_sid, renderPrompt(p, 'brief_template', all, true), { bare: !!c.inv });
     if (out.status === 'sent' || out.status === 'queued') {
-      markAll({ decision: 'fired', result: 'sent', brief_path: batchPath, acted_at: now, detail: out.detail });
+      // The chat's id goes on the event too: a standing chat is recognized by its watcher's
+      // current standing_sid OR an event that names it, so once a replacement takes over,
+      // this chat stays off the Board instead of surfacing as an ordinary chat.
+      markAll({ decision: 'fired', result: 'sent', brief_path: batchPath, acted_at: now, session_id: w.standing_sid, detail: out.detail });
       return { started: 0, waiting: 0 };
     }
     if (w.standing_sid_at > 0 && now - w.standing_sid_at < STANDING_GRACE_MS) {
