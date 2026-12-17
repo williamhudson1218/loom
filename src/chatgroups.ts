@@ -139,15 +139,21 @@ export function reorderGroups(db: Database.Database, ids: unknown): GroupResult 
   return { ok: true };
 }
 
-/** Move a chat into a group, or out of every group with groupId null. */
-export function setChatGroup(db: Database.Database, agent: Agent, sessionId: string, groupId: unknown): GroupResult<{ group: { id: number; name: string } | null }> {
+/**
+ * Move a chat into a group, or out of every group with groupId null. A chat started a moment ago
+ * is live but not indexed yet: `allowUnindexed` files it anyway (membership is keyed by id alone,
+ * and the sidebar shows it in the group once it appears). The phone leaves it off, so its pending
+ * move retries until the index catches up.
+ */
+export function setChatGroup(db: Database.Database, agent: Agent, sessionId: string, groupId: unknown, opts: { allowUnindexed?: boolean } = {}): GroupResult<{ group: { id: number; name: string } | null }> {
   if (groupId === null || groupId === undefined) {
     db.prepare(`DELETE FROM chat_group_members WHERE agent = ? AND session_id = ?`).run(agent, sessionId);
     return { ok: true, group: null };
   }
   const g = db.prepare(`SELECT id, name FROM chat_groups WHERE id = ?`).get(Number(groupId)) as { id: number; name: string } | undefined;
   if (!g) return bad('unknown group', 404);
-  if (!db.prepare(`SELECT 1 FROM chats WHERE agent = ? AND session_id = ?`).get(agent, sessionId)) return bad('unknown session', 404);
+  if (!sessionId) return bad('unknown session', 404);
+  if (!opts.allowUnindexed && !db.prepare(`SELECT 1 FROM chats WHERE agent = ? AND session_id = ?`).get(agent, sessionId)) return bad('unknown session', 404);
   db.prepare(
     `INSERT INTO chat_group_members (agent, session_id, group_id) VALUES (?, ?, ?)
      ON CONFLICT(agent, session_id) DO UPDATE SET group_id = excluded.group_id`,

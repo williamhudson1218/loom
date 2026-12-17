@@ -39,6 +39,8 @@ describe('chat groups data layer', () => {
     expect(chatGroupMap(db).get(`${agent}:${sid}`)).toMatchObject({ name: 'B' });
     expect(setChatGroup(db, agent, sid, 999)).toMatchObject({ ok: false, code: 404 });
     expect(setChatGroup(db, agent, 'nope', a.group.id)).toMatchObject({ ok: false, code: 404 });
+    expect(setChatGroup(db, agent, 'fresh', a.group.id, { allowUnindexed: true })).toMatchObject({ ok: true });
+    expect(setChatGroup(db, agent, 'fresh', null)).toMatchObject({ ok: true, group: null });
     expect(setChatGroup(db, agent, sid, null)).toMatchObject({ ok: true, group: null });
     expect(chatGroupMap(db).size).toBe(0);
     db.close();

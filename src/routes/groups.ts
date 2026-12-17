@@ -36,7 +36,7 @@ async function postCreate(ctx: RouteCtx): Promise<void> {
     const made = createGroup(db, b.name);
     if (!made.ok) return reply(ctx, db, made);
     if (typeof b.session === 'string' && isAgent(b.agent)) {
-      const m = setChatGroup(db, b.agent, b.session, made.group.id);
+      const m = setChatGroup(db, b.agent, b.session, made.group.id, { allowUnindexed: true });
       if (!m.ok) return reply(ctx, db, m);
     }
     reply(ctx, db, made);
@@ -68,7 +68,7 @@ async function postSet(ctx: RouteCtx): Promise<void> {
   if (typeof b.session !== 'string' || !isAgent(b.agent)) return ctx.json(400, { ok: false, detail: 'session and a valid agent are required' });
   const agent = b.agent;
   const session = b.session;
-  withDb((db) => reply(ctx, db, setChatGroup(db, agent, session, b.group_id)));
+  withDb((db) => reply(ctx, db, setChatGroup(db, agent, session, b.group_id, { allowUnindexed: true })));
 }
 
 function getList(ctx: RouteCtx): void {
