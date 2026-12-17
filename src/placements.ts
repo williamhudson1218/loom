@@ -411,6 +411,9 @@ export function liveSessionsFrom(
   agentPanes: Map<string, Agent>,
   placements: ReadonlyMap<string, Placement>,
   titleToSession?: Map<string, string>,
+  // Unix seconds the tmux server started. Pane ids restart with each server, so a placement
+  // older than this names a pane that now belongs to someone else and must not join.
+  serverStart?: number,
 ): Map<string, LiveInfo> {
   const byId = new Map(panes.map((p) => [p.pane_id, p]));
   const live = new Map<string, LiveInfo>();
@@ -439,6 +442,7 @@ export function liveSessionsFrom(
     const pane = byId.get(pl.pane_id);
     const agent = pane && agentPanes.get(pane.pane_id);
     if (!pane || !agent || claimedPanes.has(pane.pane_id)) continue;
+    if (serverStart && pl.ts < serverStart) continue;
     if (pl.agent === null || pl.agent === agent) set(pl.session_id, pane, agent);
   }
 
@@ -461,11 +465,25 @@ export function liveSessionsFrom(
   return live;
 }
 
+let serverStartMemo: { at: number; v: number } | null = null;
+/** Unix seconds the tmux server started (0 when unknown). It only changes on a restart, so one minute of reuse. */
+export function tmuxServerStart(): number {
+  if (serverStartMemo && !process.env.VITEST && Date.now() - serverStartMemo.at < 60_000) return serverStartMemo.v;
+  let v = 0;
+  try {
+    v = Number(tmux(['display-message', '-p', '#{start_time}']).trim()) || 0;
+  } catch {
+    /* tmux down: no cutoff */
+  }
+  serverStartMemo = { at: Date.now(), v };
+  return v;
+}
+
 export function liveSessions(opts?: {
   titleToSession?: Map<string, string>;
 }): Map<string, LiveInfo> {
   const panes = listTmuxPanes();
-  return liveSessionsFrom(panes, agentPaneIds(panes), readPlacements(), opts?.titleToSession);
+  return liveSessionsFrom(panes, agentPaneIds(panes), readPlacements(), opts?.titleToSession, tmuxServerStart());
 }
 
 /** liveSessions with list-panes and ps off the main thread, for polling paths. */
@@ -473,5 +491,5 @@ export async function liveSessionsAsync(opts?: {
   titleToSession?: Map<string, string>;
 }): Promise<Map<string, LiveInfo>> {
   const panes = await listTmuxPanesAsync();
-  return liveSessionsFrom(panes, await agentPaneIdsAsync(panes), readPlacements(), opts?.titleToSession);
+  return liveSessionsFrom(panes, await agentPaneIdsAsync(panes), readPlacements(), opts?.titleToSession, tmuxServerStart());
 }

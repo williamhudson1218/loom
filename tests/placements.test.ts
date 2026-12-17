@@ -150,6 +150,22 @@ describe('liveSessionsFrom', () => {
     expect(live.has(agentSessionKey('claude', '019f9db7-6176'))).toBe(false);
   });
 
+  // Pane ids restart from %0 with every tmux server, so a row written before the server started
+  // names a pane that is now someone else's. Joining it paired a dead chat with a different
+  // chat's pane (the old chat's group move, name and live state then landed on the wrong row).
+  it('ignores a placement written before the tmux server started', () => {
+    const panes: TmuxPane[] = [
+      { pane_id: '%1350', tmux_session: 'loom-other', window_index: '1', pane_index: '0', pane_pid: '9', command: 'claude', cwd: '/spike', left: 0, top: 0, title: '' },
+    ];
+    const placements = new Map([
+      [agentSessionKey('claude', 'old-chat'), { agent: 'claude' as const, session_id: 'old-chat', pane_id: '%1350', tmux_session: 'loom-view-x', window_index: '15', pane_index: '0', cwd: '/old', ts: 1000 }],
+    ]);
+    const agentPanes = new Map([['%1350', 'claude' as const]]);
+
+    expect(liveSessionsFrom(panes, agentPanes, placements, undefined, 2000).size).toBe(0);
+    expect(liveSessionsFrom(panes, agentPanes, placements, undefined, 500).get(agentSessionKey('claude', 'old-chat'))?.pane_id).toBe('%1350');
+  });
+
   it('leaves a pane unclaimed when its newest row belongs to the other agent', () => {
     const panes: TmuxPane[] = [
       { pane_id: '%3', tmux_session: 'loom-a', window_index: '0', pane_index: '0', pane_pid: '3', command: 'codex', cwd: '/a', left: 0, top: 0, title: '' },
