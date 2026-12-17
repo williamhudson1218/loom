@@ -477,6 +477,17 @@ export interface PersonaSummary {
   area: string;
   avatar_svg: string;
   state: PersonaState;
+  /** Newest activity across the agent's chats (ms); 0 when it has none. */
+  last_active_at: number;
+}
+
+/** Agents that need you come first, then the most recently active; ties keep their stored order. */
+export function shelfOrder<T extends { state: PersonaState; last_active_at: number }>(list: T[]): T[] {
+  const rank = (s: PersonaState) => (s === 'your_turn' ? 0 : 1);
+  return list
+    .map((p, i) => ({ p, i }))
+    .sort((a, b) => rank(a.p.state) - rank(b.p.state) || b.p.last_active_at - a.p.last_active_at || a.i - b.i)
+    .map((x) => x.p);
 }
 
 /** The board payload's `personas`, `persona_chats` and the shelf, in one pass. */
@@ -488,12 +499,12 @@ export function boardPersonas(db: Database.Database, views: ChatLite[], live: Re
   const map: ReturnType<typeof boardPersonas>['persona_chats'] = {};
   for (const p of listPersonas(db)) {
     const chats = personaChats(db, p.id, views, live);
-    personas.push({ id: p.id, handle: p.handle, name: p.name, area: p.area, avatar_svg: renderAvatarSvg(p.avatar), state: stateOf(chats) });
+    personas.push({ id: p.id, handle: p.handle, name: p.name, area: p.area, avatar_svg: renderAvatarSvg(p.avatar), state: stateOf(chats), last_active_at: chats.reduce((m, c) => Math.max(m, c.last_active_at), 0) });
   }
   for (const c of db.prepare(`SELECT * FROM persona_chats`).all() as PersonaChat[]) {
     map[key(c.agent, c.session_id)] = { persona_id: c.persona_id, origin: c.origin, from_session_id: c.from_session_id, decision: decisionForChat(db, c.session_id) };
   }
-  return { personas, persona_chats: map };
+  return { personas: shelfOrder(personas), persona_chats: map };
 }
 
 export interface PersonaTag {

@@ -85,6 +85,15 @@ export const JUMP_CSS = `
   .jumpbtn .jl { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .kbd { flex:none; font:11px/1 -apple-system,Segoe UI,Roboto,sans-serif; color:#8b93a7; border:1px solid #2b3040; border-radius:5px; padding:3px 6px; background:#141826; }
   @media (max-width:1100px) { .jumpbtn { width:32px; padding:0; justify-content:center; } .jumpbtn .jl, .jumpbtn .kbd { display:none; } }
+  .conns.statwrap { position:relative; padding:0; border:0; height:auto; }
+  .statbtn { position:relative; width:32px; height:32px; box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; padding:0; background:#141826; border:1px solid #2b3040; border-radius:8px; color:#8b93a7; }
+  .statbtn:hover { color:#c4ccdc; background:#1b2233; }
+  .statbtn .sdot { position:absolute; top:5px; right:5px; width:7px; height:7px; border-radius:50%; background:#6b7280; box-shadow:0 0 0 2px #141826; }
+  .statbtn.s-ok .sdot { background:#2ea043; } .statbtn.s-warn .sdot { background:#d4a72c; } .statbtn.s-bad .sdot { background:#ee7b7b; }
+  #statmenu { min-width:230px; }
+  #statmenu .shd { padding:6px 9px 3px; font-size:10px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:#6f7790; }
+  #statmenu .srow { display:flex; align-items:center; gap:8px; padding:6px 9px; font-size:13px; color:#d4d9e6; font-variant-numeric:tabular-nums; }
+  #statmenu .srow .sv { margin-left:auto; color:#8b93a7; } #statmenu .srow.warn .sv { color:#e0b050; } #statmenu .srow.bad .sv { color:#ee7b7b; font-weight:600; }
   .conns { display:flex; align-items:center; gap:2px; height:32px; box-sizing:border-box; padding:0 3px; border:1px solid #2b3040; border-radius:8px; flex:none; }
   .conns[hidden] { display:none; }
   .conn { display:inline-flex; align-items:center; gap:6px; height:24px; padding:0 8px; background:transparent; border:0; border-radius:6px; color:#8b93a7; font-size:12px; font-weight:400; }
@@ -93,7 +102,6 @@ export const JUMP_CSS = `
   .conn.c-ok .cd { background:#2ea043; }
   .conn.c-warn .cd { background:#d4a72c; }
   .conn.c-warn { color:#d9bd72; }
-  @media (max-width:1400px) { .conn .cl { display:none; } .conn { padding:0 6px; } }
   .split { position:relative; display:flex; flex:none; }
   .split > button { height:32px; box-sizing:border-box; border-radius:0; }
   .split > #newbtn { border-radius:8px 0 0 8px; padding:0 12px; }
@@ -230,7 +238,7 @@ function wireJump(){
   if(!/Mac|iPhone|iPad/.test(navigator.platform||'')){document.addEventListener('keydown',function(e){if(e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&String(e.key).toLowerCase()==='k'){e.preventDefault();jumpToggle();}});}
 }
 // Header menus: the New thread agent menu and the more menu. One open at a time.
-var HMENUS=['agentmenu','moremenu'];
+var HMENUS=['agentmenu','moremenu','statmenu'];
 function hmenuClose(){var any=false;HMENUS.forEach(function(id){var m=$('#'+id);if(m&&m.classList.contains('on')){any=true;m.classList.remove('on');var t=document.querySelector('[aria-controls="'+id+'"]');if(t)t.setAttribute('aria-expanded','false');}});return any;}
 function hmenuToggle(id){var m=$('#'+id);if(!m)return;var was=m.classList.contains('on');hmenuClose();if(was)return;m.classList.add('on');var t=document.querySelector('[aria-controls="'+id+'"]');if(t)t.setAttribute('aria-expanded','true');}
 var AGENT_LABEL={claude:'Claude Code',codex:'Codex',ask:'Ask every time'};
@@ -240,17 +248,24 @@ function wireHeaderMenus(){
   var ab=$('#agentbtn'),mb=$('#morebtn');
   if(ab)ab.onclick=function(e){e.stopPropagation();hmenuToggle('agentmenu');};
   if(mb)mb.onclick=function(e){e.stopPropagation();hmenuToggle('moremenu');};
+  var sb=$('#statbtn');if(sb)sb.onclick=function(e){e.stopPropagation();hmenuToggle('statmenu');};
   var am=$('#agentmenu');if(am)am.addEventListener('click',function(e){var b=e.target.closest('[data-agent]');if(!b)return;hmenuClose();var sel=$('#default-agent');if(sel){sel.value=b.dataset.agent;updateDefaultAgent();}agentMenuSync();});
   var mm=$('#moremenu');if(mm)mm.addEventListener('click',function(e){if(e.target.closest('#restorebtn'))setTimeout(hmenuClose,2800);else hmenuClose();});
-  document.addEventListener('click',function(e){if(!e.target.closest||!e.target.closest('.split,.moresel'))hmenuClose();});
+  document.addEventListener('click',function(e){if(!e.target.closest||!e.target.closest('.split,.moresel,.statwrap'))hmenuClose();});
   HMENUS.forEach(function(id){var m=$('#'+id);if(m)m.addEventListener('keydown',function(e){if(e.key==='Escape'){e.stopPropagation();hmenuClose();}});});
 }
-// The connections group: a dot and a label per service, the state in the hover title, a click opens its Settings section.
+// The status button: one icon in the header whose dot shows the worst state; its menu lists the terminal count and each connection (a click opens its Settings section).
+var PTYS=null;
 function renderConns(){
-  var el=$('#conns');if(!el)return;var cs=DATA.connections||[];
-  if(!cs.length){el.hidden=true;return;}el.hidden=false;
-  var sig=JSON.stringify(cs);if(el.dataset.sig===sig)return;el.dataset.sig=sig;
-  el.innerHTML=cs.map(function(c){return '<button type="button" class="conn c-'+esc(c.state)+'" data-sec="'+esc(c.section)+'" title="'+esc(c.detail)+'" aria-label="'+esc(c.detail)+'"><span class="cd"></span>'+brandIcon(c.id)+'<span class="cl">'+esc(c.label)+'</span></button>';}).join('');
-  el.querySelectorAll('.conn').forEach(function(b){b.onclick=function(){openSettingsAt(b.dataset.sec);};});
+  var el=$('#conns');if(!el)return;var cs=DATA.connections||[],p=PTYS&&PTYS.max?PTYS:null;
+  if(!cs.length&&!p){el.hidden=true;return;}el.hidden=false;
+  var sig=JSON.stringify([cs,p]);if(el.dataset.sig===sig)return;el.dataset.sig=sig;
+  var worst=p&&p.full?'bad':(p&&p.warn)||cs.some(function(c){return c.state==='warn';})?'warn':'ok';
+  var b=$('#statbtn');if(b)b.className='statbtn s-'+worst;
+  var h='';
+  if(p)h+='<div class="shd">Terminals</div><div class="srow'+(p.full?' bad':p.warn?' warn':'')+'" title="'+esc(p.used+' of '+p.max+' pseudo-terminals in use on this Mac. Every tmux pane, Loom terminal and Ghostty tab holds one; at the limit no new chat can start.')+'"><span>'+(p.full?'Out of terminals':'In use')+'</span><span class="sv">'+p.used+' / '+p.max+'</span></div>';
+  if(cs.length)h+='<div class="shd">Connections</div>'+cs.map(function(c){return '<button type="button" role="menuitem" class="conn c-'+esc(c.state)+'" data-sec="'+esc(c.section)+'" title="'+esc(c.detail)+'" aria-label="'+esc(c.detail)+'"><span class="cd"></span>'+brandIcon(c.id)+'<span class="cl">'+esc(c.label)+'</span></button>';}).join('');
+  $('#statmenu').innerHTML=h;
+  $('#statmenu').querySelectorAll('.conn').forEach(function(x){x.onclick=function(){hmenuClose();openSettingsAt(x.dataset.sec);};});
 }
 `;

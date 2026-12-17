@@ -5,7 +5,7 @@ import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { openDb } from '../src/db.ts';
 import {
-  MEMORY_CAP, addLessons, addMemory, allAvatarCombos, boardPersonas, buildSystemPrompt, checkHandle, createPersona, decideRoute, decisionForChat,
+  MEMORY_CAP, shelfOrder, addLessons, addMemory, allAvatarCombos, boardPersonas, buildSystemPrompt, checkHandle, createPersona, decideRoute, decisionForChat,
   deletePersona, editMemory, forgetMemory, getPersona, listMemory, listPersonaChats, logDecision, normalizeAvatar, parseAtMessage, personaViews,
   pickAvatar, facesTooClose, cleanArt, drawAvatar, faceLabel, AVATAR_HAIR_COLOR, recentDecisions, recordPersonaChat, renderAvatarSvg, seededAvatar, updatePersona, writeSystemPrompt, type ChatLite,
 } from '../src/personas.ts';
@@ -346,5 +346,17 @@ describe('the shelf setting', () => {
     expect(setSetting(db, 'agents_shelf', 'hidden')).toMatchObject({ ok: true });
     expect(getSetting(db, 'agents_shelf')).toBe('hidden');
     expect(setSetting(db, 'agents_shelf', 'gone').ok).toBe(false);
+  });
+});
+
+describe('shelfOrder', () => {
+  it('puts agents waiting on you first, then the most recently active, keeping ties in stored order', () => {
+    const l = [
+      { id: 'a', state: 'asleep' as const, last_active_at: 5 },
+      { id: 'b', state: 'working' as const, last_active_at: 9 },
+      { id: 'c', state: 'your_turn' as const, last_active_at: 1 },
+      { id: 'd', state: 'asleep' as const, last_active_at: 5 },
+    ];
+    expect(shelfOrder(l).map((x) => x.id)).toEqual(['c', 'b', 'a', 'd']);
   });
 });

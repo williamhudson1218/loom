@@ -142,7 +142,8 @@ describe('dashboard', () => {
       expect(side).toContain(id);
     }
     expect(side.indexOf('id="q"')).toBeLessThan(side.indexOf('id="fchips"'));
-    expect(side.indexOf('id="fchips"')).toBeLessThan(side.indexOf('id="livetoggle"'));
+    // The Live/All toggle sits in the top (search) row, ahead of the search box.
+    expect(side.indexOf('id="livetoggle"')).toBeLessThan(side.indexOf('id="q"'));
     // The status chips row is gone; drafts and issues are checkboxes in the popover.
     expect(side).not.toContain('id="chips"');
     expect(side).toContain('id="fdraft"');

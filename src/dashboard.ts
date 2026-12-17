@@ -224,9 +224,6 @@ ${WELCOME_BOOT_CSS}
   .brand .sub { color:#8b93a7; font-size:12px; }
   .stalechip { color:#e0b050 !important; }
   .stalechip.bad { color:#ee7b7b !important; }
-  .ptychip { margin-left:8px; font-variant-numeric:tabular-nums; cursor:default; }
-  .ptychip.warn { color:#e0b050 !important; }
-  .ptychip.bad { color:#ee7b7b !important; font-weight:600; }
   /* Primary view switch — a segmented control, kept distinct from the filters below */
   .tabs { display:inline-flex; flex:none; height:32px; box-sizing:border-box; background:#141826; border:1px solid #2b3040; border-radius:8px; padding:2px; gap:2px; }
   .tab { height:26px; background:transparent; border:0; color:#8b93a7; border-radius:6px; padding:0 14px; cursor:pointer; font-size:13px; font-weight:600; transition:background .15s, color .15s; }
@@ -776,7 +773,8 @@ ${PRUNE_VIEW_CSS}
   .emptybox.open, #sidelist.dragchat .emptybox { display:block; }
   .emptybox .sgrp { cursor:default; opacity:.8; }
   .sidetop { position:relative; padding:10px 10px 6px; gap:6px; }
-  .searchrow { display:flex; gap:6px; }
+  .searchrow { display:flex; gap:6px; align-items:center; }
+  .searchrow #row3 { flex:none; } .searchrow .seg { height:30px; } .searchrow .seg button { height:24px; padding:0 8px; font-size:11px; white-space:nowrap; }
   .sidetop .controls, .sidetop .searchrow { width:100%; box-sizing:border-box; }
   .shipbody .shipmate { max-width:100%; }
   .shipbody .shc { min-width:0; max-width:100%; }
@@ -1111,11 +1109,14 @@ ${welcomeFirst ? welcomeHtml(true) : ''}
 <header>
   <div class="topbar">
     <div class="hleft">
-    <div class="brand"><h1 class="wordmark" aria-label="${APP_NAME}">${WORDMARK_L_SVG}<span aria-hidden="true">${APP_NAME.slice(1)}</span></h1><span class="sub stalechip" id="stale" hidden></span><span class="sub ptychip" id="ptys" hidden></span></div>
+    <div class="brand"><h1 class="wordmark" aria-label="${APP_NAME}">${WORDMARK_L_SVG}<span aria-hidden="true">${APP_NAME.slice(1)}</span></h1><span class="sub stalechip" id="stale" hidden></span></div>
       <div class="tabs" id="tabs"></div>
     </div>
     <div class="jumpwrap"><button type="button" id="jumpbtn" class="jumpbtn" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K" title="Jump to a chat, ticket or command (${'\u2318'}K)" aria-label="Jump to a chat, ticket or command"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span class="jl">Jump to a chat, ticket or command</span><span class="kbd">\u2318K</span></button></div>
-    <div class="conns" id="conns" role="group" aria-label="Connections" hidden></div>
+    <div class="conns statwrap" id="conns" hidden>
+      <button type="button" id="statbtn" class="statbtn" aria-haspopup="menu" aria-expanded="false" aria-controls="statmenu" title="Terminals and connections" aria-label="Terminals and connections"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span class="sdot" id="statdot"></span></button>
+      <div class="hmenu" id="statmenu" role="menu" aria-label="Terminals and connections"></div>
+    </div>
     <div class="actions">
       <select id="default-agent" hidden aria-hidden="true" tabindex="-1">
         <option value="claude">Claude Code</option>
@@ -1150,6 +1151,7 @@ ${welcomeFirst ? welcomeHtml(true) : ''}
   <div class="sidetop" data-tour="filters">
     <div class="controls">
       <div class="searchrow">
+        <div id="row3"><div class="seg" id="livetoggle" role="group" aria-label="Show live chats or all chats"></div></div>
         <span class="qwrap"><input id="q" placeholder="Search open and archived chats"/><button type="button" id="qclear" class="qclear" tabindex="-1" title="Clear search" aria-label="Clear search"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></span>
         <button type="button" id="fbtn" class="fbtn" aria-haspopup="true" aria-expanded="false" aria-controls="fpop" title="Filters"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M4 8h8M6.5 12h3"/></svg><span class="pip" hidden></span></button>
       </div>
@@ -1166,7 +1168,6 @@ ${welcomeFirst ? welcomeHtml(true) : ''}
       </div>
       <div><label>Tags</label><button type="button" id="tagbtn" class="tagbtn" aria-haspopup="menu" title="filter by tag">All tags</button></div>
       <div><label>Group by</label><div class="seg" id="groupby" role="group" aria-label="Group chats by"></div></div>
-      <div id="row3"><label>Show</label><div class="seg" id="livetoggle" role="group" aria-label="Show live chats or all chats"></div></div>
       <div class="fchecks"><label class="fck"><input type="checkbox" id="fdraft"/> Has a draft</label><label class="fck"><input type="checkbox" id="fissue"/> Has issues</label></div>
     </div>
   </div>
@@ -2725,10 +2726,7 @@ document.addEventListener('visibilitychange',syncAnimIdle);window.addEventListen
 var blurredAt=0;window.addEventListener('blur',function(){setTimeout(function(){if(!winFocused()&&!blurredAt)blurredAt=Date.now();},0);});
 window.addEventListener('focus',function(){syncAnimIdle();const was=blurredAt;blurredAt=0;if(!was||Date.now()-was<1000||document.hidden)return;refresh();loadTerminals();});
 setInterval(renderStale,5000);renderStale();
-function renderPtys(){fetch('/api/ptys',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(p=>{const el=$('#ptys');if(!el||!p||!p.max)return;
-  el.textContent=(p.full?'Out of terminals ':'Terminals ')+p.used+'/'+p.max;el.className='sub ptychip'+(p.full?' bad':p.warn?' warn':'');
-  el.title=p.used+' of '+p.max+' pseudo-terminals (kern.tty.ptmx_max) in use on this Mac. Every tmux pane, Loom terminal and Ghostty tab holds one; at the limit no new chat can start.'+(p.warn?' Close panes or tabs you no longer need.':'');
-  el.hidden=false;}).catch(()=>{});}
+function renderPtys(){fetch('/api/ptys',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(p=>{if(!p||!p.max)return;PTYS=p;renderConns();}).catch(()=>{});}
 setInterval(renderPtys,15000);renderPtys();
 // The header's connections come with /api/data, not the first paint: fetch once now rather than after the first 5 s tick.
 // After Restart to update (app/main.ts adds ?resume=1), reopen the chat that was open.
