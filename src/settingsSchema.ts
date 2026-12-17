@@ -616,7 +616,7 @@ export const SETTINGS = [
     defaultNew: '', legacyUnset: '', restart: false, internal: true,
   }),
   enumDef(['open', 'collapsed', 'hidden'] as const, {
-    key: 'agents_shelf', section: 'general', label: 'Agents shelf', help: 'How the sidebar shows your agents: open, collapsed to one row, or hidden.',
+    key: 'agents_shelf', section: 'general', label: 'Agents shelf', help: 'How the sidebar shows your agents: a quick scrolling row of faces (open or collapsed look the same), or hidden. The Agents tab has the full list.',
     defaultNew: 'open', legacyUnset: 'open', restart: false, internal: true,
   }),
 

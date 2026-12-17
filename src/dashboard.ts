@@ -773,8 +773,7 @@ ${PRUNE_VIEW_CSS}
   .emptybox.open, #sidelist.dragchat .emptybox { display:block; }
   .emptybox .sgrp { cursor:default; opacity:.8; }
   .sidetop { position:relative; padding:10px 10px 6px; gap:6px; }
-  .searchrow { display:flex; gap:6px; align-items:center; }
-  .searchrow #row3 { flex:none; } .searchrow .seg { height:30px; } .searchrow .seg button { height:24px; padding:0 8px; font-size:11px; white-space:nowrap; }
+  .searchrow { display:flex; gap:6px; }
   .sidetop .controls, .sidetop .searchrow { width:100%; box-sizing:border-box; }
   .shipbody .shipmate { max-width:100%; }
   .shipbody .shc { min-width:0; max-width:100%; }
@@ -1151,7 +1150,6 @@ ${welcomeFirst ? welcomeHtml(true) : ''}
   <div class="sidetop" data-tour="filters">
     <div class="controls">
       <div class="searchrow">
-        <div id="row3"><div class="seg" id="livetoggle" role="group" aria-label="Show live chats or all chats"></div></div>
         <span class="qwrap"><input id="q" placeholder="Search open and archived chats"/><button type="button" id="qclear" class="qclear" tabindex="-1" title="Clear search" aria-label="Clear search"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></span>
         <button type="button" id="fbtn" class="fbtn" aria-haspopup="true" aria-expanded="false" aria-controls="fpop" title="Filters"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M4 8h8M6.5 12h3"/></svg><span class="pip" hidden></span></button>
       </div>
@@ -1168,6 +1166,7 @@ ${welcomeFirst ? welcomeHtml(true) : ''}
       </div>
       <div><label>Tags</label><button type="button" id="tagbtn" class="tagbtn" aria-haspopup="menu" title="filter by tag">All tags</button></div>
       <div><label>Group by</label><div class="seg" id="groupby" role="group" aria-label="Group chats by"></div></div>
+      <div id="row3"><label>Show</label><div class="seg" id="livetoggle" role="group" aria-label="Show live chats or all chats"></div></div>
       <div class="fchecks"><label class="fck"><input type="checkbox" id="fdraft"/> Has a draft</label><label class="fck"><input type="checkbox" id="fissue"/> Has issues</label></div>
     </div>
   </div>
