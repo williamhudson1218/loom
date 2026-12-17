@@ -67,7 +67,7 @@ import { notifyScript, notifyUser } from './notify.ts';
 import { enteringNeeds, needText, watcherNeeds } from './watchers/attention.ts';
 import { EMOJI_MAP } from './emojimap.ts';
 import { PTY_WARN_RATIO, ptyRefusal, ptyUsage } from './ptys.ts';
-import { confirmLaunches, dismissLaunch, indexFreshLaunches, launchById, launchView, recentLaunches, startThread, startThreadAsync, waitForShellReady, waitForShellReadyAsync } from './newthread.ts';
+import { confirmLaunches, dismissLaunch, indexFreshLaunches, launchById, launchView, paneStage, recentLaunches, startThread, startThreadAsync, waitForShellReady, waitForShellReadyAsync } from './newthread.ts';
 import { pickLog } from './picklog.ts';
 import { acquireManagedPane, pickStrategy, startManagedTicks } from './managed.ts';
 import { readThreads } from './slack.ts';
@@ -93,7 +93,9 @@ import { ensureCliToken, gate, legacyGetPaths, requireWrite, runRoute } from './
 import { clientFetchJs } from './clientfetch.ts';
 import { codexVisible, currentTerminal, insideFocusState, terminalLabel } from './terminal.ts';
 import { autoResumeParked, settingsGet, settingsPut } from './settings.ts';
-import { orchSettings } from './orchestrator.ts';
+import { logOrch, orchSettings } from './orchestrator.ts';
+import { setSettleDeps } from './routes/shipsettle.ts';
+import { settleStatus } from './shipsettle.ts';
 import { reapplyPhoneAccess, serveMobileStatic, setMobileDeps, setMobileHeaders, suggestForPane, type MobileChat, type MobileOrchestrator } from './mobile/api.ts';
 import { deviceStore } from './mobile/devices.ts';
 import { currentUpdateHost } from './routes/update.ts';
@@ -845,6 +847,12 @@ async function deliverToChat(sid: string, prompt: string, proj: string | null = 
       return { ok: r.ok, detail: r.ok ? 'sent to the chat' : r.detail, how: 'sent' };
     }
   }
+  const r = await resumeIntoPane(sid, prompt, proj, systemPromptFile, views);
+  return { ok: r.ok, detail: r.ok ? 'resumed the chat with the request' : r.detail, how: 'resumed' };
+}
+
+/** Resume an ended chat in a managed pane (or the next open lane pane), with `prompt` as its first turn when given. */
+async function resumeIntoPane(sid: string, prompt: string, proj: string | null = null, systemPromptFile?: string, views = snapshot().views): Promise<{ ok: boolean; detail: string; paneId?: string }> {
   if (resumesInFlight.has(sid)) return { ok: false, detail: 'the chat is being resumed already' };
   // proj: where a chat Loom never indexed ran (the phone's archive search knows it from the transcript).
   const target = resolveLaunchTarget(views, sid, proj);
@@ -874,7 +882,7 @@ async function deliverToChat(sid: string, prompt: string, proj: string | null = 
       focus: false,
       systemPromptFile,
     });
-    return { ok: out.ok, detail: out.ok ? 'resumed the chat with the request' : out.detail, how: 'resumed' };
+    return { ok: out.ok, detail: out.ok ? 'resumed the chat' : out.detail, paneId: pane };
   } finally {
     resumesInFlight.delete(sid);
   }
@@ -1874,6 +1882,29 @@ export function createServer(): http.Server {
     if (c.key === 'setup_origin') syncSetupOrigin();
   });
   wireMobile();
+  setSettleDeps({
+    detail: (repo) => {
+      const { views, live } = snapshot();
+      return gatherShipDetail(repo, { views, live });
+    },
+    live: () => snapshot().live,
+    chatName: (key) => {
+      const v = snapshot().views.find((x) => `${x.agent}:${x.session_id}` === key);
+      return (v?.title || v?.claude_auto_title || '').split('\n')[0].slice(0, 60) || 'the chat';
+    },
+    focused: () => focusedPaneFrom(defaultRun),
+    send: (paneId, text, agent) => sendToPane(paneId, text, agent),
+    // The orchestrator relay's queue: deliverQueued sends it once the user leaves that pane.
+    queue: (agent, sid, label, text) =>
+      withWatcherDb((db) => {
+        const now = Date.now();
+        db.prepare(`INSERT INTO orchestrator_outbox (agent, session_id, label, text, queued_at) VALUES (?, ?, ?, ?, ?)`).run(agent, sid, label, text, now);
+        logOrch(db, 'queued', label, text, now);
+      }),
+    resume: (sid) => resumeIntoPane(sid, ''),
+    stage: (paneId) => paneStage(paneId),
+    orchSid: () => withWatcherDb((db) => (orchSettings.enabled(db) ? orchSettings.sessionId(db) || null : null)),
+  });
   setPersonaDeps({
     views: () => snapshot().views,
     live: () => snapshot().live,
@@ -2061,7 +2092,7 @@ export function createServer(): http.Server {
       if (url.pathname === '/api/ship/detail') {
         const { views, live } = snapshot();
         gatherShipDetail(repo, { views, live })
-          .then((detail) => json(res, 200, { ok: true, detail }))
+          .then((detail) => json(res, 200, { ok: true, detail: { ...detail, settle: settleStatus(repo) } }))
           .catch((e) => json(res, 500, { ok: false, detail: (e as Error).message }));
         return;
       }

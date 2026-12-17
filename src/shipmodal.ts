@@ -24,7 +24,7 @@ export const SHIPMODAL_CSS = `
   #shipmodal { --sm-panel:#11141d; --sm-card:#161a24; --sm-inset:#0d1017; --sm-line:#232634; --sm-line2:#2b3040; --sm-ctl:#1b1f2a; --sm-text:#e6e9ef; --sm-text2:#c4ccdc; --sm-muted:#8b93a7; --sm-faint:#6b7388; --sm-accent:var(--waiting_on_user); --sm-amber:var(--warning); --sm-go:#1f6f3f; --sm-go-h:#26844a;
     z-index:30; background:rgba(0,0,0,.6); }
   #shipmodal * { box-sizing:border-box; }
-  .smbox { position:relative; width:min(640px,100%); max-height:92vh; background:var(--sm-panel); border:1px solid var(--sm-line2); border-radius:14px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 24px 60px rgba(0,0,0,.5); color:var(--sm-text2); font-size:13px; }
+  .smbox { position:relative; width:min(900px,100%); max-height:92vh; background:var(--sm-panel); border:1px solid var(--sm-line2); border-radius:14px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 24px 60px rgba(0,0,0,.5); color:var(--sm-text2); font-size:13px; }
   .smhead { padding:16px 20px 14px; display:flex; align-items:flex-start; gap:12px; }
   .smhead .grow { flex:1; min-width:0; }
   .smhead h2 { margin:0; font-size:16px; font-weight:650; color:var(--sm-text); }
@@ -75,6 +75,26 @@ export const SHIPMODAL_CSS = `
   .smown { border:1px dashed var(--sm-line2); border-radius:10px; padding:12px 14px; }
   .smown h3 { margin:0 0 6px; font-size:12.5px; font-weight:600; color:var(--sm-text2); } .smown h3 span { color:var(--sm-muted); font-weight:400; }
   .smown .smrow { display:flex; align-items:center; gap:8px; } .smown .smrow .smf { flex:1; min-width:0; }
+  .smns { margin:0; }
+  .smns + .smns { border-top:1px solid var(--sm-line); }
+  .smacts { flex:none; display:flex; align-items:center; gap:2px; }
+  .smact { height:24px; padding:0 7px; border:1px solid transparent; border-radius:6px; background:transparent; color:var(--sm-muted); font:inherit; font-size:11.5px; font-weight:500; cursor:pointer; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+  .smact .ic { font-size:12px; line-height:1; color:var(--sm-faint); }
+  .smact:hover:not(:disabled) { background:var(--sm-ctl); border-color:var(--sm-line2); color:var(--sm-text); }
+  .smact:hover:not(:disabled) .ic { color:var(--sm-accent); }
+  .smact.danger:hover:not(:disabled), .smact.danger:hover:not(:disabled) .ic { color:#ff7b72; }
+  .smact:focus-visible { outline:2px solid var(--sm-accent); outline-offset:1px; }
+  .smact:disabled { opacity:.45; cursor:not-allowed; }
+  .smct .smact { margin-left:2px; }
+  .smst { margin:0 0 5px 24px; font-size:11.5px; color:var(--sm-muted); display:flex; gap:6px; align-items:center; min-width:0; }
+  .smst .mono { font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--sm-text2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .smst.failed { color:#ff7b72; } .smst.resuming, .smst.queued, .smst.busy { color:var(--sm-amber); } .smst.asked, .smst.orch { color:var(--sm-accent); } .smst.staged { color:#56d364; }
+  .smconf { margin:2px 0 8px 24px; padding:8px 10px; border:1px solid rgba(255,123,114,.45); border-radius:8px; background:rgba(248,81,73,.08); display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:12px; color:var(--sm-text2); }
+  .smconf .grow { flex:1; min-width:200px; }
+  .smconf .smbtn { height:26px; font-size:12px; padding:0 10px; }
+  .smconf .smbtn.dng { background:#8a2f2f; border-color:transparent; color:#fff; font-weight:600; } .smconf .smbtn.dng:hover { background:#a03636; }
+  .smrecent { margin-top:10px; padding-top:8px; border-top:1px dashed var(--sm-line); display:flex; flex-direction:column; gap:3px; }
+  .smrecent .smst { margin:0; }
   .smown select { flex:none; max-width:170px; height:28px; background:var(--sm-ctl); color:var(--sm-text2); border:1px solid var(--sm-line2); border-radius:7px; font-size:12px; padding:0 8px; }
   .smfoot { padding:12px 20px; border-top:1px solid var(--sm-line); display:flex; align-items:center; gap:10px; background:var(--sm-panel); flex-wrap:wrap; }
   .smfoot .spacer { flex:1; }
@@ -111,7 +131,8 @@ export const SHIPMODAL_HTML = `<div id="shipmodal" class="loverlay" hidden>
 // One dialog, three views in the same box: review (a card per chat), confirm
 // (what is about to go out) and started (the session is running).
 export const SHIPMODAL_JS = String.raw`
-var SM={open:false,repo:'',d:null,view:'review',lab:{},exp:{},diffs:{},more:{},busy:false,err:'',loading:false,failed:'',started:null};
+var SM={open:false,repo:'',d:null,view:'review',lab:{},exp:{},diffs:{},more:{},busy:false,err:'',loading:false,failed:'',started:null,busyPath:{},disc:'',poll:0};
+var SM_POLL_MS=4000;
 var SM_CAP=300;
 function smNL(){return String.fromCharCode(10);}
 function smN(f){return f.binary?'<span class="dsub">binary</span>':'<span class="a">+'+f.added+'</span> <span class="d">−'+f.deleted+'</span>';}
@@ -124,8 +145,19 @@ function smSaved(c){return (c.labelSource==='db'||c.labelSource==='file')?c.labe
 function smLabelOf(c){return (SM.lab[c.key]!==undefined?SM.lab[c.key]:smSaved(c)).trim();}
 function smMissing(d){return d.labelRequired?d.chats.filter(c=>!smLabelOf(c)).length:0;}
 function smLoad(){SM.loading=true;fetch('/api/ship/detail?repo='+encodeURIComponent(SM.repo)).then(r=>r.json()).then(j=>{SM.loading=false;if(!j.ok){SM.failed=j.detail||'failed';}else{SM.failed='';SM.d=j.detail;}smRender();}).catch(()=>{SM.loading=false;SM.failed='server off?';smRender();});}
-function openShipModal(repo,confirm){SM.open=true;SM.repo=repo;SM.d=null;SM.lab={};SM.exp={};SM.diffs={};SM.more={};SM.view=confirm?'confirm':'review';SM.err='';SM.failed='';SM.busy=false;SM.started=null;$('#shipmodal').hidden=false;smRender();smLoad();}
-function closeShipModal(){SM.open=false;$('#shipmodal').hidden=true;}
+function openShipModal(repo,confirm){SM.open=true;SM.repo=repo;SM.d=null;SM.lab={};SM.exp={};SM.diffs={};SM.more={};SM.view=confirm?'confirm':'review';SM.err='';SM.failed='';SM.busy=false;SM.started=null;SM.busyPath={};SM.disc='';$('#shipmodal').hidden=false;smRender();smLoad();
+  clearInterval(SM.poll);SM.poll=setInterval(smPoll,SM_POLL_MS);}
+function closeShipModal(){SM.open=false;clearInterval(SM.poll);SM.poll=0;$('#shipmodal').hidden=true;}
+// While the modal is open the list refreshes, so a file leaves once it is staged or reverted. Typing in a
+// label or holding the Assign menu open defers the repaint to the next tick.
+function smPoll(){if(!SM.open||SM.view!=='review'||SM.loading||document.hidden)return;const repo=SM.repo;
+  fetch('/api/ship/detail?repo='+encodeURIComponent(repo)).then(r=>r.json()).then(j=>{if(!SM.open||SM.repo!==repo||!j.ok||SM.view!=='review')return;SM.d=j.detail;
+    const a=document.activeElement;if(a&&a.closest&&a.closest('#shipmodal')&&(a.tagName==='INPUT'||a.tagName==='SELECT'))return;smRender();}).catch(()=>{});}
+function smSettle(action,paths,key,busyText){if(!paths.length)return;paths.forEach(p=>{SM.busyPath[p]=busyText;});SM.disc='';smRender();
+  fetch('/api/ship/settle',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({repo:SM.repo,action,paths,key:key||undefined})}).then(r=>r.json()).then(j=>{paths.forEach(p=>{delete SM.busyPath[p];});
+    if(!j.ok)toast(j.detail||(action+' failed'),'#8a2f2f');else toast(j.detail);if(action==='stage'||action==='discard')paths.forEach(p=>{delete SM.diffs['unstaged:'+p];delete SM.exp['unstaged:'+p];});smLoad();})
+  .catch(()=>{paths.forEach(p=>{delete SM.busyPath[p];});toast('server off?','#8a2f2f');smRender();});}
+function smNsFind(p){const n=SM.d&&SM.d.notStaged;if(!n)return null;for(const c of n.chats){const f=c.unstaged.find(x=>x.path===p);if(f)return {f,key:c.key};}const u=n.unknown.find(x=>x.path===p);return u?{f:u,key:''}:null;}
 function smOpenChat(key){const i=key.indexOf(':');closeShipModal();selectChat(key.slice(i+1),key.slice(0,i));}
 // The chat that owns a card: its terminal when live, the resume picker when stale (the chat menu's Open/Resume).
 function smAgentBtn(key){const c=chatByKey(key);if(!c)return '';const live=!!DATA.live[key];
@@ -167,21 +199,43 @@ function smChatHtml(c,d){const pane=smPane(c.key);const cur=SM.lab[c.key]!==unde
   return h+'</div>';}
 function smAssignOptions(){const rows=[];Object.keys(DATA.live).forEach(k=>{const c=chatByKey(k);if(c)rows.push([k,(smPane(k)||'')+' '+disp(c)]);});
   return '<option value="">Assign to…</option>'+rows.sort((a,b)=>a[1].localeCompare(b[1])).map(r=>'<option value="'+esc(r[0])+'">'+esc(r[1].trim())+'</option>').join('');}
-function smUnRows(list){let h='';
+function smUnRows(list,acts){let h='';
   list.forEach(f=>{const side=(f.state==='staged'||f.state==='partial')?'staged':'unstaged';const g=f.guess;
-    h+='<div class="smrow">'+smFile(f,side)+(g?'<button class="smlink" data-smassign="'+esc(f.path)+'" data-smkey="'+esc(g.key)+'">Use '+esc(smPane(g.key)||smChatName(g.key))+'</button>':'')+
-      '<select data-smpick="'+esc(f.path)+'" aria-label="Assign '+esc(f.path)+' to a chat" '+(TERM_TOKEN?'':'disabled')+'>'+smAssignOptions()+'</select></div>';});
+    h+='<div class="smns"><div class="smrow">'+smFile(f,side)+(g?'<button class="smlink" data-smassign="'+esc(f.path)+'" data-smkey="'+esc(g.key)+'">Use '+esc(smPane(g.key)||smChatName(g.key))+'</button>':'')+
+      '<select data-smpick="'+esc(f.path)+'" aria-label="Assign '+esc(f.path)+' to a chat" '+(TERM_TOKEN?'':'disabled')+'>'+smAssignOptions()+'</select>'+(acts?smRowActs(f,''):'')+'</div>'+(acts?smRowFoot(f):'')+'</div>';});
   return h;}
+// Not staged rows: per-file actions, the last thing done to the file, and the Discard confirm.
+function smAgo(t){const s=Math.max(0,Math.round((Date.now()-t)/1000));return s<45?'just now':s<3600?Math.max(1,Math.round(s/60))+'m ago':s<86400?Math.round(s/3600)+'h ago':Math.round(s/86400)+'d ago';}
+function smAct(attr,val,icon,label,title,cls,key){return '<button class="smact'+(cls||'')+'" '+attr+'="'+esc(val)+'"'+(key?' data-smkey="'+esc(key)+'"':'')+' title="'+esc(title)+'"'+(TERM_TOKEN&&!SM.busyPath[val]?'':' disabled')+'><span class="ic" aria-hidden="true">'+icon+'</span>'+label+'</button>';}
+function smRowActs(f,key){return '<span class="smacts">'+(key?smAct('data-smask',f.path,'✉','Ask owner','Ask the chat that owns this file to stage it or revert it','',key):smAct('data-smorch',f.path,'⇢','Orchestrator','Send this file to the Loom orchestrator to work out what it is'))+
+  smAct('data-smstage',f.path,'+','Stage','git add this path only')+smAct('data-smdiscard',f.path,'↺','Discard',f.state==='untracked'?'Move this new file to the Trash':'Revert this change; its diff is saved as a patch first',' danger')+'</span>';}
+function smStatusHtml(p){const busy=SM.busyPath[p];if(busy)return '<div class="smst busy">'+loadingMark(10)+'<span>'+esc(busy)+'</span></div>';
+  const s=SM.d&&SM.d.settle&&SM.d.settle[p];if(!s)return '';
+  return '<div class="smst '+esc(s.kind)+'"><span>'+esc(s.text)+'</span>'+(s.where&&s.where!=='the Trash'?'<span class="mono" title="'+esc(s.where)+'">'+esc(s.where)+'</span>':'')+'<span>· '+smAgo(s.at)+'</span></div>';}
+function smConfHtml(f){const n=f.path.split('/').pop();
+  return '<div class="smconf" role="group" aria-label="Confirm discard"><span class="grow">'+(f.state==='untracked'?'Move <b>'+esc(n)+'</b> to the Trash? You can put it back from there.':'Revert <b>'+esc(n)+'</b>? Its diff is saved as a patch in Loom’s <span class="mono">discarded</span> folder first.')+'</span>'+
+    '<button class="smbtn" data-smdiscno="1">Cancel</button><button class="smbtn dng" data-smdiscyes="'+esc(f.path)+'">'+(f.state==='untracked'?'Move to Trash':'Discard change')+'</button></div>';}
+function smRowFoot(f){return (SM.disc===f.path?smConfHtml(f):'')+smStatusHtml(f.path);}
+function smNsRow(f,key){return '<div class="smns"><div class="smrow">'+smFile(f,'unstaged')+smRowActs(f,key)+'</div>'+smRowFoot(f)+'</div>';}
+function smListed(d){const n=d.notStaged||{chats:[],unknown:[]};const out={};n.chats.forEach(c=>c.unstaged.forEach(f=>{out[f.path]=1;}));n.unknown.forEach(f=>{out[f.path]=1;});return out;}
+// Files settled from here that have left the list: say where they went (a discard's patch path).
+function smRecentHtml(d){const s=d.settle||{};const listed=smListed(d);
+  const rows=Object.keys(s).filter(p=>!listed[p]&&(s[p].kind==='staged'||s[p].kind==='discarded')&&Date.now()-s[p].at<3600000).sort((a,b)=>s[b].at-s[a].at).slice(0,8);
+  if(!rows.length)return '';
+  return '<div class="smrecent">'+rows.map(p=>'<div class="smst '+esc(s[p].kind)+'"><span class="mono" title="'+esc(p)+'">'+esc(p)+'</span><span>'+esc(s[p].text.toLowerCase())+'</span>'+(s[p].where&&s[p].where!=='the Trash'?'<span class="mono" title="'+esc(s[p].where)+'">'+esc(s[p].where)+'</span>':s[p].where?'<span>to the Trash</span>':'')+'<span>· '+smAgo(s[p].at)+'</span></div>').join('')+'</div>';}
 function smUnHtml(d){const list=d.unattributed.filter(f=>f.state==='staged'||f.state==='partial');if(!list.length)return '';
-  return '<div class="smown"><h3>Needs an owner <span>· '+smPlural(list.length,'file','files')+' no chat claims</span></h3>'+smUnRows(list)+'</div>';}
+  return '<div class="smown"><h3>Needs an owner <span>· '+smPlural(list.length,'file','files')+' no chat claims</span></h3>'+smUnRows(list,false)+'</div>';}
 function smUnStagedCount(d){return d.unattributed.filter(f=>f.state==='staged'||f.state==='partial').length;}
-function smNotStagedChat(c){const pane=smPane(c.key);
-  return '<div class="smcard" data-smns="'+esc(c.key)+'"><div class="smct"><span class="sdot '+smDot(c.key)+'"></span><span class="nm" data-smchat="'+esc(c.key)+'">'+esc(smChatName(c.key))+'</span>'+(pane?'<span class="pn">'+esc(pane)+'</span>':'')+'<span class="spacer"></span><span>'+smPlural(c.unstaged.length,'file','files')+'</span>'+smAgentBtn(c.key)+'</div>'+c.unstaged.map(f=>smFile(f,'unstaged')).join('')+'</div>';}
-function smNotStagedHtml(d){const n=d.notStaged||{chats:[],unknown:[]};if(!n.chats.length&&!n.unknown.length)return '';
+function smNotStagedChat(c){const pane=smPane(c.key);const all=c.unstaged.map(f=>f.path);const busy=all.some(p=>SM.busyPath[p]);
+  return '<div class="smcard" data-smns="'+esc(c.key)+'"><div class="smct"><span class="sdot '+smDot(c.key)+'"></span><span class="nm" data-smchat="'+esc(c.key)+'">'+esc(smChatName(c.key))+'</span>'+(pane?'<span class="pn">'+esc(pane)+'</span>':'')+'<span class="spacer"></span><span>'+smPlural(c.unstaged.length,'file','files')+'</span>'+
+    '<button class="smact" data-smaskall="'+esc(c.key)+'" title="Ask this chat to stage or revert every file here"'+(TERM_TOKEN&&!busy?'':' disabled')+'><span class="ic" aria-hidden="true">✉</span>Ask about '+(c.unstaged.length===1?'it':'all '+c.unstaged.length)+'</button>'+smAgentBtn(c.key)+'</div>'+c.unstaged.map(f=>smNsRow(f,c.key)).join('')+'</div>';}
+function smNotStagedHtml(d){const n=d.notStaged||{chats:[],unknown:[]};const recent=smRecentHtml(d);if(!n.chats.length&&!n.unknown.length&&!recent)return '';
   const total=n.chats.reduce((a,c)=>a+c.unstaged.length,0)+n.unknown.length;
   let h='<div class="smown"><h3>Not staged <span>· '+smPlural(total,'file','files')+' in progress, won’t launch</span></h3>'+n.chats.map(smNotStagedChat).join('');
-  if(n.unknown.length)h+='<div class="smns-unknown"><h3>Unknown owner <span>· '+smPlural(n.unknown.length,'file','files')+' no chat claims</span></h3>'+smUnRows(n.unknown)+'</div>';
-  return h+'</div>';}
+  if(n.unknown.length){const busy=n.unknown.some(f=>SM.busyPath[f.path]);
+    h+='<div class="smns-unknown"><div class="smct"><h3>Unknown owner <span>· '+smPlural(n.unknown.length,'file','files')+' no chat claims</span></h3><span class="spacer"></span>'+
+      '<button class="smact" data-smorchall="1" title="Send every unowned file to the Loom orchestrator to sort out"'+(TERM_TOKEN&&!busy?'':' disabled')+'><span class="ic" aria-hidden="true">⇢</span>Send all to orchestrator</button></div>'+smUnRows(n.unknown,true)+'</div>';}
+  return h+recent+'</div>';}
 function smSumHtml(d){const rows=d.chats.map(c=>{const a=c.staged.reduce((n,f)=>n+f.added,0),x=c.staged.reduce((n,f)=>n+f.deleted,0);
     return '<div class="r"><span class="l">'+esc(smLabelOf(c)||c.title||smChatName(c.key))+'</span><span class="m">'+smPlural(c.staged.length,'file','files')+' · <span class="a">+'+a+'</span> <span class="d">−'+x+'</span></span></div>';});
   const un=d.unattributed.filter(f=>f.state==='staged'||f.state==='partial');
@@ -239,7 +293,15 @@ function smOpenSession(){const pane=SM.started&&SM.started.pane;closeShipModal()
 function smSelectLaunched(pane,n){refresh();setTimeout(()=>{const k=Object.keys(DATA.live).find(x=>DATA.live[x].pane_id===pane);if(k){const i=k.indexOf(':');selectChat(k.slice(i+1),k.slice(0,i));return;}if(n<20)smSelectLaunched(pane,n+1);},1500);}
 function wireShipModal(){const m=$('#shipmodal');
   m.addEventListener('mousedown',e=>{if(e.target.id==='shipmodal'&&SM.view!=='confirm')closeShipModal();});
-  m.addEventListener('click',e=>{const t=e.target.closest('[data-smclose],[data-smdiff],[data-smmore],[data-smchat],[data-smassign],[data-smrefresh],[data-smship],[data-smback],[data-smgo],[data-smopen],[data-smusetitle],[data-smagent]');if(!t)return;
+  m.addEventListener('click',e=>{const t=e.target.closest('[data-smclose],[data-smdiff],[data-smmore],[data-smchat],[data-smassign],[data-smrefresh],[data-smship],[data-smback],[data-smgo],[data-smopen],[data-smusetitle],[data-smagent],[data-smask],[data-smaskall],[data-smorch],[data-smorchall],[data-smstage],[data-smdiscard],[data-smdiscno],[data-smdiscyes]');if(!t)return;
+    if(t.dataset.smask){smSettle('ask',[t.dataset.smask],t.dataset.smkey,'Asking…');return;}
+    if(t.dataset.smaskall){const c=SM.d&&SM.d.notStaged.chats.find(x=>x.key===t.dataset.smaskall);if(c)smSettle('ask',c.unstaged.map(f=>f.path),c.key,'Asking…');return;}
+    if(t.dataset.smorch){smSettle('orch',[t.dataset.smorch],'','Sending to the orchestrator…');return;}
+    if(t.dataset.smorchall){smSettle('orch',(SM.d?SM.d.notStaged.unknown:[]).map(f=>f.path),'','Sending to the orchestrator…');return;}
+    if(t.dataset.smstage){smSettle('stage',[t.dataset.smstage],'','Staging…');return;}
+    if(t.dataset.smdiscard){SM.disc=SM.disc===t.dataset.smdiscard?'':t.dataset.smdiscard;smRender();return;}
+    if(t.dataset.smdiscno){SM.disc='';smRender();return;}
+    if(t.dataset.smdiscyes){const x=smNsFind(t.dataset.smdiscyes);smSettle('discard',[t.dataset.smdiscyes],'',x&&x.f.state==='untracked'?'Moving to the Trash…':'Saving the patch and reverting…');return;}
     if(t.dataset.smclose)closeShipModal();else if(t.dataset.smdiff)smToggleDiff(t.dataset.smdiff);
     else if(t.dataset.smmore){SM.more[t.dataset.smmore]=(SM.more[t.dataset.smmore]||SM_CAP)+600;smRender();}
     else if(t.dataset.smagent)smOpenAgent(t.dataset.smagent);else if(t.dataset.smchat)smOpenChat(t.dataset.smchat);else if(t.dataset.smassign)smAssign(t.dataset.smassign,t.dataset.smkey);
@@ -249,6 +311,6 @@ function wireShipModal(){const m=$('#shipmodal');
   m.addEventListener('input',e=>{const t=e.target;if(t.dataset&&t.dataset.smlabel){SM.lab[t.dataset.smlabel]=t.value;smUpdateGate();}});
   m.addEventListener('change',e=>{const t=e.target;if(t.dataset&&t.dataset.smlabel)smSaveLabel(t.dataset.smlabel);else if(t.dataset&&t.dataset.smpick&&t.value)smAssign(t.dataset.smpick,t.value);});
   m.addEventListener('keydown',e=>{const t=e.target;if(e.key==='Enter'&&t.dataset&&t.dataset.smlabel){e.preventDefault();t.blur();}});
-  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&SM.open){e.stopPropagation();e.preventDefault();if(SM.view==='confirm'&&!SM.busy){SM.view='review';smRender();}else closeShipModal();}},true);}
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&SM.open){e.stopPropagation();e.preventDefault();if(SM.disc){SM.disc='';smRender();}else if(SM.view==='confirm'&&!SM.busy){SM.view='review';smRender();}else closeShipModal();}},true);}
 function shipGate(b){const l=b.lock;if(l&&!l.stale)return 'A launch is already in progress.';if(!b.onMain)return 'The checkout is not on '+(b.base||'main')+'.';if(b.next.staged<=0)return 'Nothing is staged.';return '';}
 `;

@@ -8,6 +8,7 @@ import { orchTokenOk } from '../orchserver.ts';
 import { routes as pluginRoutes } from './plugin.ts';
 import { routes as slackRoutes } from './slack.ts';
 import { routes as shipRoutes } from './ship.ts';
+import { routes as shipSettleRoutes } from './shipsettle.ts';
 import { routes as shortcutRoutes } from './shortcut.ts';
 import { routes as wizardRoutes } from './wizard.ts';
 import { routes as watcherRoutes } from './watchers.ts';
@@ -165,6 +166,7 @@ export const MODULE_ROUTES: RouteDef[] = [
   ...pluginRoutes,
   ...slackRoutes,
   ...shipRoutes,
+  ...shipSettleRoutes,
   ...shortcutRoutes,
   ...wizardRoutes,
   ...watcherRoutes,

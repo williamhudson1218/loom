@@ -655,6 +655,14 @@ async function observePane(paneId: string, run: TmuxRunner): Promise<{ command: 
   return { command: command.trim(), screen };
 }
 
+/** The launch stage a pane is in right now (the New thread watcher's reading), for anything waiting on a chat to come up. */
+export async function paneStage(paneId: string, run: TmuxRunner = defaultRun): Promise<LaunchStage> {
+  const o = await observePane(paneId, run);
+  const running = AGENT_COMMAND.test(o.command);
+  const first = running && detectFirstRunPrompt(capturePaneText(o.screen));
+  return detectStage({ agentRunning: running, typed: true, screen: o.screen, firstRunPrompt: !!first });
+}
+
 export const STAGE_POLL_MS = 250;
 export const STAGE_WATCH_MS = LAUNCH_CONFIRM_MS + 5000;
 
