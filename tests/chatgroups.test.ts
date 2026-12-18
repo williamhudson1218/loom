@@ -8,7 +8,7 @@ import { upsertChat } from '../src/indexer.ts';
 import { toChatViews, renderDashboard } from '../src/dashboard.ts';
 import { GROUPING_JS } from '../src/grouping.ts';
 import { SIDESORT_JS } from '../src/sidesort.ts';
-import { autoFileLiveChats, autoFileTarget, chatGroupMap, cleanSessionPattern, createGroup, deleteGroup, listGroups, renameGroup, reorderGroups, sessionPatternMatches, setChatGroup, setGroupPattern } from '../src/chatgroups.ts';
+import { autoFileLiveChats, autoFileTarget, chatGroupMap, chatGroupMoveLine, cleanSessionPattern, createGroup, deleteGroup, listGroups, renameGroup, reorderGroups, sessionPatternMatches, setChatGroup, setGroupPattern } from '../src/chatgroups.ts';
 
 const FIX = path.join(__dirname, 'fixtures', 'sample-chat.jsonl');
 async function seeded(file = ':memory:') {
@@ -19,6 +19,26 @@ async function seeded(file = ':memory:') {
 }
 
 describe('chat groups data layer', () => {
+  it('reports the group a move left, and logs one line per change naming the route', () => {
+    const db = openDb(':memory:');
+    const a = createGroup(db, 'A') as { group: { id: number } };
+    const b = createGroup(db, 'B') as { group: { id: number } };
+    const sid = 'unindexed-sid';
+    const into = setChatGroup(db, 'claude', sid, a.group.id, { allowUnindexed: true });
+    expect(into).toMatchObject({ ok: true, from: null });
+    expect(chatGroupMoveLine('phone', 'claude', sid, into)).toBe(`groups: phone claude:${sid} none -> ${a.group.id}`);
+    const again = setChatGroup(db, 'claude', sid, a.group.id, { allowUnindexed: true });
+    expect(chatGroupMoveLine('desktop', 'claude', sid, again)).toBeNull();
+    const across = setChatGroup(db, 'claude', sid, b.group.id, { allowUnindexed: true });
+    expect(chatGroupMoveLine('desktop', 'claude', sid, across)).toBe(`groups: desktop claude:${sid} ${a.group.id} -> ${b.group.id}`);
+    const out = setChatGroup(db, 'claude', sid, null);
+    expect(out).toMatchObject({ ok: true, group: null, from: b.group.id });
+    expect(chatGroupMoveLine('phone', 'claude', sid, out)).toBe(`groups: phone claude:${sid} ${b.group.id} -> none`);
+    expect(chatGroupMoveLine('phone', 'claude', sid, setChatGroup(db, 'claude', sid, null))).toBeNull();
+    expect(chatGroupMoveLine('desktop', 'claude', 'x', setChatGroup(db, 'claude', 'x', 999))).toBe('groups: desktop claude:x refused (unknown group)');
+    db.close();
+  });
+
   it('creates groups with unique case-insensitive names, in creation order', async () => {
     const { db } = await seeded();
     expect(createGroup(db, '  Billing  ')).toMatchObject({ ok: true, group: { name: 'Billing' } });

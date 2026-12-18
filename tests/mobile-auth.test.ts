@@ -843,14 +843,22 @@ describe('phone group moves', () => {
     expect(chatGroupMap(gdb).has(key)).toBe(false);
   });
 
-  it('refuses a bad key, an unknown group, an unknown chat and a non-integer group id', async () => {
+  it('refuses a bad key, an unknown group and a non-integer group id', async () => {
     const key = `${gChat.agent}:${gChat.sid}`;
     expect((await raw('POST', '/m/api/groups/move', ph(), JSON.stringify({ key: 'nope', group_id: null }))).status).toBe(400);
     expect((await raw('POST', '/m/api/groups/move', ph(), JSON.stringify({ key: 'shell:abc', group_id: null }))).status).toBe(400);
     expect((await raw('POST', '/m/api/groups/move', ph(), JSON.stringify({ key, group_id: 'x' }))).status).toBe(400);
     expect((await raw('POST', '/m/api/groups/move', ph(), JSON.stringify({ key, group_id: 9999 }))).status).toBe(404);
+  });
+
+  it('files a chat that is live but not indexed yet, as the desktop does', async () => {
     const g = listGroups(gdb)[0];
-    expect((await raw('POST', '/m/api/groups/move', ph(), JSON.stringify({ key: 'claude:no-such-chat', group_id: g.id }))).status).toBe(404);
+    const key = 'claude:just-started-chat';
+    const r = await raw('POST', '/m/api/groups/move', ph(), JSON.stringify({ key, group_id: g.id }));
+    expect(r.status).toBe(200);
+    expect(chatGroupMap(gdb).get(key)).toMatchObject({ id: g.id });
+    expect((await raw('POST', '/m/api/groups/move', ph(), JSON.stringify({ key, group_id: null }))).status).toBe(200);
+    expect(chatGroupMap(gdb).has(key)).toBe(false);
   });
 
   it('reorders the groups, and refuses a list that is not every group once', async () => {

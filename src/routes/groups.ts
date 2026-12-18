@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { openDb as realOpenDb } from '../db.ts';
-import { createGroup, deleteGroup, listGroups, renameGroup, reorderGroups, setChatGroup, setGroupPattern, type GroupResult } from '../chatgroups.ts';
+import { createGroup, deleteGroup, listGroups, logChatGroupMove, renameGroup, reorderGroups, setChatGroup, setGroupPattern, type GroupResult } from '../chatgroups.ts';
 import type { RouteCtx, RouteDef } from './index.ts';
 
 // Sidebar chat groups. Every write is a browser-guarded POST (the route table gates
@@ -37,6 +37,7 @@ async function postCreate(ctx: RouteCtx): Promise<void> {
     if (!made.ok) return reply(ctx, db, made);
     if (typeof b.session === 'string' && isAgent(b.agent)) {
       const m = setChatGroup(db, b.agent, b.session, made.group.id, { allowUnindexed: true });
+      logChatGroupMove('desktop-create', b.agent, b.session, m);
       if (!m.ok) return reply(ctx, db, m);
     }
     reply(ctx, db, made);
@@ -68,7 +69,11 @@ async function postSet(ctx: RouteCtx): Promise<void> {
   if (typeof b.session !== 'string' || !isAgent(b.agent)) return ctx.json(400, { ok: false, detail: 'session and a valid agent are required' });
   const agent = b.agent;
   const session = b.session;
-  withDb((db) => reply(ctx, db, setChatGroup(db, agent, session, b.group_id, { allowUnindexed: true })));
+  withDb((db) => {
+    const r = setChatGroup(db, agent, session, b.group_id, { allowUnindexed: true });
+    logChatGroupMove('desktop', agent, session, r);
+    reply(ctx, db, r);
+  });
 }
 
 function getList(ctx: RouteCtx): void {

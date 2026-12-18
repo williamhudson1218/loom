@@ -40,7 +40,7 @@ import { STAY_AWAKE_CHOICES, restoreLidSleep, startStayAwake, stayAwakeStatus, s
 import { ARCHIVE_KEY, boardRowsFrom, modelOpts, resolveArchived, runSearch } from './search.ts';
 import { famFlatten, nestFamilies, type Families } from '../chattree.ts';
 import { personaTags, listPersonas, renderAvatarSvg, type PersonaTag } from '../personas.ts';
-import { listGroups, reorderGroups, setChatGroup, type GroupResult } from '../chatgroups.ts';
+import { listGroups, logChatGroupMove, reorderGroups, setChatGroup, type GroupResult } from '../chatgroups.ts';
 
 // The phone's API (/m/api/*). The gate (src/routes/index.ts) has already checked
 // Host, the same-origin Origin on writes, and (kind `device`) the device cookie
@@ -936,6 +936,7 @@ function applyPendingGroups(chats: MobileChat[], now: number = Date.now()): void
     if (!c) continue;
     try {
       const r = deps.withDb((db) => setChatGroup(db, c.agent, c.session_id, p.group));
+      if (r.ok) logChatGroupMove('phone-launch', c.agent, c.session_id, r);
       // 'unknown session' means the index has not caught up: try again on the next poll.
       if (r.ok) pendingGroups.delete(pane);
     } catch {
@@ -1468,7 +1469,14 @@ async function moveToGroup(ctx: RouteCtx): Promise<void> {
   if (agent !== 'claude' && agent !== 'codex') return ctx.json(400, { ok: false, detail: 'unknown agent' });
   const gid = b.group_id ?? null;
   if (gid !== null && !Number.isInteger(gid)) return ctx.json(400, { ok: false, detail: 'group_id must be a group id or null' });
-  deps.withDb((db) => groupReply(ctx, db, setChatGroup(db, agent, key.slice(key.indexOf(':') + 1), gid)));
+  const sid = key.slice(key.indexOf(':') + 1);
+  // A chat started a moment ago is live on the phone's list before it is indexed: file it anyway,
+  // as the desktop does (membership is keyed by id alone).
+  deps.withDb((db) => {
+    const r = setChatGroup(db, agent, sid, gid, { allowUnindexed: true });
+    logChatGroupMove('phone', agent, sid, r);
+    groupReply(ctx, db, r);
+  });
 }
 
 /** POST /m/api/groups/order {ids}: every group id once, in the new order. */

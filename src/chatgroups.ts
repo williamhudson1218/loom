@@ -142,13 +142,15 @@ export function reorderGroups(db: Database.Database, ids: unknown): GroupResult 
 /**
  * Move a chat into a group, or out of every group with groupId null. A chat started a moment ago
  * is live but not indexed yet: `allowUnindexed` files it anyway (membership is keyed by id alone,
- * and the sidebar shows it in the group once it appears). The phone leaves it off, so its pending
- * move retries until the index catches up.
+ * and the sidebar shows it in the group once it appears). The phone's launch-time pending
+ * group (applyPendingGroups) leaves it off, so it retries until the index catches up.
  */
-export function setChatGroup(db: Database.Database, agent: Agent, sessionId: string, groupId: unknown, opts: { allowUnindexed?: boolean } = {}): GroupResult<{ group: { id: number; name: string } | null }> {
+export function setChatGroup(db: Database.Database, agent: Agent, sessionId: string, groupId: unknown, opts: { allowUnindexed?: boolean } = {}): GroupResult<{ group: { id: number; name: string } | null; from: number | null }> {
+  const was = db.prepare(`SELECT group_id FROM chat_group_members WHERE agent = ? AND session_id = ?`).get(agent, sessionId) as { group_id: number } | undefined;
+  const from = was ? was.group_id : null;
   if (groupId === null || groupId === undefined) {
     db.prepare(`DELETE FROM chat_group_members WHERE agent = ? AND session_id = ?`).run(agent, sessionId);
-    return { ok: true, group: null };
+    return { ok: true, group: null, from };
   }
   const g = db.prepare(`SELECT id, name FROM chat_groups WHERE id = ?`).get(Number(groupId)) as { id: number; name: string } | undefined;
   if (!g) return bad('unknown group', 404);
@@ -158,7 +160,23 @@ export function setChatGroup(db: Database.Database, agent: Agent, sessionId: str
     `INSERT INTO chat_group_members (agent, session_id, group_id) VALUES (?, ?, ?)
      ON CONFLICT(agent, session_id) DO UPDATE SET group_id = excluded.group_id`,
   ).run(agent, sessionId, g.id);
-  return { ok: true, group: g };
+  return { ok: true, group: g, from };
+}
+
+/**
+ * One loom.log line per membership change, naming the route that made it. Nothing else records a
+ * move, so a chat found out of its group could not be traced to the request that took it out.
+ */
+export function chatGroupMoveLine(source: string, agent: string, sessionId: string, r: GroupResult<{ group: { id: number } | null; from: number | null }>): string | null {
+  if (!r.ok) return `groups: ${source} ${agent}:${sessionId} refused (${r.detail})`;
+  const to = r.group ? r.group.id : null;
+  if (to === r.from) return null;
+  return `groups: ${source} ${agent}:${sessionId} ${r.from ?? 'none'} -> ${to ?? 'none'}`;
+}
+
+export function logChatGroupMove(source: string, agent: string, sessionId: string, r: GroupResult<{ group: { id: number } | null; from: number | null }>, log: (m: string) => void = (m) => console.log('[loom] ' + m)): void {
+  const line = chatGroupMoveLine(source, agent, sessionId, r);
+  if (line) log(line);
 }
 
 /** `<agent>:<session>` -> its group, for every grouped chat. */
