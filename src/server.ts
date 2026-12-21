@@ -83,6 +83,7 @@ import { trustedFolders } from './orchstart.ts';
 import { MAX_LABEL, setOverride, setShipLabel } from './shipview.ts';
 import { createTag, deleteTag, listTags, setChatTags, updateTag } from './tags.ts';
 import { autoFileLiveChats, listGroups } from './chatgroups.ts';
+import { unsaveResumed } from './savedresume.ts';
 import { handleOrchRoute, orchPhoneInfo, orchSummary, orchTick } from './orchserver.ts';
 import { actionTick, deliveryHold, scheduledDraftIds, scheduledDrafts, type ActionIo } from './actionserver.ts';
 import { PRESEND_SYSTEM, PreSendWork, dbPreSendStore } from './actionsend.ts';
@@ -1408,6 +1409,8 @@ async function snapBaseAsync(): Promise<SnapBase> {
   return { defaultAgent, views, mtime, now };
 }
 
+// Keys live in the previous snapshot, so a chat that is newly live (resumed) can be told from one still open.
+let prevLiveKeys = new Set<string>();
 function assembleSnapshot({ defaultAgent, views, mtime, now }: SnapBase, { liveMap, names, stages, midTurn }: SnapLive): Snap {
   const live: Record<string, LiveLoc> = {};
   for (const [key, info] of liveMap) {
@@ -1451,6 +1454,27 @@ function assembleSnapshot({ defaultAgent, views, mtime, now }: SnapBase, { liveM
     }
   } catch {
     /* best effort: the chat just stays in the main list until the next pass */
+  }
+  // A saved chat that just came alive again was resumed: take it off Saved so it returns to the board.
+  try {
+    const liveNow = Object.values(live);
+    const wdb = liveNow.length || prevLiveKeys.size ? openDb() : null;
+    try {
+      if (wdb) {
+        for (const r of unsaveResumed(wdb, liveNow, prevLiveKeys, agentSessionKey)) {
+          const v = views.find((x) => x.agent === r.agent && x.session_id === r.session_id);
+          if (v) {
+            v.saved = false;
+            v.saved_at = 0;
+          }
+        }
+      }
+    } finally {
+      wdb?.close();
+    }
+    prevLiveKeys = new Set(Object.keys(live));
+  } catch {
+    /* best effort: the next snapshot tries again */
   }
   if (process.env.LOOM_DEBUG) {
     console.error(`[loom-debug] views=${views.length} live=${Object.keys(live).length}`);
