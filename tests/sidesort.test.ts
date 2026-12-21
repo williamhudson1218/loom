@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { SIDESORT_JS } from '../src/sidesort.ts';
 
 type Row = { id: string; started: number; stamp: number };
-const api = new Function(`${SIDESORT_JS}; return {sortModeOf,sortComparator,makeStamper,pinOrder,SORT_DEFAULT,sortAgeMs,sortAgeTip,isFlatList};`)() as {
+const api = new Function(`${SIDESORT_JS}; return {sortModeOf,sortComparator,makeStamper,pinOrder,SORT_DEFAULT,sortAgeMs,sortAgeTip,sortAgeLabel,newestStamp,staleTimeMs,isFlatList};`)() as {
   sortModeOf: (v: unknown) => string;
   sortComparator: (m: string, f: Record<string, (c: Row) => unknown>) => (a: Row, b: Row) => number;
   makeStamper: () => (key: string, sig: string, at: number) => number;
@@ -82,6 +82,36 @@ describe('pinOrder (stable reorder)', () => {
     const out = api.pinOrder(['a', 'b', 'c'], ['c', 'a'], { b: true, a: true });
     expect(out.slice().sort()).toEqual(['a', 'c']);
     expect(out[0]).toBe('a');
+  });
+});
+
+describe('stamp-driven age and families', () => {
+  const api2 = api as unknown as {
+    sortAgeLabel: (k: string, t: string) => string;
+    newestStamp: <T>(items: T[], f: (x: T) => number) => T;
+    staleTimeMs: (w: boolean, stamp: number, fresh: number) => number;
+    sortAgeTip: (s: number, a: number, r: (n: number) => string, k?: string) => string;
+  };
+  it('labels a working chat with when it started working, others plain', () => {
+    expect(api2.sortAgeLabel('working', '50m')).toBe('working \u00b7 50m');
+    expect(api2.sortAgeLabel('', '44m')).toBe('44m');
+    expect(api2.sortAgeTip(0, 9, (n) => n + 'x', 'working')).toBe('working since 9x');
+  });
+  it('a working chat sorts and reads by its stamp, below a newer your-turn chat', () => {
+    const stamp = api.makeStamper();
+    const w = stamp('w', 'w', 1000); // started working 50m ago
+    const t = stamp('t', 'turn', 1500);
+    expect([ { id: 'w', s: w }, { id: 't', s: t } ].sort((a, b) => b.s - a.s)[0].id).toBe('t');
+    expect(api.sortAgeMs('recent', 0, w)).toBe(1000);
+  });
+  it('stale is judged on the stamp, except for a working chat', () => {
+    expect(api2.staleTimeMs(false, 10, 99)).toBe(10);
+    expect(api2.staleTimeMs(true, 10, 99)).toBe(99);
+  });
+  it('a family takes the newest stamp, the root keeping ties', () => {
+    const fam = [{ id: 'parent', s: 100 }, { id: 'kid', s: 900 }, { id: 'kid2', s: 900 }];
+    expect(api2.newestStamp(fam, (x) => x.s).id).toBe('kid');
+    expect(api2.newestStamp([{ id: 'p', s: 5 }, { id: 'k', s: 5 }], (x) => x.s).id).toBe('p');
   });
 });
 

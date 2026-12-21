@@ -1413,7 +1413,14 @@ var fDraft=false, fIssue=false, onlyGroup=null;
 var sortMode=sortModeOf(lsGet('loom.sort')), stampOf=makeStamper(), lastOrder={}, staleSeen={}, CMP=null, pointerIn=false, pendingReorder=false;
 var collapsed=lsList('loom.grpCollapsed');
 const SORT_LABEL={new:'Started, newest first',old:'Started, oldest first',recent:'Recent activity'};
-const SF={started:c=>c.started_at||0,stamp:c=>stampOf(chatKey(c),(isWorking(c)?'w':'-')+st(c),fresh(c)),key:chatKey};
+function ownStamp(c){return stampOf(chatKey(c),(isWorking(c)?'w':'-')+st(c),fresh(c));}
+// A family root sorts, and shows its age, by the member with the newest stamp; everything else by its own.
+function famStampOf(c){const k=chatKey(c);if(!FAM.kids[k]||FAM.depth[k])return {ms:ownStamp(c),row:c};const r=newestStamp(famFlatten(FAM,c,chatKey),ownStamp);return {ms:ownStamp(r),row:r};}
+const SF={started:c=>c.started_at||0,stamp:c=>famStampOf(c).ms,key:chatKey};
+function recentAge(){return sortMode==='recent'&&tab!=='saved';}
+// The time Stale and the age tint judge: the stamp the row shows in Recent, last activity otherwise.
+function staleT(c){return recentAge()?staleTimeMs(isWorking(c),ownStamp(c),fresh(c)):fresh(c);}
+function famStaleT(c){const k=chatKey(c);return FAM.kids[k]&&!FAM.depth[k]?Math.max.apply(null,famFlatten(FAM,c,chatKey).map(staleT)):staleT(c);}
 // On the Saved tab the order is when a chat was saved; elsewhere the chosen sort.
 function rowComparator(){if(tab==='saved')return sortMode==='old'?(a,b)=>a.saved_at-b.saved_at:(a,b)=>b.saved_at-a.saved_at;return sortComparator(sortMode,SF);}
 function filterChipDefs(){const o=[];const proj=$('#proj').value;if(proj)o.push(['proj',proj]);if(sortMode!==SORT_DEFAULT)o.push(['sort',SORT_LABEL[sortMode]]);
@@ -1476,10 +1483,12 @@ function flatList(){return isFlatList(sortMode,groupBy,tab);}
 // Age tint on the sidebar row (moved here from the tmux panes). Same ramp as src/panetint.ts:
 // active within the hour is untinted; earlier today, yesterday, older warm up in that order.
 // Wall-clock day boundaries, not rolling 24h windows.
-function ageClass(c){if(c.arch)return '';const t=fresh(c);if(!t)return '';const now=Date.now();if(now-t<3600000)return '';const d=new Date(now);d.setHours(0,0,0,0);const today=d.getTime();if(t>=today)return ' age-today';return isStaleAge(t,now)?' age-old':' age-yday';}
+function ageClass(c){if(c.arch)return '';const t=famStaleT(c);if(!t)return '';const now=Date.now();if(now-t<3600000)return '';const d=new Date(now);d.setHours(0,0,0,0);const today=d.getTime();if(t>=today)return ' age-today';return isStaleAge(t,now)?' age-old':' age-yday';}
 // The row age is always recency (last activity), whatever the sort; the tooltip also gives the start.
 function rowAgeMs(c){if(c.arch)return c.last_active_at;return fresh(c);}
-function ageTip(c){if(c.arch)return 'active '+rel(c.last_active_at);return sortAgeTip(c.started_at,fresh(c),rel);}
+function rowAgeInfo(c){if(c.arch||!recentAge())return {ms:rowAgeMs(c),kind:''};const f=famStampOf(c);return {ms:f.ms,kind:isWorking(f.row)?'working':''};}
+function ageTip(c){if(c.arch)return 'active '+rel(c.last_active_at);const a=rowAgeInfo(c);return sortAgeTip(c.started_at,a.ms,rel,a.kind);}
+function ageText(c){const a=rowAgeInfo(c);return sortAgeLabel(a.kind,agoShort(a.ms));}
 function chatNameOf(c){const L=c.arch?null:DATA.live[chatKey(c)];return (L&&L.name)||'';}
 // The name is plain text (a click on it selects the row like anywhere else); only the small
 // icon, shown on row hover, copies it.
@@ -1510,7 +1519,7 @@ function srow(c){const prn=chatPrNum(c);const a=c.arch?' data-jsonl="'+esc(c.arc
 const chips=famChip(c)+(prn?'<span class="chp pr" title="'+esc(chatPrUrl(c))+'">PR #'+esc(prn)+'</span>':'')+(parkedOf(c)&&parkedOf(c).state==='replied'?'<span class="chp rp" title="'+esc(parkedOf(c).chip_tip||'someone replied in the thread')+'">'+esc(parkedOf(c).chip||'replied')+'</span>':'')+(c.arch?'':homeChipHtml(c))+(ownsSlack(c)?'<span class="chp sl">Slack'+(slackCountOf(c)>1?' '+slackCountOf(c):'')+'</span>':'')+(c.arch?'':rowTagChips(c))+(c.arch?'':actChip(c))+(c.arch?'':(draftsFor(c).length?'<span class="chp dr'+(draftsFor(c).every(d=>d.stale)?' stl" title="stale: '+esc(draftsFor(c)[0].stale_reason||''):'')+'">Draft</span>':'')+pipeCard(c)+shipCardChips(c));
 return '<div class="srow'+(isSel(c)?' sel':'')+(c.arch?' arch':'')+famCls(c)+ageClass(c)+'" data-tour="row" role="button" tabindex="0" aria-haspopup="menu" data-sid="'+esc(c.session_id)+'" data-agent="'+esc(c.agent)+'"'+a+(c.arch?'':' draggable="true"')+'>'+
 '<span class="sdot '+dotCls(c)+'" title="'+esc(DOT_LABEL[dotCls(c)])+'"></span>'+agRowFace(c)+
-'<span class="sbody"><span class="shead"><span class="stitle" title="'+esc(disp(c))+'">'+famCaret(c)+(c.arch?'':shipMark(c))+(c.provisional?'<span class="badge info" title="not indexed yet">new</span> ':'')+esc(disp(c))+'</span><span class="sage" title="'+esc(ageTip(c))+'">'+esc(agoShort(rowAgeMs(c)))+'</span></span>'+'<span class="sline">'+subLine(c)+(chips?'<span class="schips">'+chips+'</span>':'')+'</span></span></div>';}
+'<span class="sbody"><span class="shead"><span class="stitle" title="'+esc(disp(c))+'">'+famCaret(c)+(c.arch?'':shipMark(c))+(c.provisional?'<span class="badge info" title="not indexed yet">new</span> ':'')+esc(disp(c))+'</span><span class="sage" title="'+esc(ageTip(c))+'">'+esc(ageText(c))+'</span></span>'+'<span class="sline">'+subLine(c)+(chips?'<span class="schips">'+chips+'</span>':'')+'</span></span></div>';}
 // Tags: names live on each chat, colours in DATA.tags. Filter and group-by persist.
 function lsList(k){try{const v=JSON.parse(lsGet(k)||'[]');return Array.isArray(v)?v.map(String):[];}catch(e){return [];}}
 var tagSel=lsList('loom.tagFilter'), groupBy=lsGet('loom.groupBy')==='tag'?'tag':'status';
@@ -1558,7 +1567,7 @@ function sidebarRows(rows,noStale){famReset();let h=ghostRows();const selKey=sel
     const ug=splitUserGroups(rows,DATA.groups||[],c=>c.group?c.group.id:0,false);rows=ug.rest;hasUg=ug.groups.length>0;h+=ug.groups.map(g=>userGroupSection(g,selKey)).join('');
     if(!narrowed)h+=emptyFold(emptyGroupsOf(DATA.groups||[],ug));}
   // Families first: a family is one unit for staleness and for its section (the most urgent member decides).
-  const fm=famBuild(rows),famFresh=c=>fm.kids[chatKey(c)]?Math.max.apply(null,famFlatten(fm,c,chatKey).map(fresh)):fresh(c);rows=fm.roots;
+  const fm=famBuild(rows),famFresh=c=>fm.kids[chatKey(c)]?Math.max.apply(null,famFlatten(fm,c,chatKey).map(staleT)):staleT(c);rows=fm.roots;
   if(!noStale&&tab==='board'){const sp=splitStale(rows,chatKey,famFresh,staleSeen,pointerIn,Date.now());if(sp.moved)pendingReorder=true;staleSeen=sp.next;rows=sp.main;stale=sp.stale;}
   (flatList()?[{name:'Chats',tag:'',rows:rows,flat:!hasUg}]:groupChats(rows,groupBy,famFacade(GF,fm,chatKey))).forEach(g=>{const gk=groupBy+':'+g.name;if(onlyGroup&&onlyGroup!==g.name)return;
     let gr=g.rows;if(hasUg&&flatList()&&!gr.length)return;

@@ -32,9 +32,18 @@ function makeStamper(){
   var seen={};
   return function(key,sig,at){var s=seen[key];if(!s||s.sig!==sig)s=seen[key]={sig:sig,at:at};else if(at<s.at)s.at=at;return s.at;};
 }
-// The age a row shows is the sort key: started for the Started sorts, last activity for Recent.
-function sortAgeMs(mode,startedAt,freshMs){return mode==='recent'?freshMs:(startedAt||freshMs);}
-function sortAgeTip(startedAt,freshMs,relf){return (startedAt?'Started '+relf(startedAt)+' \u00b7 ':'')+'active '+relf(freshMs);}
+// The age a row shows is the sort key: started for the Started sorts, the recency stamp (passed as stampMs) for Recent.
+function sortAgeMs(mode,startedAt,stampMs){return mode==='recent'?stampMs:(startedAt||stampMs);}
+// kind 'working' tells the tooltip the age is when the chat started working, not its last turn.
+function sortAgeTip(startedAt,ageMs,relf,kind){return (startedAt?'Started '+relf(startedAt)+' \u00b7 ':'')+(kind==='working'?'working since ':'active ')+relf(ageMs);}
+// Row label for the age: a working chat reads "working \u00b7 50m" (when it started working), others the plain age.
+function sortAgeLabel(kind,text){return kind==='working'?'working \u00b7 '+text:text;}
+// The member with the newest stamp (first wins a tie, so a family's root keeps it). A family sorts and
+// shows the age of this member, so a quiet parent does not bury a child that just needs you.
+function newestStamp(items,stampf){var best=items[0],b=stampf(best);for(var i=1;i<items.length;i++){var v=stampf(items[i]);if(v>b){b=v;best=items[i];}}return best;}
+// The time the Stale split and the age tint judge in Recent mode: the stamp the row shows. A working chat
+// is never judged on when it started working (it is live, its last activity is the truth).
+function staleTimeMs(working,stampMs,freshMs){return working?freshMs:stampMs;}
 // Recent activity is one flat list (no status groups, so rows do not jump between groups as state changes); tag groups stay.
 function isFlatList(mode,groupBy,tab){return mode==='recent'&&groupBy==='status'&&tab!=='saved';}
 // THE stale rule (one definition): a chat is stale when its last activity is older than the
