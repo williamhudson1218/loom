@@ -485,8 +485,10 @@ export function sessionsPayload(
   return { sections, groups: groups.map((g) => ({ id: g.id, name: g.name })), counts, outbox_pending: drafts.length };
 }
 
-/** Claude Code shows in tmux as its version string (2.1.233) or `claude`. */
-export const isClaudeCommand = (cmd: string): boolean => /^\d+\.\d+\.\d+$/.test(cmd.trim()) || cmd.trim() === 'claude';
+/** Claude Code shows in tmux as its version string (2.1.233), `claude`, or `claude.exe` — the
+ *  npm bin's real name (claude -> bin/claude.exe), which the kernel's comm reports whenever the
+ *  process hasn't rewritten its title to the version. Older builds set the title; newer ones don't. */
+export const isClaudeCommand = (cmd: string): boolean => { const c = cmd.trim(); return /^\d+\.\d+\.\d+$/.test(c) || c === 'claude' || c === 'claude.exe'; };
 /** The pane is running the chat's own agent right now. Codex shows as `codex` (native install) or `node` (the npm launcher). */
 export const isAgentCommand = (agent: Agent, cmd: string): boolean => (agent === 'codex' ? /^(codex|node)$/.test(cmd.trim()) : isClaudeCommand(cmd));
 

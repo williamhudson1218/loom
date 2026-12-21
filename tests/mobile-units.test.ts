@@ -400,8 +400,8 @@ describe('sessions and transcripts for the phone', () => {
   });
 
   it('recognises Claude panes only by their command', () => {
-    for (const ok of ['2.1.233', 'claude', '10.0.1\n']) expect(isClaudeCommand(ok), ok).toBe(true);
-    for (const no of ['zsh', 'node', 'nvim', 'codex', '2.1', '', 'claude-x']) expect(isClaudeCommand(no), no).toBe(false);
+    for (const ok of ['2.1.233', 'claude', 'claude.exe', '10.0.1\n']) expect(isClaudeCommand(ok), ok).toBe(true);
+    for (const no of ['zsh', 'node', 'nvim', 'codex', '2.1', '', 'claude-x', 'claude.ex']) expect(isClaudeCommand(no), no).toBe(false);
   });
 
   it('reads the transcript with tool calls as one-liners', () => {
