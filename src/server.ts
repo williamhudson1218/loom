@@ -1461,7 +1461,7 @@ function assembleSnapshot({ defaultAgent, views, mtime, now }: SnapBase, { liveM
     const wdb = liveNow.length || prevLiveKeys.size ? openDb() : null;
     try {
       if (wdb) {
-        for (const r of unsaveResumed(wdb, liveNow, prevLiveKeys, agentSessionKey)) {
+        for (const r of unsaveResumed(wdb, liveNow, prevLiveKeys, (a, sid) => agentSessionKey(a as Agent, sid))) {
           const v = views.find((x) => x.agent === r.agent && x.session_id === r.session_id);
           if (v) {
             v.saved = false;
