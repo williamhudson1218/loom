@@ -41,14 +41,22 @@ export const VOICE = {
   kokoroVoice: 'af_heart',
 };
 
-/** The voices a phone can choose between (all in Kokoro's voices file). The first is the default. */
+/** The voices a phone can choose between (all in Kokoro's voices file). The first is the default,
+ *  and they are ordered by group (accent + gender) so the phone's picker can header them in place.
+ *  A curated set: Kokoro ships ~30 English voices, but many sound rough, so these are the good ones. */
 export const VOICES = [
   { id: 'af_heart', name: 'Heart', kind: 'woman, American' },
   { id: 'af_bella', name: 'Bella', kind: 'woman, American' },
-  { id: 'bf_emma', name: 'Emma', kind: 'woman, British' },
+  { id: 'af_nicole', name: 'Nicole', kind: 'woman, American' },
+  { id: 'af_aoede', name: 'Aoede', kind: 'woman, American' },
   { id: 'am_michael', name: 'Michael', kind: 'man, American' },
   { id: 'am_fenrir', name: 'Fenrir', kind: 'man, American' },
+  { id: 'am_puck', name: 'Puck', kind: 'man, American' },
+  { id: 'bf_emma', name: 'Emma', kind: 'woman, British' },
+  { id: 'bf_isabella', name: 'Isabella', kind: 'woman, British' },
   { id: 'bm_george', name: 'George', kind: 'man, British' },
+  { id: 'bm_fable', name: 'Fable', kind: 'man, British' },
+  { id: 'bm_daniel', name: 'Daniel', kind: 'man, British' },
 ];
 /** What the phone sent, if it is one of ours; otherwise the default. */
 export const voiceId = (v: unknown): string => VOICES.find((x) => x.id === v)?.id ?? VOICE.kokoroVoice;

@@ -346,8 +346,10 @@ describe('voice routes', () => {
   it('offers the voices, speaks in the one the phone chose, and falls back to the default for an unknown one', async () => {
     const st = await call('GET', '/m/api/voice/status');
     expect(st.body.voices).toEqual(VOICES);
-    expect(VOICES.filter((v) => v.kind.startsWith('man'))).toHaveLength(3);
-    expect(VOICES.filter((v) => v.kind.startsWith('woman'))).toHaveLength(3);
+    expect(VOICES.filter((v) => v.kind.startsWith('man'))).toHaveLength(6);
+    expect(VOICES.filter((v) => v.kind.startsWith('woman'))).toHaveLength(6);
+    expect(VOICES.filter((v) => v.kind.endsWith('American')).length).toBeGreaterThan(0);
+    expect(VOICES.filter((v) => v.kind.endsWith('British')).length).toBeGreaterThan(0);
     voicesUsed.length = 0;
     await post('/m/api/voice/say', { text: 'Hello there.', part: 0, voice: 'bm_george' });
     await post('/m/api/voice/say', { text: 'Hello there.', part: 0, voice: '../../etc' });

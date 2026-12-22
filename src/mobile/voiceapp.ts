@@ -140,7 +140,7 @@ function open(opts) {
   t.pttBtn = btn('talkseg', 'Push to talk', function () { setPtt(t, true); });
   var seg = el('div', 'talksegs'); seg.appendChild(t.freeBtn); seg.appendChild(t.pttBtn);
   t.holdBtn = btn('talkchip', '', function () { setHold(t, !t.hold); }, 'Keep the microphone open');
-  t.voiceBtn = btn('talkchip', '', function () { nextVoice(t); }, 'Change the voice');
+  t.voiceBtn = btn('talkchip', '', function () { openVoiceSheet(t); }, 'Change the voice');
   var ctl = el('div', 'talkctl'); ctl.appendChild(t.muteBtn); ctl.appendChild(seg);
   var optRow = el('div', 'talkctl talkopts'); optRow.appendChild(t.voiceBtn); optRow.appendChild(t.holdBtn);
   t.label = el('div', 'talklabel'); t.status = el('div', 'talkstatus'); t.hint = el('div', 'talkhint'); t.live = el('div', 'talklive');
@@ -197,6 +197,7 @@ function wake(t) {
 function close() {
   var t = T; if (!t) return;
   T = null; t.alive = false;
+  closeVoiceSheet(t);
   t.timers.forEach(clearTimeout); clearInterval(t.poll);
   stopMic(t, true);
   if (AUD) { try { AUD.pause(); } catch (e) {} }
@@ -265,19 +266,64 @@ function voiceNow(t) {
   for (var i = 0; i < t.voices.length; i++) if (t.voices[i].id === id) return t.voices[i];
   return t.voices[0] || null;
 }
-// Each tap moves to the next voice and lets it say a line, when nothing else is being said.
-function nextVoice(t) {
-  var cur = voiceNow(t); if (!cur) return;
-  var v = t.voices[(t.voices.indexOf(cur) + 1) % t.voices.length];
-  savePref('voice', v.id); paintCtl(t);
+// A few sample lines for previews. They rotate, so trying several voices in a row mixes up what
+// they say, the way voice pickers usually do.
+var SAMPLES = [
+  'Hi there, this is how I sound.',
+  'I can read your updates aloud while you step away from the keyboard.',
+  'The quick brown fox jumps over the lazy dog.',
+  'Tap a voice to hear it, then tap Done to keep it.'
+];
+var sampleIx = 0;
+// Choose a voice and hear a sample, when nothing else is being said. savePref lands first so the
+// pick sticks even if the sample can't play (mid-turn), and the next sample line is used each time.
+function previewVoice(t, v) {
+  savePref('voice', v.id);
   t.hint.textContent = v.name + ', ' + v.kind;
   if (t.playing || !(t.state === 'ptt' || t.state === 'idle' || t.state === 'muted' || t.state === 'error')) return;
-  sayPart('Hi, I am ' + v.name + '. This is how I sound.', 0).then(function (j) {
+  var line = SAMPLES[sampleIx % SAMPLES.length]; sampleIx++;
+  sayPart(line, 0).then(function (j) {
     if (!j || !t.alive || voicePref() !== v.id || t.playing || !AUD) return;
     AUD.onended = null; AUD.onerror = null; AUD.muted = false;
     AUD.src = '/m/api/voice/audio?id=' + encodeURIComponent(j.audio);
     var p = AUD.play(); if (p && p.catch) p.catch(function () {});
   });
+}
+// "woman, American" -> "American · women"
+function groupLabel(kind) {
+  var parts = String(kind || '').split(',');
+  var g = flat(parts[0]), a = (parts[1] || '').trim();
+  var plural = g === 'woman' ? 'women' : g === 'man' ? 'men' : g;
+  return (a ? a + ' · ' : '') + plural;
+}
+// The voice picker: a bottom sheet listing the voices grouped by accent and gender. Tapping a row
+// sets it and plays a sample; the chosen one keeps a check. Tap Done or the backdrop to close.
+function openVoiceSheet(t) {
+  if (!t.voices.length || t.sheet) return;
+  var ov = el('div', 'overlay talksheet');
+  var sheet = el('div', 'sheet');
+  sheet.appendChild(el('div', 'ttl', 'Voice'));
+  var list = el('div', 'vlist'), rows = [], lastKind = '';
+  function mark() {
+    var id = voicePref() || (t.voices[0] && t.voices[0].id);
+    for (var i = 0; i < rows.length; i++) rows[i].el.setAttribute('aria-pressed', rows[i].id === id ? 'true' : 'false');
+  }
+  t.voices.forEach(function (v) {
+    if (v.kind !== lastKind) { list.appendChild(el('div', 'vgrp', groupLabel(v.kind))); lastKind = v.kind; }
+    var row = btn('vrow', '', function () { previewVoice(t, v); mark(); paintCtl(t); });
+    row.appendChild(el('span', 'vname', v.name));
+    row.appendChild(el('span', 'vtick', '✓'));
+    rows.push({ el: row, id: v.id });
+    list.appendChild(row);
+  });
+  sheet.appendChild(list);
+  sheet.appendChild(btn('talkchip vdone', 'Done', function () { closeVoiceSheet(t); }));
+  ov.appendChild(sheet);
+  ov.addEventListener('click', function (e) { if (e.target === ov) closeVoiceSheet(t); });
+  t.sheet = ov; document.body.appendChild(ov); mark();
+}
+function closeVoiceSheet(t) {
+  if (t.sheet) { try { t.sheet.remove(); } catch (e) {} t.sheet = null; }
 }
 function setPtt(t, on) {
   t.ptt = !!on; t.muted = false; savePtt(t.ptt); paintCtl(t);
@@ -687,4 +733,14 @@ export const VOICE_CSS = String.raw`
 .talkmsg b { display:block; font-size:11.5px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted, #9aa3b5); margin-bottom:1px; }
 .talkmsg.you span { color:var(--text, #e8eaf0); }
 .talkmsg.agent span { color:var(--text2, #c5cbd8); }
+.talksheet { z-index:70; }
+.vlist { display:flex; flex-direction:column; }
+.vgrp { font-size:11.5px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted, #9aa3b5); margin:12px 0 2px; }
+.vgrp:first-child { margin-top:0; }
+.vrow { display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; border:0; background:transparent; color:inherit; border-radius:10px; padding:12px; font:500 16px/1.2 inherit; text-align:left; }
+.vrow[aria-pressed="true"] { background:var(--surface2, rgba(255,255,255,.06)); }
+.vname { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.vtick { flex:none; color:var(--accent, #7aa8ff); font-weight:700; opacity:0; }
+.vrow[aria-pressed="true"] .vtick { opacity:1; }
+.vdone { align-self:flex-end; }
 `;
