@@ -59,12 +59,45 @@ function linked(text) {
   if (i < s.length) f.appendChild(document.createTextNode(s.slice(i)));
   return f;
 }
+// Live agents by name -> chat key, for turning @mentions and bare names into links (in both Will's
+// messages and the agents'). Rebuilt only when the set of live names changes. An agent that has
+// ended is not in S.sessions, so its name stays plain text and never becomes a dead link.
+var AG = { sig: '', map: null, re: null };
+function agEsc(s) { return s.replace(/[^\w-]/g, function (c) { return '\\' + c; }); }
+function agentIndex() {
+  var rows = (S.sessions || []).filter(function (s) { return s.name && s.key; });
+  var sig = rows.map(function (s) { return s.name.toLowerCase() + '\u0001' + s.key; }).sort().join('\u0002');
+  if (sig === AG.sig) return AG;
+  var map = {};
+  rows.forEach(function (s) { var n = s.name.toLowerCase(); if (!map[n]) map[n] = s.key; });
+  var names = Object.keys(map).sort(function (a, b) { return b.length - a.length; });
+  AG.sig = sig; AG.map = map;
+  AG.re = names.length ? new RegExp('(^|[^\\w-])(@?)(' + names.map(agEsc).join('|') + ')(?![\\w-])', 'gi') : null;
+  return AG;
+}
+// A text run with any live-agent name (optionally @-prefixed) turned into a link that opens that
+// chat; everything else keeps the ordinary URL linkifier.
+function agentize(text) {
+  var s = String(text == null ? '' : text), ix = agentIndex();
+  if (!ix.re) return linked(s);
+  var f = document.createDocumentFragment(), i = 0, m;
+  ix.re.lastIndex = 0;
+  while ((m = ix.re.exec(s))) {
+    var key = ix.map[m[3].toLowerCase()];
+    if (!key) continue;
+    f.appendChild(linked(s.slice(i, m.index) + m[1]));
+    f.appendChild(h('a', { href: '#s=' + encodeURIComponent(key), class: 'lnk agentlnk', text: m[2] + m[3] }));
+    i = m.index + m[0].length;
+  }
+  if (i < s.length) f.appendChild(linked(s.slice(i)));
+  return f;
+}
 // An agent reply as elements: mdBlocks/mdInline (src/mobile/mdparse.ts) parse, this builds with
 // textContent only. Text spans still go through linked(), so bare and Slack-style links tap.
 function mdSpans(text) {
   var f = document.createDocumentFragment();
   mdInline(text).forEach(function (sp) {
-    if (sp.t === 'text') f.appendChild(linked(sp.v));
+    if (sp.t === 'text') f.appendChild(agentize(sp.v));
     else if (sp.t === 'code') f.appendChild(h('code', { text: sp.v }));
     else if (sp.t === 'a') f.appendChild(h('a', { href: sp.href, target: '_blank', rel: 'noopener noreferrer', class: 'lnk', text: sp.v }));
     else { var el = document.createElement(sp.t === 'b' ? 'strong' : 'em'); el.appendChild(mdSpans(sp.v)); f.appendChild(el); }
@@ -1419,11 +1452,11 @@ function detailScreen(r) {
   }
   function msgKey(m) { return m.role + '\u0001' + (m.src ? m.src.kind + ':' + m.src.label : '') + '\u0001' + m.text; }
   function msgEl(m) {
-    if (m.role === 'user' && m.src) return h('div', { class: 'm-agent k-' + m.src.kind + (m.src.kind === 'agent' ? ' md' : '') }, h('div', { class: 'm-from', text: m.src.kind === 'agent' ? 'from ' + m.src.label : m.src.label }), m.src.kind === 'agent' ? mdView(m.text) : linked(m.text));
+    if (m.role === 'user' && m.src) return h('div', { class: 'm-agent k-' + m.src.kind + (m.src.kind === 'agent' ? ' md' : '') }, h('div', { class: 'm-from', text: m.src.kind === 'agent' ? 'from ' + m.src.label : m.src.label }), m.src.kind === 'agent' ? mdView(m.text) : agentize(m.text));
     if (m.role === 'user') {
       // A message sent from this app carries a leading [mobile] for the agent; here it is a small tag.
       var tagged = /^\[mobile\](\s+\[voice\])?(\s+|$)/.exec(m.text);
-      return h('div', { class: 'm-user' }, tagged ? h('span', { class: 'mtag', text: tagged[1] ? 'voice' : 'mobile' }) : null, linked(tagged ? m.text.slice(tagged[0].length) : m.text));
+      return h('div', { class: 'm-user' }, tagged ? h('span', { class: 'mtag', text: tagged[1] ? 'voice' : 'mobile' }) : null, agentize(tagged ? m.text.slice(tagged[0].length) : m.text));
     }
     if (m.role === 'thinking') return thinkingRow(m.text);
     if (m.role === 'event') return h('div', { class: 'm-event', role: 'separator' }, h('span', { text: m.text }));

@@ -59,6 +59,15 @@ describe('rendering', () => {
     expect(APP_CSS).toContain('.m-agent');
     expect(APP_CSS).toContain('--agent-bg');
   });
+  it('linkifies live-agent names to their chats (deep links), in both message paths', () => {
+    expect(APP_JS).toContain('function agentize(');
+    // the text span of an agent reply and the user's own bubble both go through agentize
+    expect(APP_JS).toContain("if (sp.t === 'text') f.appendChild(agentize(sp.v));");
+    expect(APP_JS).toContain("agentize(tagged ? m.text.slice(tagged[0].length) : m.text)");
+    // a jump opens that chat via the #s= route, and ended agents (not in S.sessions) stay plain
+    expect(APP_JS).toContain("'#s=' + encodeURIComponent(key)");
+    expect(APP_CSS).toContain('.agentlnk');
+  });
 });
 
 describe('classifyInjected, as Claude Code actually wraps them', () => {

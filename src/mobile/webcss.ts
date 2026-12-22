@@ -314,6 +314,8 @@ a.where.lnk { color: var(--text); text-decoration: underline; text-decoration-co
 .ctx .openlnk { margin-left: 0; font-weight: 600; color: var(--accent); text-decoration: none; white-space: nowrap; }
 .lnk { color: inherit; text-decoration: underline; text-underline-offset: 2px; word-break: break-all; }
 .m-asst .lnk, .dtext .lnk { color: var(--accent); }
+/* An in-app jump to another agent's chat (not an external link): accent, dotted, never broken mid-name. */
+.agentlnk { color: var(--accent); font-weight: 600; text-decoration-style: dotted; word-break: normal; cursor: pointer; }
 .warnband { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.4; padding: 8px 10px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); }
 .warnband.held { background: rgba(127,127,127,.12); color: var(--accent); }
 .dtext { font-size: 15px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
