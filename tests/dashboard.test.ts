@@ -625,6 +625,17 @@ describe('tag UI wiring', () => {
     const html = renderDashboard([], 9999, {}, 'claude', [], [], '', null, [{ name: 'ach', color: '#79b1ff', count: 2 }]);
     expect(html).toContain('"tags":[{"name":"ach","color":"#79b1ff","count":2}]');
   });
+
+  it('deep-links live-agent names in the detail transcript, opening that chat on click', () => {
+    const html = renderDashboard([], 9999, {}, 'claude');
+    expect(html).toContain('function agentLinkHtml(');
+    // both transcript paths (the user's own and the agents') run their escaped text through it
+    expect(html).toContain('agentLinkHtml(esc(m.text))');
+    // a click on an agent link opens that chat; ended agents are not live so they never match
+    expect(html).toContain("e.target.closest('a.agentlnk')");
+    expect(html).toContain('selectChat(a.dataset.sid,a.dataset.agent,null)');
+    expect(html).toContain('#mmsgs .agentlnk');
+  });
 });
 
 

@@ -1015,6 +1015,7 @@ ${TEST_LINKS_CSS}
   #mdetail { flex:1 1 300px; max-width:420px; min-width:0; overflow-y:auto; display:flex; flex-direction:column; gap:14px; padding-bottom:16px; }
   #mmsgs .msg { max-width:100%; align-self:stretch; box-sizing:border-box; flex:none; }
   #mmsgs .msg.agent { align-self:center; max-width:85%; }
+  #mmsgs .agentlnk { color:#7aa8ff; font-weight:600; text-decoration:underline dotted; cursor:pointer; }
   #mbanner:empty { display:none; }
   .banner { padding:12px 14px; border-radius:10px; border:1px solid #2a2f40; background:#121620; display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
   .banner .bt { flex:1 1 260px; min-width:0; }
@@ -1586,6 +1587,7 @@ function launchAct(act,id,btn){const g=(DATA.launches||[]).find(x=>x.id===id);if
   btn.disabled=true;fetch('/api/new-thread/'+act,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id})}).then(r=>r.json()).then(j=>{toast(j.ok?(act==='retry'?'relaunched in '+(j.where||'a new pane'):'dismissed'):(j.detail||'failed'),j.ok?'#1f6f3f':'#8a2b2e');if(!j.ok)btn.disabled=false;refresh();setTimeout(refresh,2000);}).catch(()=>{btn.disabled=false;toast('server off','#8a2b2e');});}
 function rowChat(r){if(r.classList.contains('ghost'))return null;if(r.dataset.jsonl){const h=archHits.find(x=>x.session_id===r.dataset.sid);return h?archChat(h):null;}return DATA.chats.find(c=>c.agent===r.dataset.agent&&c.session_id===r.dataset.sid)||null;}
 function wireSidebar(){const sl=$('#sidelist');
+  $('#mmsgs').addEventListener('click',e=>{const a=e.target.closest('a.agentlnk');if(!a)return;e.preventDefault();selectChat(a.dataset.sid,a.dataset.agent,null);});
   $('#list').addEventListener('click',e=>{const r=e.target.closest('.tsrow');if(r)selectTerminal(r.dataset.term,r.dataset.win);});
   $('#list').addEventListener('keydown',e=>{const r=e.target.closest&&e.target.closest('.tsrow');if(r&&e.key==='Enter'){e.preventDefault();selectTerminal(r.dataset.term,r.dataset.win);}});
   sl.addEventListener('click',e=>{const la=e.target.closest('[data-lact]');if(la){e.stopPropagation();const row=la.closest('[data-lid]');if(row)launchAct(la.dataset.lact,row.dataset.lid,la);return;}const hm=e.target.closest('[data-home]');if(hm){e.stopPropagation();testOpen(hm.dataset.home);return;}const cn=e.target.closest('[data-copyname]');if(cn){e.stopPropagation();copyName(cn.dataset.copyname);return;}const fc=e.target.closest('[data-fam]');if(fc){e.stopPropagation();famToggle(fc.dataset.fam);return;}const r=e.target.closest('.srow[data-sid]');if(!r||e.target.closest('button,a'))return;const c=rowChat(r);if(c)selectChat(c.session_id,c.agent,c.arch||null);});
@@ -2051,7 +2053,14 @@ function wireRename(){$('#rncancel').onclick=closeRename;$('#rnsave').onclick=sa
 // ---- Transcript tab -----------------------------------------------------------
 // A chat's transcript, fetched and rendered the same way for the Board and the Watchers tab (watcherview.ts).
 function transcriptUrl(sid,agent){return '/api/transcript?session='+encodeURIComponent(sid)+'&agent='+encodeURIComponent(agent);}
-function transcriptMsgsHtml(d){return d.messages.map(m=>m.role==='user'&&m.src?'<div class="msg agent"><div class="who">'+(m.src.kind==='agent'?'from '+esc(m.src.label):esc(m.src.label))+'</div>'+esc(m.text)+'</div>':'<div class="msg '+m.role+'"><div class="who">'+(m.role==='user'?'You':agentLabel(d.agent))+'</div>'+esc(m.text)+'</div>').join('')||'<p class="muted">no messages yet</p>';}
+// Live agents by pane name -> their chat, for deep-linking @mentions and bare names in the detail
+// transcript. Names are [a-z0-9-] (unaffected by esc), so a name is matched on the already-escaped
+// text and matching a longer token (blue-vanilla-2) is ruled out by the boundaries. An agent that
+// has ended is not live, so it never matches and stays plain text.
+function agSafe(n){return /^[a-z0-9-]+$/i.test(n);}
+function agLinkMap(){var map={},names=[];(DATA.chats||[]).forEach(function(c){if(c.arch)return;var L=DATA.live[chatKey(c)];var n=L&&L.name?String(L.name).toLowerCase():'';if(n&&agSafe(n)&&!map[n]){map[n]={sid:c.session_id,agent:c.agent};names.push(n);}});names.sort(function(a,b){return b.length-a.length;});return {map:map,re:names.length?new RegExp('(^|[^A-Za-z0-9_-])(@?)('+names.join('|')+')(?![A-Za-z0-9_-])','gi'):null};}
+function agentLinkHtml(s){var ix=agLinkMap();if(!ix.re)return s;var out='',i=0,m;ix.re.lastIndex=0;while((m=ix.re.exec(s))){var hit=ix.map[m[3].toLowerCase()];if(!hit){continue;}out+=s.slice(i,m.index)+m[1]+'<a class="agentlnk" data-sid="'+esc(hit.sid)+'" data-agent="'+esc(hit.agent)+'">'+m[2]+m[3]+'</a>';i=m.index+m[0].length;}return out+s.slice(i);}
+function transcriptMsgsHtml(d){return d.messages.map(m=>m.role==='user'&&m.src?'<div class="msg agent"><div class="who">'+(m.src.kind==='agent'?'from '+esc(m.src.label):esc(m.src.label))+'</div>'+agentLinkHtml(esc(m.text))+'</div>':'<div class="msg '+m.role+'"><div class="who">'+(m.role==='user'?'You':agentLabel(d.agent))+'</div>'+agentLinkHtml(esc(m.text))+'</div>').join('')||'<p class="muted">no messages yet</p>';}
 function loadTranscript(toBottom){if(!sel)return;const req=selKey();var u=transcriptUrl(sel.sid,sel.agent);if(sel.arch)u+='&jsonl='+encodeURIComponent(sel.arch.jsonl)+'&proj='+encodeURIComponent(sel.arch.proj)+'&title='+encodeURIComponent(sel.arch.title);
   fetch(u).then(r=>r.json()).then(d=>{if(selKey()!==req||!d.ok)return;const wrap=$('#mmsgs');const atBottom=wrap.scrollTop+wrap.clientHeight>=wrap.scrollHeight-50;
     const last=d.messages.length?d.messages[d.messages.length-1].text:'';const sig=d.messages.length+':'+last.length;
