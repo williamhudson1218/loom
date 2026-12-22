@@ -876,7 +876,9 @@ function orchCard(o) {
       h('span', { class: 'stail orchsub', text: sub })));
   var voice = live ? h('button', { class: 'orchvoice', 'aria-label': 'Talk to the orchestrator', title: 'Talk', on: { click: function () {
     if (!window.LoomTalk) { toast('Conversation mode didn’t load'); return; }
-    window.LoomTalk.open({ key: o.key, name: 'Orchestrator' });
+    var cur = window.LoomTalk.current && window.LoomTalk.current();
+    if (cur && cur.key === o.key) window.LoomTalk.expand();
+    else window.LoomTalk.open({ key: o.key, name: 'Orchestrator' });
     location.hash = '#s=' + encodeURIComponent(o.key);
   } } }, icon('talk')) : null;
   return h('div', { class: 'orchcard' + (live ? '' : ' off') }, main, voice);
@@ -1745,8 +1747,11 @@ function detailScreen(r) {
   screenEl.appendChild(dscr);
   top = setFloat({ label: sess.topic || sess.name || 'Session', dot: true, persona: sess.persona || null, extra: [talkBtn, moreBtn], back: key.indexOf('archive:') === 0 ? { label: 'Back to search', fn: function () { location.hash = '#search'; } } : null });
   talkBtn.addEventListener('click', function () {
-    if (!canReply) { toast('This session isn’t live on your Mac'); return; }
     if (!window.LoomTalk) { toast('Conversation mode didn’t load'); return; }
+    // A conversation already going for this chat (maybe detached): come back to it, don't restart it.
+    var cur = window.LoomTalk.current && window.LoomTalk.current();
+    if (cur && cur.key === key) { window.LoomTalk.expand(); return; }
+    if (!canReply) { toast('This session isn’t live on your Mac'); return; }
     window.LoomTalk.open({ key: key, name: sess.name || sess.topic || 'session', onClose: function () { if (alive) load(); } });
   });
   paintHead(); paintEnabled(); grow();
@@ -1754,7 +1759,9 @@ function detailScreen(r) {
   var cached = CHATCACHE[key];
   if (cached) { lastMsgs = cached.msgs; histStart = cached.start; reconcile(lastMsgs); paintHead(); paintMsgs(lastMsgs); }
   var p = poll(function () { if (liveOn || Date.now() - lastLoad >= 2900) load(); }, 1500);
-  return { stop: function () { alive = false; if (dict) { dict.cancel(); dict = null; } p.stop(); sentQ.forEach(dropSent); sentQ = []; kit.stop(); rdCancel(); if (window.LoomTalk) { window.LoomTalk.stopReading(); window.LoomTalk.close(); } } };
+  // Leaving the chat detaches conversation mode (keeps it running, shows the pill) rather than ending
+  // it, so the voice follows you around the app. The red End button inside the overlay still closes it.
+  return { stop: function () { alive = false; if (dict) { dict.cancel(); dict = null; } p.stop(); sentQ.forEach(dropSent); sentQ = []; kit.stop(); rdCancel(); if (window.LoomTalk) { window.LoomTalk.stopReading(); window.LoomTalk.minimize(); } } };
 }
 
 // ---- drafts: the card and its sheets, shared by the Outbox tab and a chat's dock -------

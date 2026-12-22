@@ -68,6 +68,14 @@ describe('rendering', () => {
     expect(APP_JS).toContain("'#s=' + encodeURIComponent(key)");
     expect(APP_CSS).toContain('.agentlnk');
   });
+  it('detaches conversation mode on leaving a chat and re-attaches instead of restarting', () => {
+    // leaving a chat keeps the voice session alive (minimize), it is no longer torn down
+    expect(APP_JS).toContain('window.LoomTalk.minimize();');
+    expect(APP_JS).not.toContain('window.LoomTalk.close(');
+    // tapping Talk on a chat that already has a session comes back to it rather than reopening
+    expect(APP_JS).toContain('window.LoomTalk.current()');
+    expect(APP_JS).toContain('window.LoomTalk.expand()');
+  });
 });
 
 describe('classifyInjected, as Claude Code actually wraps them', () => {

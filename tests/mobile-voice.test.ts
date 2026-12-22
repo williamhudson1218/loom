@@ -537,6 +537,20 @@ describe('the Talk overlay script', () => {
     expect(VOICE_JS.match(/getUserMedia\(\{/g)).toHaveLength(1);
   });
 
+  it('detaches into a pill that keeps running with the mic let go', () => {
+    // minimize/expand/current are part of the public surface the phone app drives
+    for (const name of ['function minimize(', 'function expand(', 'function current(']) expect(VOICE_JS).toContain(name);
+    expect(VOICE_JS).toContain('minimize: minimize, expand: expand, current: current');
+    // detaching hides the overlay and shows the pill; the mic is let go so it can't hear another chat
+    expect(VOICE_JS).toContain("t.ov.classList.add('talkhidden')");
+    expect(VOICE_JS).toContain("t.pill.classList.add('on')");
+    // parked while detached: listen() never reaches for the mic in the background
+    expect(VOICE_JS).toContain("if (t.min) { stopMic(t, true); set(t, 'idle'); return; }");
+    expect(VOICE_CSS).toContain('.talk.talkhidden { display:none; }');
+    expect(VOICE_CSS).toContain('.talkmin.on { display:flex; }');
+    expect(VOICE_CSS).toContain('#app.kb .talkmin { display:none; }');
+  });
+
   it('encodes the WAV the Mac accepts', async () => {
     const ctx: Record<string, unknown> = { window: {}, Blob, document: {}, navigator: {} };
     vm.createContext(ctx);

@@ -12,6 +12,10 @@
 // One <audio> element, unlocked inside the Talk tap, plays every summary.
 // Mute stops the mic until unmuted (the agent's turns and summaries go on). Push to talk (the
 // default; a per-phone choice) replaces the voice detector: hold the orb to record, let go to send.
+// The conversation can be detached (window.LoomTalk.minimize): the overlay hides behind a floating
+// pill and the session keeps running and speaking this chat's turn while the rest of the app is used,
+// with the mic let go so it can't hear you talk to another chat. Tapping the pill (or the chat's Talk
+// button, which re-attaches rather than restarting) brings it back; the × on the pill ends it.
 // Two per-phone choices sit under the orb. Mic stays on keeps the mic open for the whole
 // conversation: iOS asks for it once and the first word of a hold is never lost, but other audio
 // stays paused and the phone's own speaker plays the voice quieter. Voice picks who speaks.
@@ -142,7 +146,7 @@ function open(opts) {
   if (T) close();
   stopReading();
   unlockAudio();
-  var t = T = { key: opts.key, name: opts.name || 'session', state: '', alive: true, log: [], poll: 0, timers: [], mic: null, ctx: null, node: null, lock: null, sent: '', seenWorking: false, idleStreak: 0, sentAt: 0, said: 0, q: [], playing: false, drain: null, onClose: opts.onClose, muted: false, ptt: pttPref(), hold: pref('hold') === '1', voices: [], held: false };
+  var t = T = { key: opts.key, name: opts.name || 'session', state: '', alive: true, log: [], poll: 0, timers: [], mic: null, ctx: null, node: null, lock: null, sent: '', seenWorking: false, idleStreak: 0, sentAt: 0, said: 0, q: [], playing: false, drain: null, onClose: opts.onClose, muted: false, ptt: pttPref(), hold: pref('hold') === '1', voices: [], held: false, min: false };
   try { var AC = window.AudioContext || window.webkitAudioContext; t.ctx = new AC(); if (t.ctx.resume) t.ctx.resume(); } catch (e) { t.ctx = null; }
   t.ov = el('div', 'talk'); t.ov.setAttribute('role', 'dialog'); t.ov.setAttribute('aria-label', 'Conversation with ' + t.name);
   var top = el('div', 'talktop');
@@ -170,6 +174,17 @@ function open(opts) {
   t.ov.appendChild(top); t.ov.appendChild(mid); t.ov.appendChild(ctl); t.ov.appendChild(optRow); t.ov.appendChild(t.logEl);
   paintCtl(t);
   document.body.appendChild(t.ov);
+  // The detached pill: shown by minimize() when the conversation is moved out of the way so the rest
+  // of the app can be used. It lives inside #app (so the keyboard-up rule can hide it) and keeps the
+  // session visible — tap it to come back, the × to end. Never shown while the overlay is up.
+  var host = document.getElementById('app') || document.body;
+  t.pill = el('div', 'talkmin'); t.pill.setAttribute('role', 'button'); t.pill.setAttribute('tabindex', '0');
+  t.pill.setAttribute('aria-label', 'Return to conversation with ' + t.name);
+  t.pill.appendChild(el('span', 'talkmindot'));
+  t.pill.appendChild(el('span', 'talkminname', t.name));
+  t.pill.appendChild(btn('talkminend', '×', function (e) { e.stopPropagation(); close(); }, 'End conversation'));
+  t.pill.addEventListener('click', function () { expand(); });
+  host.appendChild(t.pill);
   wake(t);
   t.onVis = function () {
     if (T !== t) return;
@@ -205,6 +220,7 @@ function set(t, state, hint) {
   t.stopBtn.style.display = state === 'working' ? '' : 'none';
   t.catchBtn.style.display = state === 'listening' || state === 'idle' || state === 'muted' || state === 'ptt' ? '' : 'none';
   if (state !== 'heard' && state !== 'listening' && state !== 'holding') t.ring.style.transform = '';
+  if (t.min && t.pill) t.pill.setAttribute('data-state', state);
 }
 function later(t, fn, ms) { var id = setTimeout(function () { if (t.alive) fn(); }, ms); t.timers.push(id); return id; }
 function say(t, who, text) {
@@ -231,8 +247,34 @@ function close() {
   if (t.ctx && t.ctx.close) { try { t.ctx.close(); } catch (e) {} }
   document.removeEventListener('visibilitychange', t.onVis);
   t.ov.remove();
+  if (t.pill) t.pill.remove();
   if (t.onClose) t.onClose(t.log);
 }
+
+// Detach the conversation: keep it running and speaking, hide the overlay, show the pill. The mic is
+// let go — only the agent's side keeps going — so a conversation left open on one chat won't hear you
+// talk while you read another. A turn already in flight (working/speaking) plays on; the poll loop
+// keeps running because it only checks document.hidden, not the overlay.
+function minimize() {
+  var t = T; if (!t || t.min) return;
+  t.min = true;
+  closeVoiceSheet(t);
+  t.ov.classList.add('talkhidden');
+  t.pill.classList.add('on');
+  t.pill.setAttribute('data-state', t.state);
+  if (micState(t)) { t.held = false; t.rec = null; stopMic(t, true); set(t, 'idle'); }
+}
+// Come back to the full overlay. Picked up from a tap, so iOS will let the mic open again: resume
+// listening if the conversation was parked, otherwise let whatever is playing finish.
+function expand() {
+  var t = T; if (!t) return;
+  t.min = false;
+  t.ov.classList.remove('talkhidden');
+  t.pill.classList.remove('on');
+  wake(t);
+  if (t.state === 'idle' || t.state === 'error') listen(t);
+}
+function current() { return T ? { key: T.key, name: T.name, min: !!T.min } : null; }
 
 function orbTap(t) {
   if (t.state === 'muted') return setMuted(t, false);
@@ -385,6 +427,8 @@ function pttEnd(t) {
 }
 
 function listen(t) {
+  // Detached: never reach for the mic in the background — park quietly until the overlay is back.
+  if (t.min) { stopMic(t, true); set(t, 'idle'); return; }
   if (t.muted && !t.ptt) { stopMic(t, true); set(t, 'muted'); return; }
   if (t.ptt) { stopMic(t); set(t, 'ptt'); return; }
   set(t, 'listening');
@@ -703,7 +747,7 @@ function playPart(r, i) {
     if (i + 1 < r.total) getPart(r, i + 1);
   });
 }
-window.LoomTalk = { open: open, close: close, dictate: dictate, read: readAloud, stopReading: stopReading, unlock: unlockAudio, prepare: prepareRead, _wav: wavBlob, _resample: resample, _earcon: earcon };
+window.LoomTalk = { open: open, close: close, minimize: minimize, expand: expand, current: current, dictate: dictate, read: readAloud, stopReading: stopReading, unlock: unlockAudio, prepare: prepareRead, _wav: wavBlob, _resample: resample, _earcon: earcon };
 })();
 `;
 
@@ -725,6 +769,20 @@ export const VOICE_CSS = String.raw`
 .readstop { border:0; border-radius:999px; padding:8px 14px; font:600 13px/1 inherit; background:rgba(255,255,255,.16); color:#fff; }
 .talk { position:fixed; inset:0; z-index:60; display:flex; flex-direction:column; background:var(--bg, #0d0f15); color:var(--text, #e8eaf0);
   padding:calc(env(safe-area-inset-top) + 10px) 16px calc(env(safe-area-inset-bottom) + 12px); }
+.talk.talkhidden { display:none; }
+/* The detached pill: a floating bar that keeps the conversation one tap away while the rest of the app
+   is used. It sits just above the tab bar and steps aside for the keyboard. */
+.talkmin { position:fixed; z-index:45; left:50%; transform:translateX(-50%); bottom:calc(var(--tabh, 80px) + 8px); display:none; align-items:center; gap:10px;
+  max-width:calc(100vw - 32px); padding:8px 8px 8px 15px; border-radius:999px; font:600 14px/1.2 inherit; color:#fff;
+  background:radial-gradient(circle at 20% 20%, #4b7bf0, #2a3a66 85%); box-shadow:0 8px 28px rgba(0,0,0,.42); }
+.talkmin.on { display:flex; }
+#app.kb .talkmin { display:none; }
+.talkminname { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.talkmindot { flex:none; width:10px; height:10px; border-radius:50%; background:#fff; opacity:.8; }
+.talkmin[data-state="working"] .talkmindot, .talkmin[data-state="summarizing"] .talkmindot, .talkmin[data-state="speaking"] .talkmindot { animation:talkminpulse 1s ease-in-out infinite; }
+@keyframes talkminpulse { 0%,100% { opacity:.35; transform:scale(.8); } 50% { opacity:1; transform:scale(1.15); } }
+@media (prefers-reduced-motion:reduce) { .talkmindot { animation:none !important; } }
+.talkminend { flex:none; border:0; border-radius:50%; width:28px; height:28px; font:600 18px/1 inherit; background:rgba(255,255,255,.18); color:#fff; }
 .talktop { display:flex; align-items:center; gap:8px; }
 .talkname { flex:1; min-width:0; font-weight:600; font-size:16px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .talkend { border:0; border-radius:999px; padding:8px 16px; font:600 15px/1 inherit; background:#d9443a; color:#fff; }
