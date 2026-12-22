@@ -108,6 +108,26 @@ function earcon(ctx) {
   } catch (e) { /* no chime, no harm */ }
 }
 
+// A short tick when the hold-to-talk button is pressed (up: a rising chirp) and released (a falling
+// one), like keying a walkie-talkie, so the ear knows the mic opened and closed. iOS Safari has no
+// vibration API, so this is a sound, not a haptic.
+function click(ctx, up) {
+  if (!ctx) return;
+  try {
+    if (ctx.resume) ctx.resume();
+    var t0 = ctx.currentTime + 0.005;
+    var o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(up ? 430 : 660, t0);
+    o.frequency.exponentialRampToValueAtTime(up ? 680 : 400, t0 + 0.05);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.09, t0 + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.06);
+    o.connect(g); g.connect(ctx.destination);
+    o.start(t0); o.stop(t0 + 0.07);
+  } catch (e) { /* no click, no harm */ }
+}
+
 // ---- the overlay -----------------------------------------------------------------------
 var LABEL = { idle: 'Tap to talk', listening: 'Listening…', heard: 'Listening…', transcribing: 'Transcribing…', sending: 'Sending…', working: 'Agent working…',
   summarizing: 'Summarizing…', speaking: 'Speaking', setup: 'Voice isn’t set up', error: 'Something went wrong', muted: 'Muted', ptt: 'Hold to talk', holding: 'Listening…' };
@@ -342,6 +362,7 @@ function pttStart(t) {
   set(t, 'holding');
   if (!t.ctx || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { t.held = false; set(t, 'error', 'This browser can’t record audio.'); return; }
   if (t.ctx.resume) t.ctx.resume();
+  click(t.ctx, true);
   getMic(t.mic).then(function (stream) {
     if (!t.alive || !t.held || t.state !== 'holding') return dropMic(t, stream);
     t.mic = stream;
@@ -355,6 +376,7 @@ function pttStart(t) {
 function pttEnd(t) {
   if (!t.held) return;
   t.held = false;
+  click(t.ctx, false);
   if (t.state !== 'holding') return;
   var rec = t.rec;
   if (rec && rec.ms() >= 400) return finish(t);
