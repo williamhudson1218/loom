@@ -150,6 +150,9 @@ function open(opts) {
   try { var AC = window.AudioContext || window.webkitAudioContext; t.ctx = new AC(); if (t.ctx.resume) t.ctx.resume(); } catch (e) { t.ctx = null; }
   t.ov = el('div', 'talk'); t.ov.setAttribute('role', 'dialog'); t.ov.setAttribute('aria-label', 'Conversation with ' + t.name);
   var top = el('div', 'talktop');
+  // Minimize detaches: the overlay collapses to a floating pill and the conversation keeps running and
+  // speaking this chat while the rest of the app is used. It's the way out that isn't End.
+  top.appendChild(btn('talkmini', '▾ Minimize', function () { minimize(); }, 'Minimize — keep talking while you use the rest of the app'));
   top.appendChild(el('div', 'talkname', t.name));
   t.catchBtn = btn('talkchip', 'Catch me up', function () { if (t.state === 'listening' || t.state === 'idle' || t.state === 'error' || t.state === 'muted' || t.state === 'ptt') { stopMic(t); summarize(t); } });
   top.appendChild(t.catchBtn);
@@ -786,6 +789,7 @@ export const VOICE_CSS = String.raw`
 .talktop { display:flex; align-items:center; gap:8px; }
 .talkname { flex:1; min-width:0; font-weight:600; font-size:16px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .talkend { border:0; border-radius:999px; padding:8px 16px; font:600 15px/1 inherit; background:#d9443a; color:#fff; }
+.talkmini { flex:none; border:0; border-radius:999px; padding:8px 13px; font:600 14px/1 inherit; background:var(--surface2, rgba(255,255,255,.1)); color:var(--text, #e8eaf0); }
 .talkchip { border:1px solid var(--border); background:transparent; color:inherit; border-radius:999px; padding:7px 12px; font:500 13px/1 inherit; }
 .talkmid { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; text-align:center; min-height:0; }
 .talkorb { position:relative; width:168px; height:168px; border-radius:50%; border:0; background:radial-gradient(circle at 35% 30%, #7aa8ff, #3b6fe0 70%); box-shadow:0 10px 40px rgba(59,111,224,.35); }

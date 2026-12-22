@@ -541,6 +541,10 @@ describe('the Talk overlay script', () => {
     // minimize/expand/current are part of the public surface the phone app drives
     for (const name of ['function minimize(', 'function expand(', 'function current(']) expect(VOICE_JS).toContain(name);
     expect(VOICE_JS).toContain('minimize: minimize, expand: expand, current: current');
+    // the overlay has a Minimize control that triggers the detach (End is the only other way out)
+    expect(VOICE_JS).toContain("'talkmini'");
+    expect(VOICE_JS).toContain('minimize();');
+    expect(VOICE_CSS).toContain('.talkmini {');
     // detaching hides the overlay and shows the pill; the mic is let go so it can't hear another chat
     expect(VOICE_JS).toContain("t.ov.classList.add('talkhidden')");
     expect(VOICE_JS).toContain("t.pill.classList.add('on')");
