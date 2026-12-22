@@ -164,7 +164,13 @@ function open(opts) {
     t.voices = r.json.voices || []; paintCtl(t);
     return req('/m/api/voice/turn?key=' + encodeURIComponent(t.key)).then(function (x) {
       if (!t.alive) return;
+      // Opening a chat must not replay the whole turn from the start: skip what was already said and
+      // speak only what comes after. If the turn just ended (within 30s) catch up on the most recent
+      // message; if it is older, stay quiet and only talk forward from here.
+      var since = x.ok && x.json.since_user > 0 ? x.json.since_user : 0;
+      t.said = since;
       if (x.ok && x.json.working) { t.seenWorking = true; t.sent = ''; working(t); if (x.json.live_status) t.status.textContent = x.json.live_status.text || ''; }
+      else if (since > 0 && typeof x.json.idle_ms === 'number' && x.json.idle_ms <= 30000) summarize(t, since - 1);
       else listen(t);
     });
   });

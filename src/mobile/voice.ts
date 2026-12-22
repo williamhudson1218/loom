@@ -21,7 +21,7 @@ import { voicePaths, voiceStatus, whisperBin, WHISPER_MODEL, KOKORO_FILES, type 
 //
 //   GET  /m/api/voice/status            { ready, tts, voices: [{ id, name, kind }] }   (voices: the Kokoro ones a phone can pick; summary and say take `voice`)
 //   POST /m/api/voice/transcribe        WAV bytes (10 MB max) -> { text }
-//   GET  /m/api/voice/turn?key=         { working, at_prompt, since_user, last_user, can_reply, live_status, say: [{ i, text }] }
+//   GET  /m/api/voice/turn?key=         { working, at_prompt, since_user, last_user, can_reply, live_status, idle_ms, say: [{ i, text }] }
 //   POST /m/api/voice/summary {key, spoken?}  { text, audio: id | null, parts }   (audio is part 0 of text; the phone asks /say for the rest)
 //   POST /m/api/voice/say {text, part}  { audio: id, part, parts }   (hold a message on the phone to hear it, a few sentences at a time)
 //   GET  /m/api/voice/audio?id=         the audio (device auth, pruned after 15 min)
@@ -559,6 +559,15 @@ function getTurn(ctx: RouteCtx): void {
   // working before the board's state catches up.
   const live_status = can || c.live.working ? paneLiveStatus(deps.tmux, c.live.pane_id) : null;
   const working = !!c.live.working || !!live_status;
+  // How long since the transcript last changed, so the phone can decide on open whether the most
+  // recent thing is worth catching up on (fresh) or stale enough to skip. A span computed here, not
+  // a clock time, so the phone's clock can't skew the comparison.
+  let idle_ms: number | null = null;
+  try {
+    idle_ms = Math.max(0, Date.now() - fs.statSync(c.jsonl_path).mtimeMs);
+  } catch {
+    /* no readable transcript on disk */
+  }
   ctx.json(200, {
     working,
     at_prompt: !working && deps.pendingTool(c.jsonl_path),
@@ -566,6 +575,7 @@ function getTurn(ctx: RouteCtx): void {
     last_user: untagged(lastUser).slice(0, 300),
     can_reply: can,
     live_status,
+    idle_ms,
     say: interimNotes(turn),
   });
 }
