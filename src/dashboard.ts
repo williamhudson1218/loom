@@ -990,6 +990,24 @@ ${TEST_LINKS_CSS}
   .mtab:hover { color:#c4ccdc; background:transparent; }
   .mtab.on { color:#e4e7ee; border-bottom-color:#6ea2ff; }
   .mtab[disabled] { opacity:.45; cursor:default; }
+  .mtab.ov { margin-left:auto; }
+  .mtsep { width:1px; margin:9px 8px; background:#2b3040; flex:none; }
+  .mtwrap { display:flex; align-items:center; min-width:0; }
+  .mtab.ct { display:flex; align-items:center; gap:8px; padding:8px 4px 8px 12px; font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace; white-space:nowrap; }
+  .mtab.ct i, .ctrow i { width:7px; height:7px; border-radius:50%; background:#5b6275; flex:none; } .mtab.ct i.run, .ctrow i.run { background:#56d364; }
+  .mtx, .mtadd { border:0; background:transparent; color:#8b93a7; cursor:pointer; border-radius:6px; }
+  .mtx { width:22px; height:22px; padding:0; font-size:14px; } .mtadd { width:34px; font-size:18px; }
+  .mtx:hover, .mtadd:hover { background:#1c2232; color:#e4e7ee; }
+  .tcol.plain > .ttools { display:none; }
+  .ctrow { display:flex; align-items:center; gap:8px; font-size:12.5px; color:#c4ccdc; } .ctrow .dsub { margin-left:auto; }
+  .ctrow button { border:0; background:transparent; color:inherit; padding:0; cursor:pointer; font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace; text-align:left; } .ctrow button:hover { color:#79b1ff; }
+  .mtxl { flex:999 1 420px; min-width:0; min-height:0; display:flex; flex-direction:column; gap:14px; }
+  #mlead { flex:0 1 auto; max-height:45%; overflow-y:auto; display:flex; flex-direction:column; gap:10px; } #mlead:empty { display:none; }
+  #mlead h2 { margin:0; font-size:17px; line-height:1.4; font-weight:600; }
+  .mhist { display:flex; align-items:center; justify-content:space-between; gap:12px; } .mhist h3 { margin:0; font-size:13px; color:#a9b2c6; }
+  #mfind { width:190px; height:30px; box-sizing:border-box; padding:0 10px; border-radius:8px; border:1px solid #2a2f40; background:#10131b; color:#e4e7ee; font:inherit; font-size:13px; }
+  #askbox { z-index:30; background:rgba(0,0,0,.55); } #askbox code { display:block; padding:9px 11px; border-radius:8px; background:#0d0f15; white-space:pre-wrap; word-break:break-word; }
+  #askbox .danger { background:#c93a40; border-color:#c93a40; color:#fff; }
   #mterm { flex:1 1 auto; min-height:0; margin:14px 20px; padding:6px 0 0 8px; border-radius:10px; border:1px solid #232634; background:#07080c; overflow:hidden; }
   .tcol { display:flex; flex-direction:column; height:100%; min-height:0; }
   .tcol.dropping { outline:2px dashed #6aa2ff; outline-offset:-4px; }
@@ -1011,7 +1029,7 @@ ${TEST_LINKS_CSS}
      can be kept in view without scrolling the side column away. */
   #mtxwrap { flex:1 1 auto; min-height:0; overflow:hidden; padding:14px 20px 0; display:flex; flex-direction:column; gap:14px; }
   .mtxrow { flex:1 1 auto; min-height:0; display:flex; gap:20px; align-items:stretch; }
-  #mmsgs { flex:999 1 420px; min-width:0; overflow-y:auto; display:flex; flex-direction:column; gap:9px; padding-bottom:16px; }
+  #mmsgs { flex:1 1 0; min-height:0; min-width:0; overflow-y:auto; display:flex; flex-direction:column; gap:9px; padding-bottom:16px; }
   #mdetail { flex:1 1 300px; max-width:420px; min-width:0; overflow-y:auto; display:flex; flex-direction:column; gap:14px; padding-bottom:16px; }
   #mmsgs .msg { max-width:100%; align-self:stretch; box-sizing:border-box; flex:none; }
   #mmsgs .msg.agent { align-self:center; max-width:85%; }
@@ -1190,7 +1208,11 @@ ${welcomeFirst ? welcomeHtml(true) : ''}
   <div id="mtxwrap">
     <div id="mbanner"></div>
     <div class="mtxrow">
-      <div id="mmsgs"></div>
+      <div class="mtxl">
+        <div id="mlead"></div>
+        <div class="mhist"><h3>History</h3><input id="mfind" type="search" placeholder="Search this chat" aria-label="Search this chat"/></div>
+        <div id="mmsgs"></div>
+      </div>
       <aside id="mdetail" aria-label="Chat details"></aside>
     </div>
   </div>
@@ -1241,6 +1263,14 @@ ${SHIPMODAL_HTML}
       <label class="cchk" id="ctrustrow" hidden title="Claude Code has not been trusted in this folder yet, so the chat would wait on its trust question in the background. Ticked, Loom accepts it in ~/.claude.json before launching."><input type="checkbox" id="ctrust" checked/> trust this folder</label>
     </div>
     <div class="crow"><span id="cmsg" class="dsub"></span><a id="crestore" href="#" hidden>Restore last message</a><span class="spacer"></span><button id="ccancel">Cancel</button><button id="claunch" class="send">Launch ↵</button></div>
+  </div>
+</div>
+<div id="askbox" class="loverlay" hidden>
+  <div class="cbox rbox" role="dialog" aria-modal="true" aria-labelledby="asktitle">
+    <div class="crow"><b id="asktitle"></b></div>
+    <code id="asklist"></code>
+    <div class="dsub" id="askbody"></div>
+    <div class="crow"><span class="spacer"></span><button id="askno">Cancel</button><button id="askyes" class="danger"></button></div>
   </div>
 </div>
 <div id="termbox" class="loverlay" hidden>
@@ -1495,7 +1525,7 @@ function chatNameOf(c){const L=c.arch?null:DATA.live[chatKey(c)];return (L&&L.na
 // icon, shown on row hover, copies it.
 function nameChip(c){const n=chatNameOf(c);return n?' <span class="cname">'+esc(n)+'<button type="button" class="cpi" data-copyname="'+esc(n)+'" title="Copy name" aria-label="Copy name '+esc(n)+'">⧉</button></span>':'';}
 function namedSub(c){const n=chatNameOf(c);if(!n||parkedOf(c))return null;return {n:n,html:'<span class="ssr" title="'+esc(c.project)+'">'+esc(c.project)+'</span><span class="ssp"> \u00b7 </span>'+nameChip(c).trim()};}
-function rowSub(c){const n=chatNameOf(c);if(n&&!parkedOf(c))return esc(c.project)+' · '+nameChip(c).trim();return esc(parkSub(c));}
+function rowSub(c){const n=chatNameOf(c),t=c.arch?0:chatTermsOf(c).filter(x=>x.pane).length;const tail=t?' · '+t+(t===1?' terminal':' terminals'):'';if(n&&!parkedOf(c))return esc(c.project)+' · '+nameChip(c).trim()+tail;return esc(parkSub(c))+tail;}
 function copyName(n){copyText(n,'Copied');}
 function subLine(c){const st=(flatList()&&!c.arch?'<span class="sstate '+dotCls(c)+'">'+esc(DOT_LABEL[dotCls(c)]||'')+'</span> ':'');const nm=c.arch?null:namedSub(c);
   if(!nm)return '<span class="ssub">'+st+rowSub(c)+'</span>';
@@ -1633,7 +1663,7 @@ function wireDnd(sl){if(sl._dnd)return;sl._dnd=true;
 var dndScrollV=0,dndScrollRaf=0;
 function dndAutoScroll(sl,y){const r=sl.getBoundingClientRect();dndScrollV=dndScrollSpeed(r.top,r.bottom,y);
   if(dndScrollV&&!dndScrollRaf){const step=()=>{if(!dnd||!dndScrollV){dndScrollRaf=0;return;}sl.scrollTop+=dndScrollV;dndScrollRaf=requestAnimationFrame(step);};dndScrollRaf=requestAnimationFrame(step);}}
-function doSave(sid,agent,el){const nav=tab==='saved'?null:closeNavPlan(DATA.chats.find(x=>x.agent===agent&&x.session_id===sid));flash(el,'saving…','#7a6a1a');fetch('/save?session='+encodeURIComponent(sid)+'&agent='+encodeURIComponent(agent)).then(r=>r.json()).then(j=>{flash(el,j.ok?(j.closed?'saved, pane freed':'saved'):(j.detail||'failed'),j.ok?'#7a6a1a':'#8a2b2e');if(j.ok){markSaved(sid,agent,true);closeNavGo(nav);}setTimeout(refresh,1200);setTimeout(refresh,3200);}).catch(()=>flash(el,'server off','#8a2b2e'));}
+function doSave(sid,agent,el,stop){const nav=tab==='saved'?null:closeNavPlan(DATA.chats.find(x=>x.agent===agent&&x.session_id===sid));flash(el,'saving…','#7a6a1a');fetch('/save?session='+encodeURIComponent(sid)+'&agent='+encodeURIComponent(agent)+(stop?'&stop=1':'')).then(r=>r.json()).then(j=>{if(j.running){askChatStop(j.running,'save',()=>doSave(sid,agent,el,true));return;}flash(el,j.ok?(j.closed?'saved, pane freed':'saved'):(j.detail||'failed'),j.ok?'#7a6a1a':'#8a2b2e');if(j.ok){markSaved(sid,agent,true);closeNavGo(nav);}setTimeout(refresh,1200);setTimeout(refresh,3200);}).catch(()=>flash(el,'server off','#8a2b2e'));}
 function doUnsave(sid,agent,el){flash(el,'removing…','#7a6a1a');fetch('/unsave?session='+encodeURIComponent(sid)+'&agent='+encodeURIComponent(agent)).then(r=>r.json()).then(j=>{flash(el,j.ok?'unsaved':(j.detail||'failed'),j.ok?'#1f6f3f':'#8a2b2e');if(j.ok)markSaved(sid,agent,false);setTimeout(refresh,1200);setTimeout(refresh,3200);}).catch(()=>flash(el,'server off','#8a2b2e'));}
 function markSaved(sid,agent,v){const c=DATA.chats.find(x=>x.agent===agent&&x.session_id===sid);if(c){c.saved=v;c.saved_at=v?Date.now():0;render();}}
 function parkPost(path,c){return fetch(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({session:c.session_id,agent:c.agent})}).then(r=>r.json());}
@@ -1645,11 +1675,13 @@ function doParkResume(c){toast('resuming with the reply…');parkPost('/api/park
 // board across refreshes until the server's snapshot agrees; a failed close puts it back.
 var CLOSING={};
 function applyClosing(){const now=Date.now();Object.keys(CLOSING).forEach(function(k){if(now-CLOSING[k]>20000||!DATA.live[k]){delete CLOSING[k];return;}delete DATA.live[k];});}
-function doClose(sid,agent,el){const k=agent+':'+sid;const nav=closeNavPlan(DATA.chats.find(x=>x.agent===agent&&x.session_id===sid));const prev=DATA.live[k];
+function doClose(sid,agent,el,stop){const k=agent+':'+sid;
+  const run=stop?[]:((DATA.chatTerms||{})[k]||[]).filter(t=>t.running).map(t=>t.name);if(run.length){askChatStop(run,'close',()=>doClose(sid,agent,el,true));return;}
+  const nav=closeNavPlan(DATA.chats.find(x=>x.agent===agent&&x.session_id===sid));const prev=DATA.live[k];
   if(prev){CLOSING[k]=Date.now();delete DATA.live[k];}
   closeNavGo(nav);liveToggle();chips();render();
-  const undo=function(msg){delete CLOSING[k];if(prev)DATA.live[k]=prev;liveToggle();chips();render();toast(msg,'#8a2b2e');};
-  fetch('/close?session='+encodeURIComponent(sid)+'&agent='+encodeURIComponent(agent),{method:'POST'}).then(r=>r.json()).then(j=>{if(!j.ok){undo(j.detail||'close failed');return;}setTimeout(refresh,500);setTimeout(refresh,2000);setTimeout(refresh,4000);}).catch(()=>undo('server off'));}
+  const undo=function(msg){delete CLOSING[k];if(prev)DATA.live[k]=prev;liveToggle();chips();render();if(msg)toast(msg,'#8a2b2e');};
+  fetch('/close?session='+encodeURIComponent(sid)+'&agent='+encodeURIComponent(agent)+(stop?'&stop=1':''),{method:'POST'}).then(r=>r.json()).then(j=>{if(j.running){undo('');askChatStop(j.running,'close',()=>doClose(sid,agent,el,true));return;}if(!j.ok){undo(j.detail||'close failed');return;}setTimeout(refresh,500);setTimeout(refresh,2000);setTimeout(refresh,4000);}).catch(()=>undo('server off'));}
 function jump(sid,agent,el){flash(el,'opening…','#3b5bdb');fetch('/goto?session='+encodeURIComponent(sid)+'&agent='+encodeURIComponent(agent)).then(r=>r.json()).then(j=>flash(el,j.ok?'opened':'no live pane',j.ok?'#1f6f3f':'#8a2b2e')).catch(()=>flash(el,'server off','#8a2b2e'));}
 // One picker per card, so it keys on action+agent: clicking the same button again
 // closes it, clicking the sibling swaps to that button's launch.
@@ -1802,7 +1834,7 @@ function selectChat(sid,agent,arch){leaveHome();leaveColumns();leaveOrch();leave
   DETAIL=null;lastOpen=false;MSGS_SIG='';closeArm='';$('#mhead').dataset.sig='';$('#mtabs').dataset.sig='';$('#mbanner').dataset.sig='';
   mtab=(!sel.arch&&livePaneFor(sid,agent)&&TERM_TOKEN)?'terminal':'transcript';
   document.querySelectorAll('#sidelist .srow, #kanban .tk').forEach(el=>el.classList.toggle('sel',el.dataset.sid===sid&&el.dataset.agent===agent&&!!el.dataset.jsonl===!!arch));
-  $('#mmsgs').innerHTML='<p class="muted">'+loadingMark(14)+'loading…</p>';$('#mdetail').innerHTML='';$('#mfoot').innerHTML='';
+  $('#mfind').value='';$('#mlead').innerHTML='';$('#mmsgs').innerHTML='<p class="muted">'+loadingMark(14)+'loading…</p>';$('#mdetail').innerHTML='';$('#mfoot').innerHTML='';
   renderMain();loadTranscript(true);clearInterval(detailTimer);clearTimeout(detailRetry);
   if(!sel.arch){loadDetail();detailTimer=setInterval(loadDetail,20000);}}
 function archChatOf(sid){const h=archHits.find(x=>x.session_id===sid)||JUMP.hits.find(x=>x.session_id===sid);return h?archChat(h):null;}
@@ -1885,21 +1917,48 @@ function renderMain(){const box=$('#chatmain');syncHomeTab();renderOutbox();
   if(!c){box.classList.add('empty');closeTerm();$('#mempty').innerHTML='<div class="dempty">That chat is no longer on the board.</div>';return;}
   box.classList.remove('empty');
   const L=(sel.arch?null:DATA.live[chatKey(c)])||pendingLiveFor(c);const live=!!L;
-  const eff=(live&&TERM_TOKEN&&mtab==='terminal')?'terminal':'transcript';
-  renderHead(c,L,live);renderTabsBar(live,eff);renderSlackStart(c);
-  $('#mterm').style.display=eff==='terminal'?'':'none';
+  // An attached terminal that has gone (closed, or its shell exited) falls back to the chat itself.
+  const ct=sel.arch?null:chatTermOf(c);
+  const eff=ct?'ct:'+ct.id:(live&&TERM_TOKEN&&(mtab==='terminal'||mtab.indexOf('ct:')===0))?'terminal':'transcript';
+  renderHead(c,L,live);renderTabsBar(live,eff,sel.arch?[]:chatTermsOf(c));renderSlackStart(c);
+  $('#mterm').style.display=eff!=='transcript'?'':'none';
   $('#mtxwrap').style.display=eff==='transcript'?'':'none';
   $('#mfoot').style.display=eff==='transcript'?'':'none';
-  if(eff==='terminal'){syncTerm(L);}else{closeTerm();renderBanner(c,live);renderAside(c,L);}}
+  if(ct){const key='ct|'+ct.pane;if(termKey!==key){openTerm(ct.pane,$('#mterm'),true);termKey=key;}}else if(eff==='terminal'){syncTerm(L);}else{closeTerm();renderBanner(c,live);renderAside(c,L);}}
 // Same chat still selected: the terminal is already open, but tell the server to put its view back on this
 // chat's pane, in case something moved it (ptybridge.realignView). Cheap, and runs on every render.
 function syncTerm(L){const key=L.pane_id+'|'+selKey();if(termKey===key){alignTerm();return;}openTerm(L.pane_id,$('#mterm'));termKey=key;}
 function alignTerm(){try{if(termWs&&termWs.readyState===1)termWs.send(JSON.stringify({t:'a'}));}catch(e){}}
-function renderTabsBar(live,eff){const el=$('#mtabs');const sig=live+'|'+eff+'|'+!!TERM_TOKEN;if(el.dataset.sig===sig)return;el.dataset.sig=sig;el.innerHTML=chatTabsHtml(live,eff);}
-// The Terminal / Transcript switch of a chat. Shared by the Board's chat view and the Watchers tab's standing chat (watcherview.ts).
-function chatTabsHtml(live,eff){const can=live&&!!TERM_TOKEN;
-  return '<button type="button" role="tab" class="mtab'+(eff==='terminal'?' on':'')+'" data-t="terminal"'+(can?'':' disabled title="'+(live?'the terminal needs the running Loom server':'not running')+'"')+'>Terminal</button>'+
-    '<button type="button" role="tab" class="mtab'+(eff==='transcript'?' on':'')+'" data-t="transcript">Transcript</button>';}
+function renderTabsBar(live,eff,terms){const el=$('#mtabs');const sig=live+'|'+eff+'|'+!!TERM_TOKEN+'|'+JSON.stringify(terms);if(el.dataset.sig===sig)return;el.dataset.sig=sig;el.innerHTML=chatTabsHtml(live,eff,terms);}
+// The tab row of a chat: Chat (the live session), the terminals attached to it, and Overview at the far right.
+// Shared with the Watchers tab's standing chat (watcherview.ts), which passes no terminals and calls the last one Transcript.
+function chatTabsHtml(live,eff,terms){const can=live&&!!TERM_TOKEN;
+  return '<button type="button" role="tab" class="mtab'+(eff==='terminal'?' on':'')+'" data-t="terminal"'+(can?'':' disabled title="'+(live?'the terminal needs the running Loom server':'not running')+'"')+'>Chat</button>'+
+    (terms?chatTermTabs(can,eff,terms):'')+
+    '<button type="button" role="tab" class="mtab'+(terms?' ov':'')+(eff==='transcript'?' on':'')+'" data-t="transcript">'+(terms?'Overview':'Transcript')+'</button>';}
+function chatTermTabs(can,eff,terms){const open=TERM_TOKEN?terms.filter(t=>t.pane):[];if(!can&&!open.length)return '';
+  return '<span class="mtsep"></span>'+open.map(t=>'<span class="mtwrap"><button type="button" role="tab" class="mtab ct'+(eff==='ct:'+t.id?' on':'')+'" data-t="ct:'+t.id+'" title="'+(t.running?'Running':'Idle')+'"><i'+(t.running?' class="run"':'')+'></i>'+esc(t.name)+'</button><button type="button" class="mtx" data-ctx="'+t.id+'" aria-label="Close terminal '+esc(t.name)+'">×</button></span>').join('')+
+    (can?'<button type="button" class="mtadd" data-ctadd="1" title="New terminal in the directory this chat is in" aria-label="New terminal">+</button>':'');}
+// ---- Terminals attached to a chat (server: src/chatterms.ts) --------------------
+function chatTermsOf(c){return (DATA.chatTerms||{})[chatKey(c)]||[];}
+function chatTermOf(c){return TERM_TOKEN&&mtab.indexOf('ct:')===0?chatTermsOf(c).find(t=>t.pane&&'ct:'+t.id===mtab)||null:null;}
+function ctPost(url,body){return fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).then(j=>{if(j.chatTerms)DATA.chatTerms=j.chatTerms;return j;});}
+var ctAdding=false;
+function addChatTerm(){const c=selChat();if(!c||ctAdding)return;ctAdding=true;const k=selKey();
+  ctPost('/api/chat-terms',{session:c.session_id,agent:c.agent}).then(j=>{if(!j.ok){toast(j.detail||'could not open a terminal','#8a2b2e');return;}if(selKey()===k)mtab='ct:'+j.id;render();renderMain();}).catch(()=>toast('server off','#8a2b2e')).finally(()=>{ctAdding=false;});}
+function closeChatTerm(id,stop){ctPost('/api/chat-terms/close',{id,stop:!!stop}).then(j=>{
+    if(j.running){askStop('Close this terminal?',j.running,'Closing the terminal stops it. The chat keeps going.','Stop and close',()=>closeChatTerm(id,true));return;}
+    if(!j.ok)toast(j.detail||'could not close it','#8a2b2e');else if(mtab==='ct:'+id)mtab='terminal';render();renderMain();}).catch(()=>toast('server off','#8a2b2e'));}
+// Something is still running: name it and ask. Cancel holds the focus, so a stray Enter stops nothing.
+var askGo=null;
+function askStop(title,running,body,yes,go){$('#asktitle').textContent=title;$('#asklist').textContent=running.join('\\n');$('#askbody').textContent=body;$('#askyes').textContent=yes;askGo=go;$('#askbox').hidden=false;$('#askno').focus();}
+function askDone(ok){const go=askGo;askGo=null;$('#askbox').hidden=true;if(ok&&go)go();}
+function askChatStop(running,verb,go){askStop('Stop the terminals in this chat?',running,'When you resume the chat, its terminals reopen in the same directories with the last command typed in, ready for you to press Enter.','Stop and '+verb,go);}
+function wireChatTerms(){$('#askno').onclick=()=>askDone(false);$('#askyes').onclick=()=>askDone(true);
+  $('#askbox').addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();askDone(false);}});
+  $('#mfind').addEventListener('input',filterMsgs);
+  $('#mdetail').addEventListener('click',e=>{const b=e.target.closest('[data-ct]');if(b){mtab='ct:'+b.dataset.ct;renderMain();}});}
+function filterMsgs(){const q=$('#mfind').value.trim().toLowerCase();document.querySelectorAll('#mmsgs .msg').forEach(m=>{m.style.display=!q||m.textContent.toLowerCase().includes(q)?'':'none';});}
 function mbtn(act,label,cls,extra){return '<button type="button" class="mbtn'+(cls?' '+cls:'')+'" data-act="'+act+'"'+(extra||'')+'>'+label+'</button>';}
 function renderHead(c,L,live){const h=$('#mhead');const prn=chatPrNum(c),prs=prStateOf(c),sk=slackKeyOf(c);
   const sig=[c.session_id,chatTags(c).join(','),JSON.stringify(DATA.tags||[]),disp(c),dotCls(c),live,L&&L.name,L&&L.tmux_session,L&&L.window_index,L&&L.pane_index,c.saved,prn,prs,ownsSlack(c),sk,slackSig(c),testLinksOf(c).length,prciSig(c),!!c.arch,c.project_dir,agSig(c)].join('|');
@@ -2035,7 +2094,8 @@ function wireMain(){
     if(b.dataset.act==='tagpop'){openCtx(c,0,0,b.getBoundingClientRect(),'tags');setTimeout(()=>{const i=$('#newtag');if(i)i.focus();},0);return;}
     runAction(b.dataset.act,c);};
   $('#mhead').addEventListener('click',onAct);$('#mbanner').addEventListener('click',onAct);wireSlackStart();wireSlackDD();wirePrDD();wireTestPop();$('#mhead').addEventListener('click',e=>{const cn=e.target.closest('[data-copyname]');if(cn){e.stopPropagation();copyName(cn.dataset.copyname);}});
-  $('#mtabs').addEventListener('click',e=>{const b=e.target.closest('button[data-t]');if(!b||b.disabled)return;mtab=b.dataset.t;if(mtab==='transcript')loadTranscript(true);renderMain();});
+  wireChatTerms();
+  $('#mtabs').addEventListener('click',e=>{const x=e.target.closest('button[data-ctx]');if(x){closeChatTerm(Number(x.dataset.ctx));return;}if(e.target.closest('button[data-ctadd]')){addChatTerm();return;}const b=e.target.closest('button[data-t]');if(!b||b.disabled)return;mtab=b.dataset.t;if(mtab==='transcript')loadTranscript(true);renderMain();});
   $('#colsbtn').addEventListener('click',()=>{const b=$('#colsbtn');if(!b.disabled)setBoardView(boardView==='columns'?'list':'columns');});
   // The session list used to be collapsible; drop any saved collapsed state so nobody keeps a hidden list.
   try{localStorage.removeItem('loom.sidehide');}catch(e){}
@@ -2064,9 +2124,10 @@ function transcriptMsgsHtml(d){return d.messages.map(m=>m.role==='user'&&m.src?'
 function loadTranscript(toBottom){if(!sel)return;const req=selKey();var u=transcriptUrl(sel.sid,sel.agent);if(sel.arch)u+='&jsonl='+encodeURIComponent(sel.arch.jsonl)+'&proj='+encodeURIComponent(sel.arch.proj)+'&title='+encodeURIComponent(sel.arch.title);
   fetch(u).then(r=>r.json()).then(d=>{if(selKey()!==req||!d.ok)return;const wrap=$('#mmsgs');const atBottom=wrap.scrollTop+wrap.clientHeight>=wrap.scrollHeight-50;
     const last=d.messages.length?d.messages[d.messages.length-1].text:'';const sig=d.messages.length+':'+last.length;
-    if(sig!==MSGS_SIG||toBottom){MSGS_SIG=sig;$('#mmsgs').innerHTML=transcriptMsgsHtml(d);}
+    if(sig!==MSGS_SIG||toBottom){MSGS_SIG=sig;$('#mmsgs').innerHTML=transcriptMsgsHtml(d);filterMsgs();}
     if(toBottom||atBottom)wrap.scrollTop=wrap.scrollHeight;renderFoot(d);}).catch(()=>{});}
-function renderFoot(d){const f=$('#mfoot');if(d.live&&sel&&!sel.arch&&DATA.live[selKey()]){if(!f.querySelector('textarea')){f.innerHTML='<textarea id="pinput" placeholder="message this chat… (Enter to send, Shift+Enter for newline)"></textarea><div class="sendrow"><span class="grow">types straight into the live '+agentLabel(d.agent)+' pane</span><button class="send" id="psend">Send ↵</button></div>';$('#psend').onclick=sendMsg;$('#pinput').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMsg();}});}}else{f.innerHTML='';}}
+// Typing happens in Chat; the message box is only for a page that has no terminal to type into.
+function renderFoot(d){const f=$('#mfoot');if(!TERM_TOKEN&&d.live&&sel&&!sel.arch&&DATA.live[selKey()]){if(!f.querySelector('textarea')){f.innerHTML='<textarea id="pinput" placeholder="message this chat… (Enter to send, Shift+Enter for newline)"></textarea><div class="sendrow"><span class="grow">types straight into the live '+agentLabel(d.agent)+' pane</span><button class="send" id="psend">Send ↵</button></div>';$('#psend').onclick=sendMsg;$('#pinput').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMsg();}});}}else{f.innerHTML='';}}
 function sendMsg(){const ta=$('#pinput');if(!ta||!sel)return;const t=ta.value.trim();if(!t)return;if(agRouteText(t,selKey())){ta.value='';agSendText(t,{fail:function(){if(!ta.value)ta.value=t;}});return;}ta.value='';fetch('/send?session='+encodeURIComponent(sel.sid)+'&agent='+encodeURIComponent(sel.agent)+'&text='+encodeURIComponent(t),{method:'POST'}).then(r=>r.json()).then(()=>{setTimeout(()=>loadTranscript(true),500);setTimeout(()=>loadTranscript(true),2500);}).catch(()=>{});}
 // ---- Keymap ---------------------------------------------------------------------
 // KEYMAP is src/keymap.ts (the page-bound entries); KEY_ACTIONS is the handler for each.
@@ -2095,7 +2156,7 @@ function termReleases(e){return KEYMAP.some(k=>k.match.term&&keyMatches(e,k.matc
 // A step taken from the list keeps focus in the list: navStayUntil stops the terminal that
 // opens for the new chat from taking focus.
 var navStayUntil=0;
-function navBlocked(){return composerOpen||(typeof JUMP!=='undefined'&&JUMP.open)||!$('#renamebox').hidden||!$('#termbox').hidden;}
+function navBlocked(){return composerOpen||(typeof JUMP!=='undefined'&&JUMP.open)||!$('#renamebox').hidden||!$('#termbox').hidden||!$('#askbox').hidden;}
 function navRows(){const vis=r=>r.offsetParent!==null;const side=[...document.querySelectorAll('#sidelist .srow[data-sid]:not(.ghost)')].filter(vis);return side.length?side:[...document.querySelectorAll('#kanban .tk[data-sid]')].filter(vis);}
 function navCol(){const a=document.activeElement;if(a&&a.closest){if(a.closest('#outrail'))return 2;if(a.closest('#side'))return 0;if(a.closest('#chatmain'))return 1;}return sel?1:0;}
 // Stepping the list with Ctrl held, then letting go of Ctrl, lands in the chat you stopped on.
@@ -2127,9 +2188,9 @@ var term=null,termWs=null,termFit=null,termRO=null,xtermLoading=null,termKey='',
 function snapFetch(pane){return fetch('/api/term/snap?pane='+encodeURIComponent(pane),{headers:{'x-loom-term-token':TERM_TOKEN}}).then(r=>r.ok?r.json():null).then(j=>j&&j.ok?j:null).catch(()=>null);}
 function loadXterm(){if(window.Terminal&&window.FitAddon)return Promise.resolve();if(xtermLoading)return xtermLoading;const css=document.createElement('link');css.rel='stylesheet';css.href='/vendor/xterm.css';document.head.appendChild(css);const js=src=>new Promise((ok,bad)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=bad;document.head.appendChild(s);});xtermLoading=js('/vendor/xterm.js').then(()=>js('/vendor/addon-fit.js')).then(()=>js('/vendor/addon-webgl.js').catch(()=>{})).then(()=>js('/vendor/addon-web-links.js').catch(()=>{})).catch(e=>{xtermLoading=null;throw e;});return xtermLoading;}
 function livePaneFor(sid,agent){const l=DATA.live[agent+':'+sid];return l&&l.pane_id?l.pane_id:null;}
-function openTerm(paneId,el){closeTerm();if(!TERM_TOKEN||!paneId)return Promise.resolve();const my=termSeq;const pk=typeof paneId==='string'?paneId:'';const warm=pk?termPool.take(pk):null;if(warm&&!warm.dead&&warm.ws&&warm.ws.readyState===1){showWarm(warm,el);return Promise.resolve();}if(warm)destroyEnt(warm);const snapP=pk?snapCache.get(pk):null;return loadXterm().then(()=>{if(my!==termSeq)return;termEl=el;
+function openTerm(paneId,el,plain){closeTerm();if(!TERM_TOKEN||!paneId)return Promise.resolve();const my=termSeq;const pk=typeof paneId==='string'?paneId:'';const warm=pk?termPool.take(pk):null;if(warm&&!warm.dead&&warm.ws&&warm.ws.readyState===1){showWarm(warm,el);return Promise.resolve();}if(warm)destroyEnt(warm);const snapP=pk?snapCache.get(pk):null;return loadXterm().then(()=>{if(my!==termSeq)return;termEl=el;
 // paneId is a chat pane id, or {session,window} for a whole terminal window.
-const col=document.createElement('div');col.className='tcol';const bar=document.createElement('div');bar.className='ttools';bar.innerHTML=toolbarHtml('window',false);const wrap=document.createElement('div');wrap.className='termwrap';col.appendChild(bar);col.appendChild(wrap);const sug=pk?document.createElement('div'):null;if(sug){sug.className='tsug';col.appendChild(sug);}el.appendChild(col);
+const col=document.createElement('div');col.className='tcol'+(plain?' plain':'');const bar=document.createElement('div');bar.className='ttools';bar.innerHTML=toolbarHtml('window',false);const wrap=document.createElement('div');wrap.className='termwrap';col.appendChild(bar);col.appendChild(wrap);const sug=pk&&!plain?document.createElement('div'):null;if(sug){sug.className='tsug';col.appendChild(sug);}el.appendChild(col);
 term=new Terminal({fontFamily:'ui-monospace,SFMono-Regular,Menlo,monospace',fontSize:12,cursorBlink:true,scrollback:1000,linkHandler:{activate:(ev,uri)=>{if(/^https?:/i.test(uri))window.open(uri,'_blank','noopener');},allowNonHttpProtocols:false},theme:{background:'#07080c',foreground:'#e6e6e6'}});termFit=new FitAddon.FitAddon();term.loadAddon(termFit);term.attachCustomKeyEventHandler(e=>!termReleases(e));term.open(wrap);try{if(window.WebLinksAddon)term.loadAddon(new WebLinksAddon.WebLinksAddon((ev,u)=>{if(/^https?:/i.test(u))window.open(u,'_blank','noopener');}));}catch(e){}try{termFit.fit();}catch(e){}
 const ent={key:pk,col,wrap,bar,sug,sugSig:'',term,ws:null,fit:termFit,ro:null,view:'',mode:'',dead:false,h:createHandoff(),parked:false,destroyed:false,gl:null};cur=ent;sugTick();attachGl(ent);try{termFit.fit();}catch(e){}
 const tgt=typeof paneId==='string'?'pane='+encodeURIComponent(paneId):'session='+encodeURIComponent(paneId.session)+'&window='+encodeURIComponent(paneId.window);
@@ -2215,12 +2276,12 @@ $('#tbcancel').onclick=closeTermBox;$('#tbgo').onclick=createTermSession;
 $('#termbox').addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();closeTermBox();}else if(e.key==='Enter'){e.preventDefault();createTermSession();}});
 loadTerminals();setInterval(visOnly(loadTerminals),5000);
 var lastRenderAt=0;
-function dataSig(){return DATA.defaultAgent+'##'+(DATA.groups||[]).map(g=>g.id+g.name+'~'+(g.session_pattern||'')).join(',')+'##'+DATA.chats.map(c=>chatKey(c)+':'+(c.state||'')+':'+(c.summary_pending?'p':'')+':'+(c.saved?'s':'')+':'+(c.tags||[]).join(',')+':'+(c.group?c.group.id:'')).sort().join('|')+'##'+Object.keys(DATA.live).sort().map(k=>k+(DATA.live[k].working?'⚡':'')).join(',')+'##'+(DATA.slackOwners||[]).slice().sort().join(',')+JSON.stringify(DATA.slackCounts||{})+'##'+(DATA.slackStarts||[]).map(x=>x.key+'@'+x.at).join(',')+'##'+(DATA.drafts||[]).map(x=>x.id+(x.stale?'~':'')).join(',')+'##'+(DATA.parked||[]).map(x=>x.session_id+x.state+x.label).join(',')+'##'+JSON.stringify(DATA.personas||[])+JSON.stringify(DATA.persona_chats||{})+(DATA.agents_shelf||'')+JSON.stringify(DATA.agent_suggestions||[])+'##'+(DATA.launches||[]).map(x=>x.id+(x.status||'')+(x.stage||'')).join(',')+'##'+pipeSig()+'##'+shipSig()+'##'+JSON.stringify(DATA.gitMarks||{})+'##'+JSON.stringify(DATA.orch||null)+'##'+JSON.stringify(DATA.tags||[])+JSON.stringify(DATA.groups||[])+'##'+JSON.stringify(DATA.testLinks||{})+'##'+JSON.stringify(DATA.actions||{})+'##'+(DATA.standing||[]).map(x=>x.watcher_id+'='+chatKey(x.chat)+':'+(x.chat.state||'')+':'+(x.chat.title||'')).join(',');}
+function dataSig(){return DATA.defaultAgent+'##'+(DATA.groups||[]).map(g=>g.id+g.name+'~'+(g.session_pattern||'')).join(',')+'##'+DATA.chats.map(c=>chatKey(c)+':'+(c.state||'')+':'+(c.summary_pending?'p':'')+':'+(c.saved?'s':'')+':'+(c.tags||[]).join(',')+':'+(c.group?c.group.id:'')).sort().join('|')+'##'+Object.keys(DATA.live).sort().map(k=>k+(DATA.live[k].working?'⚡':'')).join(',')+'##'+(DATA.slackOwners||[]).slice().sort().join(',')+JSON.stringify(DATA.slackCounts||{})+'##'+(DATA.slackStarts||[]).map(x=>x.key+'@'+x.at).join(',')+'##'+(DATA.drafts||[]).map(x=>x.id+(x.stale?'~':'')).join(',')+'##'+(DATA.parked||[]).map(x=>x.session_id+x.state+x.label).join(',')+'##'+JSON.stringify(DATA.personas||[])+JSON.stringify(DATA.persona_chats||{})+(DATA.agents_shelf||'')+JSON.stringify(DATA.agent_suggestions||[])+'##'+(DATA.launches||[]).map(x=>x.id+(x.status||'')+(x.stage||'')).join(',')+'##'+pipeSig()+'##'+shipSig()+'##'+JSON.stringify(DATA.gitMarks||{})+JSON.stringify(DATA.chatTerms||{})+'##'+JSON.stringify(DATA.orch||null)+'##'+JSON.stringify(DATA.tags||[])+JSON.stringify(DATA.groups||[])+'##'+JSON.stringify(DATA.testLinks||{})+'##'+JSON.stringify(DATA.actions||{})+'##'+(DATA.standing||[]).map(x=>x.watcher_id+'='+chatKey(x.chat)+':'+(x.chat.state||'')+':'+(x.chat.title||'')).join(',');}
 function syncDefaultAgent(){$('#default-agent').value=DATA.defaultAgent;agentMenuSync();}
 // The board poll sends back the last ETag; an unchanged board is a bodiless 304 and nothing is re-processed.
 // Any write the page makes (POST etc.) drops the ETag, so local optimistic edits are always reconciled by a full reply.
 var dataEtag='';(function(){const f=window.fetch;window.fetch=function(i,o){if(o&&o.method&&String(o.method).toUpperCase()!=='GET')dataEtag='';return f.apply(this,arguments);};})();
-function refresh(){return fetch('/api/data',{cache:'no-store',headers:dataEtag?{'if-none-match':dataEtag}:{}}).then(r=>{if(r.status===304)return null;dataEtag=r.headers.get('etag')||'';return r.json();}).then(d=>{if(d&&d.unchanged){DATA.chats=applyTicks(DATA.chats,d.ticks);d=null;}if(!d){pollFailed=false;DATA.generatedAt=Date.now();renderStale();if(Date.now()-lastRenderAt>30000){liveToggle();chips();render();lastRenderAt=Date.now();}if(homeSel)renderHome();return;}pollFailed=false;DATA.generatedAt=d.generatedAt||Date.now();DATA.slackMode=d.slackMode||DATA.slackMode;DATA.connections=d.connections||DATA.connections||[];showAutoRestore(d.autoRestore);DATA.archiveSearch=!!d.archiveSearch;DATA.port=d.port||DATA.port;renderStale();const before=dataSig();const wasLive=!!(sel&&!sel.arch&&livePaneFor(sel.sid,sel.agent));DATA.chats=applyTicks(d.chats,d.ticks);DATA.standing=d.standing||[];DATA.tags=d.tags||DATA.tags||[];DATA.groups=d.groups||DATA.groups||[];applyGroupHolds();DATA.live=d.live;applyClosing();DATA.defaultAgent=d.defaultAgent;DATA.slackOwners=d.slackOwners||[];DATA.slackCounts=d.slackCounts||{};DATA.testLinks=d.testLinks||{};DATA.actions=d.actions||{};DATA.slackStarts=d.slackStarts||[];setDrafts(d.drafts||[]);DATA.parked=d.parked||[];DATA.personas=d.personas||[];DATA.persona_chats=d.persona_chats||{};DATA.agents_shelf=d.agents_shelf||'open';DATA.agent_suggestions=d.agent_suggestions||[];DATA.launches=d.launches||[];DATA.pipes=d.pipes||{};DATA.chatPr=d.chatPr||{};DATA.ships=d.ships||[];DATA.gitMarks=d.gitMarks||{};DATA.projects=d.projects||DATA.projects||null;DATA.defaultProject=d.defaultProject||null;DATA.orch=d.orch||DATA.orch;DATA.terminal=d.terminal||DATA.terminal;checkInsideFocus(d.focus);checkSlackStarts();
+function refresh(){return fetch('/api/data',{cache:'no-store',headers:dataEtag?{'if-none-match':dataEtag}:{}}).then(r=>{if(r.status===304)return null;dataEtag=r.headers.get('etag')||'';return r.json();}).then(d=>{if(d&&d.unchanged){DATA.chats=applyTicks(DATA.chats,d.ticks);d=null;}if(!d){pollFailed=false;DATA.generatedAt=Date.now();renderStale();if(Date.now()-lastRenderAt>30000){liveToggle();chips();render();lastRenderAt=Date.now();}if(homeSel)renderHome();return;}pollFailed=false;DATA.generatedAt=d.generatedAt||Date.now();DATA.slackMode=d.slackMode||DATA.slackMode;DATA.connections=d.connections||DATA.connections||[];showAutoRestore(d.autoRestore);DATA.archiveSearch=!!d.archiveSearch;DATA.port=d.port||DATA.port;renderStale();const before=dataSig();const wasLive=!!(sel&&!sel.arch&&livePaneFor(sel.sid,sel.agent));DATA.chats=applyTicks(d.chats,d.ticks);DATA.standing=d.standing||[];DATA.tags=d.tags||DATA.tags||[];DATA.groups=d.groups||DATA.groups||[];applyGroupHolds();DATA.live=d.live;applyClosing();DATA.defaultAgent=d.defaultAgent;DATA.slackOwners=d.slackOwners||[];DATA.slackCounts=d.slackCounts||{};DATA.testLinks=d.testLinks||{};DATA.actions=d.actions||{};DATA.slackStarts=d.slackStarts||[];setDrafts(d.drafts||[]);DATA.parked=d.parked||[];DATA.personas=d.personas||[];DATA.persona_chats=d.persona_chats||{};DATA.agents_shelf=d.agents_shelf||'open';DATA.agent_suggestions=d.agent_suggestions||[];DATA.launches=d.launches||[];DATA.pipes=d.pipes||{};DATA.chatPr=d.chatPr||{};DATA.ships=d.ships||[];DATA.gitMarks=d.gitMarks||{};DATA.chatTerms=d.chatTerms||{};DATA.projects=d.projects||DATA.projects||null;DATA.defaultProject=d.defaultProject||null;DATA.orch=d.orch||DATA.orch;DATA.terminal=d.terminal||DATA.terminal;checkInsideFocus(d.focus);checkSlackStarts();
 // A chat that just started running (Resume) opens on its terminal.
 if(sel&&!sel.arch&&!wasLive&&livePaneFor(sel.sid,sel.agent)&&TERM_TOKEN)mtab='terminal';
 if(dataSig()!==before||Date.now()-lastRenderAt>30000){liveToggle();chips();render();lastRenderAt=Date.now();}if(homeSel)renderHome();}).catch(()=>{pollFailed=true;renderStale();if(homeSel)homeClock();});}
@@ -2591,13 +2652,19 @@ function renderAside(c,L){const box=$('#mdetail');if(!box)return;
   const last=d.last?'<div class="dsec"><h3>Last message'+(turn?' <span class="turnlbl">● waiting on you</span>':'')+'<span class="n">'+rel(d.last.at)+'</span></h3>'+
     '<div class="dlast'+(turn?' turn':'')+(lastOpen?' open':'')+'">'+d.last.html+'</div><button class="linkbtn" data-act="expand">'+(lastOpen?'collapse':'expand')+'</button></div>':'';
   const bd=(summaryFor(c)||c).breakdown||[];const km=bd.length?'<div class="dsec"><h3>Key moments</h3><ul class="timeline">'+bd.map(b=>'<li>'+esc(b)+'</li>').join('')+'</ul></div>':'';
+  $('#mlead').innerHTML=leadHtml(c,L,d,km);
   box.innerHTML=head+
     '<div class="dsec"><h3>Where it is working</h3>'+whereHtml(d.where,d.where.kind==='main'?null:pr)+'</div>'+
     '<div class="dsec"><h3>Files changed <span class="n">'+(d.files||[]).length+' · '+(d.filesMode==='session'?'edited by this session':'branch vs '+esc(d.where.base))+'</span></h3>'+filesHtml(d)+'</div>'+
     last+
-    (d.pr||d.pipeline?'<div class="dsec"><h3>Pull request</h3>'+prHtml(d.pr)+pipelineHtml(d)+'</div>':'')+shipSectionHtml(d,c)+
-    slackHtml(d)+km+todoHtml(d);
+    (d.pr||d.pipeline?'<div class="dsec"><h3>Pull request</h3>'+prHtml(d.pr)+pipelineHtml(d)+'</div>':'')+shipSectionHtml(d,c)+chatTermsHtml(c)+
+    slackHtml(d)+todoHtml(d);
   wireDetail(box,c);wireSteps(box);wireShips(box);}
+function chatTermsHtml(c){const t=chatTermsOf(c);if(!t.length)return '';
+  return '<div class="dsec"><h3>Terminals <span class="n">'+t.length+'</span></h3>'+t.map(x=>'<div class="ctrow"><i'+(x.running?' class="run"':'')+'></i>'+(x.pane&&TERM_TOKEN?'<button type="button" data-ct="'+x.id+'">'+esc(x.name)+'</button>':'<span class="dmono">'+esc(x.name)+'</span>')+'<span class="dsub">'+(x.running?'Running':x.pane?'Idle':'Reopens on resume')+'</span></div>').join('')+'</div>';}
+// The top of Overview: where the chat stands, in a line, and how it got there.
+function leadHtml(c,L,d,moments){const s=summaryFor(c)||c;const text=s.overview||(d&&d.labels&&d.labels.topic)||'';
+  return (text?'<h2>'+esc(text)+'</h2>':'')+'<div class="dsub">'+(isTurn(c)&&L?'<span class="turnlbl">● waiting on you</span> · ':'')+'last active '+esc(rel(fresh(c)))+'</div>'+moments;}
 function renderDetail(){if(!sel){renderWaiting();return;}const c=selChat();if(c)renderAside(c,c.arch?null:DATA.live[chatKey(c)]);}
 const SLACK_STAGE={looking:['info','👀 looking'],blocked:['bad','⛔ blocked'],done:['good','✅ done']};
 function slackHtml(d){const t=d.slack||[];if(!t.length)return '';

@@ -100,7 +100,7 @@ function tourFetch(input,init){
   if(p==='/api/data'){
     return TOUR.prevFetch(url.pathname,{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
       d=Object.assign({},d);d.chats=fx.chats;d.live=fx.live;d.drafts=fx.drafts;d.slackOwners=fx.slackOwners;d.slackCounts=fx.slackCounts;
-      d.ships=fx.ships;d.gitMarks=fx.gitMarks;d.parked=fx.parked;d.pipes=fx.pipes;d.chatPr=fx.chatPr;d.slackStarts=[];d.launches=[];d.standing=[];d.slackMode=TOUR.sampleSlackMode;return tourJson(d);});
+      d.ships=fx.ships;d.gitMarks=fx.gitMarks;d.chatTerms={};d.parked=fx.parked;d.pipes=fx.pipes;d.chatPr=fx.chatPr;d.slackStarts=[];d.launches=[];d.standing=[];d.slackMode=TOUR.sampleSlackMode;return tourJson(d);});
   }
   if(p==='/api/detail'&&sid.indexOf('sample-')===0)return tourJson(fx.detail(sid));
   if(p==='/api/transcript'&&sid.indexOf('sample-')===0)return tourJson(fx.transcript(sid));
@@ -150,7 +150,7 @@ function tourStops(){
     {id:'groups',has:function(){return tourLiveChats().length>0;},anchor:'#list',place:'right',title:'Each row says what the chat needs',
      body:'The dot and label on each row give the chat state: Your turn, Working, Waiting on others or Done. Sorted by Recent activity, the chat that changed last is on top. Pick another sort in the filter menu above and the list groups by state, so the chats waiting on you sit together.'},
     {id:'tabs',has:function(){return tourLiveChats().length>0;},anchor:'#mtabs',place:'below',title:'Open a chat',
-     body:'Clicking a row opens the chat here. Terminal is the live session, where you type to the chat. Transcript is a readable record you can search and copy from, with the git, pull request and Slack details beside it. Both show the same chat.',
+     body:'Clicking a row opens the chat here. Chat is the live session, where you type. The + beside it opens a terminal in the same directory that stays with the chat. Overview, on the right, has the summary, the history you can search and copy from, and the git, pull request and Slack details.',
      open:function(){tourSelectChat(tourWithAsk);}},
     {id:'outbox',requires:TOUR.slackOn,has:tourHasDraftChat,anchor:'[data-tour="outbox"]',place:'left',title:'The Outbox',
      body:'When a chat drafts a Slack reply, it waits here instead of posting. Nothing reaches Slack until you press Send, so you read every message first. Send posts now. Send and park posts, then reopens the chat when someone replies. Send and close posts and ends the chat.',

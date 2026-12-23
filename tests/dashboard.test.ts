@@ -170,10 +170,10 @@ describe('dashboard', () => {
     // Terminal is the default for a live chat; a stale one lands on Transcript under the banner.
     expect(html).toContain("mtab=(!sel.arch&&livePaneFor(sid,agent)&&TERM_TOKEN)?'terminal':'transcript'");
     expect(html).toContain("(c.arch?'Archived chat':'Not running')");
-    expect(html).toContain('const eff=(live&&TERM_TOKEN&&mtab===\'terminal\')?\'terminal\':\'transcript\'');
+    expect(html).toContain("(live&&TERM_TOKEN&&(mtab==='terminal'||mtab.indexOf('ct:')===0))?'terminal':'transcript'");
     // The terminal mounts into the main area, one at a time, reattaching per chat.
     expect(html).toContain("openTerm(L.pane_id,$('#mterm'))");
-    expect(html).toContain('function openTerm(paneId,el){closeTerm();');
+    expect(html).toContain('function openTerm(paneId,el,plain){closeTerm();');
     expect(html).toContain('if(my!==termSeq)return;'); // a superseded open must not mount a second terminal
     // Refit on layout change: an attached pane refits (and resizes tmux); a
     // mirrored one keeps the pane's real size and only rescales.

@@ -4,7 +4,7 @@ import { LAYOUT_PATH, SESSION_PREFIX } from './paths.ts';
 import { agentPaneIds, agentPaneIdsFrom, listTmuxPanes, listTmuxPanesAsync, liveSessions, liveSessionsFrom, psTable, psTableAsync, readPlacements, tmuxServerPid, tmuxServerStart, type TmuxPane } from './placements.ts';
 import { readGhosttyWindows, savedWindowsFrom, tabMatchesSession, type SavedGhosttyWindow } from './ghostty.ts';
 import { paneNameMap, readPaneNamesAsync } from './panenames.ts';
-import { tmux, tmuxAsync } from './tmux.ts';
+import { CHAT_TERM_SESSION, tmux, tmuxAsync } from './tmux.ts';
 import type { Agent } from './types.ts';
 
 const SEP = '~|LOOM|~';
@@ -184,7 +184,7 @@ export function captureLayoutFrom(input: CaptureLayoutInput): Layout {
 export function captureLayout(now: number, prefix: string = SESSION_PREFIX): Layout {
   // Only snapshot the workspace sessions (prefix-matched); scratch sessions are
   // left out so the crash-recovery layout is the curated set restore rebuilds.
-  const panes = listTmuxPanes().filter((p) => p.tmux_session.startsWith(prefix));
+  const panes = listTmuxPanes().filter((p) => p.tmux_session.startsWith(prefix) && p.tmux_session !== CHAT_TERM_SESSION);
   return captureLayoutFrom({
     now,
     panes,
@@ -199,7 +199,7 @@ export function captureLayout(now: number, prefix: string = SESSION_PREFIX): Lay
 /** captureLayout with every tmux and ps call off the main thread (the 15 s snapshot tick). */
 export async function captureLayoutAsync(now: number, prefix: string = SESSION_PREFIX): Promise<Layout> {
   const all = await listTmuxPanesAsync();
-  const panes = all.filter((p) => p.tmux_session.startsWith(prefix));
+  const panes = all.filter((p) => p.tmux_session.startsWith(prefix) && p.tmux_session !== CHAT_TERM_SESSION);
   let ps = '';
   try {
     ps = await psTableAsync();

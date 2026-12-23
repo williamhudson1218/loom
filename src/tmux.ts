@@ -55,6 +55,9 @@ export function paneHome(paneId: string, run: (args: string[]) => string): { ses
   return null;
 }
 
+// The hidden session holding the terminals attached to chats (src/chatterms.ts), one window each.
+export const CHAT_TERM_SESSION = 'loomterm';
+
 const SOCKET_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
 
 let configured: string | null = null;

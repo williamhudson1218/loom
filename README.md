@@ -51,7 +51,8 @@ You can reopen the tour or the wizard from Settings › Help (**Take the tour**,
 
 ## What each part is for
 
-- **The board.** Every chat from the last few days (Settings › General › Days shown), grouped by state: working, your turn, done. Click a chat to read its transcript, its key moments and its edited files, or to type into the running session.
+- **The board.** Every chat from the last few days (Settings › General › Days shown), grouped by state: working, your turn, done. Click a chat to type into the running session, or open its Overview for the summary, history and edited files.
+- **Terminals on a chat.** The + beside Chat opens a terminal in the chat's directory. Its terminals close with the chat, and reopen when you resume it with the last command typed in but not run.
 - **Terminal inside Loom.** A chat opens as its real Claude Code terminal in the main area. Quitting Loom detaches; chats keep running. You can use Ghostty, iTerm2 or Terminal.app instead (Settings › Terminal).
 - **Resume, branch, close.** Resume an old chat, branch it into a new session that leaves the original alone, or close it to free its window.
 - **Save for later.** Star a chat to pin it and keep it from aging out of the board.

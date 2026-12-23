@@ -21,6 +21,7 @@ import { routes as updateRoutes } from './update.ts';
 import { routes as diagnosticsRoutes } from './diagnostics.ts';
 import { routes as actionsRoutes } from './actions.ts';
 import { routes as groupsRoutes } from './groups.ts';
+import { routes as chatTermsRoutes } from './chatterms.ts';
 import { routes as devicesRoutes } from './devices.ts';
 import { routes as personasRoutes } from './personas.ts';
 import { MOBILE_ROUTES, tailnetHostNow } from '../mobile/api.ts';
@@ -179,6 +180,7 @@ export const MODULE_ROUTES: RouteDef[] = [
   ...diagnosticsRoutes,
   ...actionsRoutes,
   ...groupsRoutes,
+  ...chatTermsRoutes,
   ...devicesRoutes,
   ...personasRoutes,
 ];

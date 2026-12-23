@@ -240,6 +240,19 @@ CREATE TABLE IF NOT EXISTS chat_parents (
   created_at        INTEGER NOT NULL,
   PRIMARY KEY (agent, session_id)
 );
+-- Terminals attached to a chat (src/chatterms.ts). pane_id '' = parked until the chat runs again.
+CREATE TABLE IF NOT EXISTS chat_terminals (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent       TEXT NOT NULL,
+  session_id  TEXT NOT NULL,
+  pane_id     TEXT NOT NULL DEFAULT '',
+  server_pid  TEXT NOT NULL DEFAULT '',
+  chat_pane   TEXT NOT NULL DEFAULT '',
+  cwd         TEXT NOT NULL,
+  command     TEXT NOT NULL DEFAULT '',
+  parked_at   INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS chat_terminals_chat_idx ON chat_terminals(agent, session_id);
 CREATE TABLE IF NOT EXISTS chat_hidden (
   agent       TEXT NOT NULL,
   session_id  TEXT NOT NULL,

@@ -207,7 +207,7 @@ describe('standing chat terminal on the Watchers tab', () => {
   it('uses the Board\'s own Terminal / Transcript switch and transcript render, not copies', () => {
     const html = String(renderDashboard([], Date.now()));
     // one switch, used by the Board's chat view and by the Watchers tab
-    expect(html).toContain("el.innerHTML=chatTabsHtml(live,eff);");
+    expect(html).toContain("el.innerHTML=chatTabsHtml(live,eff,terms);");
     expect(WATCHER_VIEW_JS).toContain('tmp.innerHTML=chatTabsHtml(live,chatEff);');
     expect(WATCHER_VIEW_JS).not.toContain('>Terminal</button>');
     // one transcript fetch and render

@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { paneHome, tmux, tmuxAsync } from './tmux.ts';
 import { guardTick } from './asyncexec.ts';
 import { actionAllowed, attachTerminalBridge, checkSnapAuth, isPaneId, snapshotScreen, isLoomHost, isTermAction, termCommand, termToken, viewKind } from './ptybridge.ts';
+import { chatTermsNow, chatTermsTick, parkChatTerms, runningTerms } from './chatterms.ts';
 import { createTerminalSession, listTerminals } from './terminals.ts';
 import http from 'node:http';
 import { preferredPort, serverPort } from './serverport.ts';
@@ -777,6 +778,31 @@ function slackNames(): Record<string, string> {
   const out: Record<string, string> = { ...dir.users };
   for (const [id, label] of Object.entries(dir.channels)) if (id.startsWith('D')) out[id] = label;
   return out;
+}
+
+/** Close and Save stop a chat's terminals too, so one still running something is asked about first (`stop=1` is the yes). */
+function termsInTheWay(agent: Agent, sid: string, url: URL): { ok: false; detail: string; running: string[] } | null {
+  if (url.searchParams.get('stop') === '1') return null;
+  const db = openDb();
+  try {
+    const running = runningTerms(db, agent, sid);
+    return running.length ? { ok: false, detail: `Still running in this chat's terminals: ${running.join(', ')}`, running } : null;
+  } catch {
+    return null; // tmux not answering: closing the chat must still work, and the sweep only takes idle terminals
+  } finally {
+    db.close();
+  }
+}
+
+function parkTermsOf(agent: Agent, sid: string): void {
+  const db = openDb();
+  try {
+    parkChatTerms(db, agent, sid);
+  } catch (e) {
+    console.error('[loom] chat terminals:', (e as Error).message);
+  } finally {
+    db.close();
+  }
 }
 
 /** Close a chat's pane the way Save for later does (/save): Ctrl-C twice, so the session ends cleanly. */
@@ -2031,7 +2057,7 @@ export function createServer(): http.Server {
           // Standing watcher chats ride separately, for the Watchers tab, never as board rows.
           const { board, standing, refs } = boardSplit(views, live);
           const chats = [...board, ...provisionalForLive(views, live, refs)];
-          return buildBoardBody({ defaultAgent, slackMode: slackModeSafe(), connections: connectionsSafe(), archiveSearch: findChatBin !== null, port: { actual: serverPort(), base: preferredPort() }, codexVisible: codexVisibleSafe(), chats, standing, live, slackOwners: threadOwners(), slackCounts: slackCountsFor(), testLinks: testLinksForBoard(), slackStarts: recentStarts(), drafts: pendingDrafts(), actions: actionsForBoard(), parked: parkedForBoard(), launches, pipes, chatPr, ships: shipBoards(), gitMarks: gitMarks(), projects: projectList(), defaultProject: defaultProjectSafe(), orch: orchSummary(live), watchersUnreviewed: watchersUnreviewedSafe(), autoRestore: lastAutoRestore, tags: tagList(), groups: groupList(), terminal: { kind: currentTerminal(), label: terminalLabel(currentTerminal()) }, focus: insideFocusState(), ...personasForBoard(views, live) });
+          return buildBoardBody({ defaultAgent, slackMode: slackModeSafe(), connections: connectionsSafe(), archiveSearch: findChatBin !== null, port: { actual: serverPort(), base: preferredPort() }, codexVisible: codexVisibleSafe(), chats, standing, live, slackOwners: threadOwners(), slackCounts: slackCountsFor(), testLinks: testLinksForBoard(), slackStarts: recentStarts(), drafts: pendingDrafts(), actions: actionsForBoard(), parked: parkedForBoard(), launches, pipes, chatPr, ships: shipBoards(), gitMarks: gitMarks(), projects: projectList(), defaultProject: defaultProjectSafe(), orch: orchSummary(live), watchersUnreviewed: watchersUnreviewedSafe(), autoRestore: lastAutoRestore, tags: tagList(), groups: groupList(), chatTerms: chatTermsNow(), terminal: { kind: currentTerminal(), label: terminalLabel(currentTerminal()) }, focus: insideFocusState(), ...personasForBoard(views, live) });
         });
         return sendBoardData(req, res, memo);
       }).catch((e) => json(res, 500, { ok: false, detail: (e as Error).message }));
@@ -2874,7 +2900,12 @@ export function createServer(): http.Server {
       const { live } = snapshot();
       const info = live[agentSessionKey(agent, sid)];
       if (!info) return send(res, 404, 'application/json', JSON.stringify({ ok: false, detail: 'no live pane' }));
-      void closeSessionAsync(info.pane_id, agent).then((r) => send(res, r.ok ? 200 : 500, 'application/json', JSON.stringify(r)));
+      const running = termsInTheWay(agent, sid, url);
+      if (running) return json(res, 409, running);
+      void closeSessionAsync(info.pane_id, agent).then((r) => {
+        if (r.ok) parkTermsOf(agent, sid);
+        send(res, r.ok ? 200 : 500, 'application/json', JSON.stringify(r));
+      });
       return;
     }
 
@@ -2884,6 +2915,9 @@ export function createServer(): http.Server {
     if (url.pathname === '/save') {
       const sid = url.searchParams.get('session') || '';
       const agent = requestAgent(url);
+      // Asked before anything is written: a Cancel in the dialog must leave the chat as it was.
+      const running = snapshot().live[agentSessionKey(agent, sid)] ? termsInTheWay(agent, sid, url) : null;
+      if (running) return json(res, 409, running);
       const db = openDb();
       const changed = db
         .prepare(`UPDATE chats SET saved = 1, saved_at = ? WHERE agent = ? AND session_id = ?`)
@@ -2892,7 +2926,10 @@ export function createServer(): http.Server {
       if (!changed) return json(res, 404, { ok: false, detail: 'unknown session' });
       const info = snapshot().live[agentSessionKey(agent, sid)];
       if (!info) return json(res, 200, { ok: true, closed: false });
-      void closeSessionAsync(info.pane_id, agent).then((r) => json(res, 200, { ok: true, closed: r.ok }));
+      void closeSessionAsync(info.pane_id, agent).then((r) => {
+        if (r.ok) parkTermsOf(agent, sid);
+        json(res, 200, { ok: true, closed: r.ok });
+      });
       return;
     }
 
@@ -3141,6 +3178,8 @@ export function startGhTicks(): void {
   startPluginStateSync(() => openDb());
   // Phone access: re-apply tailscale serve for this run's port, and push new outbox drafts.
   void reapplyPhoneAccess().catch((e) => console.error('[loom] phone access:', (e as Error).message));
+  const termsTick = guardTick(async () => chatTermsTick(openDb, (await snapshotAsync()).live), (e) => console.error('[loom] chat terminals:', (e as Error).message));
+  setInterval(() => void termsTick(), 4_000).unref?.();
   const draftWatch = new DraftWatch();
   setInterval(() => {
     try {

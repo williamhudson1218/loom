@@ -1,7 +1,7 @@
 import { isValidProjectDir } from './findchat.ts';
 import { parseLane, readWorld, type LanePane } from './compact.ts';
 import { MANAGED_SESSION } from './managed.ts';
-import { isViewSession, tmux as runTmux } from './tmux.ts';
+import { CHAT_TERM_SESSION, isViewSession, tmux as runTmux } from './tmux.ts';
 
 // Terminals: tmux windows on Loom's socket that hold no agent chat — dev
 // servers (`loom-tp-terminals`), editors, sessions people made themselves. The
@@ -38,7 +38,7 @@ export interface WindowRow {
 const SEP = '~|LOOM|~';
 
 export function isChatSession(session: string): boolean {
-  return isViewSession(session) || session === MANAGED_SESSION || parseLane(session) !== null;
+  return isViewSession(session) || session === MANAGED_SESSION || session === CHAT_TERM_SESSION || parseLane(session) !== null;
 }
 
 /**
