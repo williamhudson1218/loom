@@ -71,4 +71,18 @@ describe('provisionalViews', () => {
     const n = provisionalViews([], { 'claude:x': live['claude:x'] }, [], 1000, { ...opts, firstPrompt: () => '' });
     expect(n[0].title).toBe('cosmic-acorn');
   });
+
+  it('shows the group and tags already saved for a chat that is not indexed yet', () => {
+    // A move into a group was written, but the placeholder row dropped it, so every refresh put the chat back out.
+    const later = { id: 5, name: 'Later' };
+    const out = provisionalViews([], live, [], 1000, { ...opts, groups: new Map([['claude:x', later]]), tags: new Map([['claude:x', ['ops']]]) });
+    expect(out.find((v) => v.session_id === 'x')).toMatchObject({ group: later, tags: ['ops'] });
+    expect(out.find((v) => v.session_id === 'y')).toMatchObject({ group: null, tags: [] });
+  });
+
+  it('ignores a spawn title from before the tmux server started (its pane id was reused)', () => {
+    const spawn = [{ pane_id: '%x', title: 'PR #9', spawned_at: 700 }];
+    expect(provisionalViews([], { 'claude:x': live['claude:x'] }, spawn, 1000, { ...opts, serverStartedAt: 800 })[0].title).toBe('review PR 12');
+    expect(provisionalViews([], { 'claude:x': live['claude:x'] }, spawn, 1000, { ...opts, serverStartedAt: 600 })[0].title).toBe('PR #9');
+  });
 });

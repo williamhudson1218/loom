@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { LAYOUT_PATH, SESSION_PREFIX } from './paths.ts';
-import { agentPaneIds, agentPaneIdsFrom, listTmuxPanes, listTmuxPanesAsync, liveSessions, liveSessionsFrom, psTable, psTableAsync, readPlacements, tmuxServerStart, type TmuxPane } from './placements.ts';
+import { agentPaneIds, agentPaneIdsFrom, listTmuxPanes, listTmuxPanesAsync, liveSessions, liveSessionsFrom, psTable, psTableAsync, readPlacements, tmuxServerPid, tmuxServerStart, type TmuxPane } from './placements.ts';
 import { readGhosttyWindows, savedWindowsFrom, tabMatchesSession, type SavedGhosttyWindow } from './ghostty.ts';
 import { paneNameMap, readPaneNamesAsync } from './panenames.ts';
 import { tmux, tmuxAsync } from './tmux.ts';
@@ -217,7 +217,7 @@ export async function captureLayoutAsync(now: number, prefix: string = SESSION_P
     now,
     panes,
     agentPanes: agentPaneIdsFrom(ps, panes),
-    live: liveSessionsFrom(all, agentPaneIdsFrom(ps, all), readPlacements(), undefined, tmuxServerStart()),
+    live: liveSessionsFrom(all, agentPaneIdsFrom(ps, all), readPlacements(), undefined, tmuxServerStart(), tmuxServerPid()),
     layouts: parseWindowLayouts(windows),
     foreground: foregroundCommandsFrom(ps, panes),
     names,

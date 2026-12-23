@@ -83,7 +83,10 @@ d = {"agent":sys.argv[7],"session_id":sys.argv[1],"pane_id":sys.argv[2],"tmux_se
   "window_index":sys.argv[4],"pane_index":sys.argv[5],"cwd":sys.argv[6],"ts":int(time.time())}
 if re.fullmatch(r"(claude|codex):[A-Za-z0-9][A-Za-z0-9_-]{0,63}", sys.argv[8]):
     d["parent"] = sys.argv[8]
+# Pane ids are unique only within one tmux server: $TMUX is "<socket>,<server pid>,<session>".
+if re.fullmatch(r"[0-9]+", sys.argv[9]):
+    d["server"] = sys.argv[9]
 print(json.dumps(d))' \
-  "$SID" "$TMUX_PANE" "$TS" "$WI" "$PI" "$CWD" "$AGENT" "${LOOM_PARENT:-}" >> "$OUT" 2>/dev/null
+  "$SID" "$TMUX_PANE" "$TS" "$WI" "$PI" "$CWD" "$AGENT" "${LOOM_PARENT:-}" "$(printf '%s' "$TMUX" | awk -F, '{print $(NF-1)}')" >> "$OUT" 2>/dev/null
 
 exit 0

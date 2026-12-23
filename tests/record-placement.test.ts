@@ -94,6 +94,11 @@ describe('record-placement hook', () => {
     return readPlacements(path.join(loomHome, 'placements.jsonl'));
   }
 
+  it('records which tmux server the pane belongs to', () => {
+    const { env } = withPanePid(process.pid);
+    expect(runHook(claudePayload, { ...env, TMUX: '/no/such/socket,4242,0' }).get('claude:nest-me')?.server).toBe('4242');
+  });
+
   it('records a chat whose hook runs under the pane\'s one agent', () => {
     expect(runUnderAgents(1).get('claude:nest-me')?.pane_id).toBe('%42');
   });

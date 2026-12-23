@@ -27,6 +27,8 @@ export interface Placement {
   ts: number;
   /** '<agent>:<session id>' of the chat that started this one with `loom route new` (LOOM_PARENT). */
   parent?: string;
+  /** Pid of the tmux server the pane is on ($TMUX's second field); absent on older rows. */
+  server?: string;
 }
 
 // Key for an agent-less legacy row: distinct from either agent's key so a legacy
@@ -414,6 +416,9 @@ export function liveSessionsFrom(
   // Unix seconds the tmux server started. Pane ids restart with each server, so a placement
   // older than this names a pane that now belongs to someone else and must not join.
   serverStart?: number,
+  // Pid of the running tmux server. Another server (`tmux -L`, a test Loom) has its own %6, so a
+  // row recorded there must not claim this server's. Rows with no server recorded still join.
+  serverPid?: string,
 ): Map<string, LiveInfo> {
   const byId = new Map(panes.map((p) => [p.pane_id, p]));
   const live = new Map<string, LiveInfo>();
@@ -443,6 +448,7 @@ export function liveSessionsFrom(
     const agent = pane && agentPanes.get(pane.pane_id);
     if (!pane || !agent || claimedPanes.has(pane.pane_id)) continue;
     if (serverStart && pl.ts < serverStart) continue;
+    if (serverPid && pl.server && pl.server !== serverPid) continue;
     if (pl.agent === null || pl.agent === agent) set(pl.session_id, pane, agent);
   }
 
@@ -465,25 +471,32 @@ export function liveSessionsFrom(
   return live;
 }
 
-let serverStartMemo: { at: number; v: number } | null = null;
-/** Unix seconds the tmux server started (0 when unknown). It only changes on a restart, so one minute of reuse. */
-export function tmuxServerStart(): number {
-  if (serverStartMemo && !process.env.VITEST && Date.now() - serverStartMemo.at < 60_000) return serverStartMemo.v;
-  let v = 0;
+let serverMemo: { at: number; start: number; pid: string } | null = null;
+/** The running tmux server's start time and pid. They only change on a restart, so one minute of reuse. */
+function tmuxServer(): { start: number; pid: string } {
+  if (serverMemo && !process.env.VITEST && Date.now() - serverMemo.at < 60_000) return serverMemo;
+  let start = 0;
+  let pid = '';
   try {
-    v = Number(tmux(['display-message', '-p', '#{start_time}']).trim()) || 0;
+    const [t = '', p = ''] = tmux(['display-message', '-p', '#{start_time} #{pid}']).trim().split(' ');
+    start = Number(t) || 0;
+    pid = p;
   } catch {
     /* tmux down: no cutoff */
   }
-  serverStartMemo = { at: Date.now(), v };
-  return v;
+  serverMemo = { at: Date.now(), start, pid };
+  return serverMemo;
 }
+/** Unix seconds the tmux server started (0 when unknown). */
+export const tmuxServerStart = (): number => tmuxServer().start;
+/** The tmux server's pid ('' when unknown). */
+export const tmuxServerPid = (): string => tmuxServer().pid;
 
 export function liveSessions(opts?: {
   titleToSession?: Map<string, string>;
 }): Map<string, LiveInfo> {
   const panes = listTmuxPanes();
-  return liveSessionsFrom(panes, agentPaneIds(panes), readPlacements(), opts?.titleToSession, tmuxServerStart());
+  return liveSessionsFrom(panes, agentPaneIds(panes), readPlacements(), opts?.titleToSession, tmuxServerStart(), tmuxServerPid());
 }
 
 /** liveSessions with list-panes and ps off the main thread, for polling paths. */
@@ -491,5 +504,5 @@ export async function liveSessionsAsync(opts?: {
   titleToSession?: Map<string, string>;
 }): Promise<Map<string, LiveInfo>> {
   const panes = await listTmuxPanesAsync();
-  return liveSessionsFrom(panes, await agentPaneIdsAsync(panes), readPlacements(), opts?.titleToSession, tmuxServerStart());
+  return liveSessionsFrom(panes, await agentPaneIdsAsync(panes), readPlacements(), opts?.titleToSession, tmuxServerStart(), tmuxServerPid());
 }

@@ -171,7 +171,11 @@ export function provisionalViews(
   live: Record<string, LiveRef>,
   spawns: SpawnTitle[],
   now: number,
-  opts: { exclude?: (l: LiveRef) => boolean; locate?: (sid: string, cwd: string) => string | null; firstPrompt?: (f: string) => string; mtimeOf?: (f: string) => number | null } = {},
+  opts: { exclude?: (l: LiveRef) => boolean; locate?: (sid: string, cwd: string) => string | null; firstPrompt?: (f: string) => string; mtimeOf?: (f: string) => number | null;
+    // What a person already set on the chat, `<agent>:<session>` keyed: it can be moved into a group or tagged before it is indexed.
+    groups?: ReadonlyMap<string, { id: number; name: string }>; tags?: ReadonlyMap<string, string[]>;
+    /** When the tmux server started (ms). A spawn older than it names a pane id that has been reused since. */
+    serverStartedAt?: number } = {},
 ): ProvisionalView[] {
   const locate = opts.locate ?? ((sid, cwd) => locateTranscript(sid, cwd));
   const prompt = opts.firstPrompt ?? firstPromptOf;
@@ -181,7 +185,7 @@ export function provisionalViews(
   for (const [key, l] of Object.entries(live)) {
     if (have.has(key) || opts.exclude?.(l)) continue;
     const file = l.agent === 'claude' ? locate(l.session_id, l.cwd ?? '') : null;
-    const spawn = l.pane_id ? spawns.find((s) => s.pane_id === l.pane_id) : undefined;
+    const spawn = l.pane_id ? spawns.find((s) => s.pane_id === l.pane_id && s.spawned_at >= (opts.serverStartedAt ?? 0)) : undefined;
     const first = file ? prompt(file) : '';
     const mt = (file && mtimeOf(file)) || now;
     out.push({
@@ -206,7 +210,8 @@ export function provisionalViews(
       summary_pending: true,
       saved: false,
       saved_at: 0,
-      tags: [],
+      tags: opts.tags?.get(key) ?? [],
+      group: opts.groups?.get(key) ?? null,
     });
   }
   return out;

@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getDefaultAgent, loadTmuxSocketSetting, openDb, setDefaultAgent } from './db.ts';
 import { toChatViews, renderDashboard, type ChatView, type LiveLoc } from './dashboard.ts';
-import { liveSessions, liveSessionsAsync, attachedSessions, readPlacements, type LiveInfo } from './placements.ts';
+import { liveSessions, liveSessionsAsync, attachedSessions, readPlacements, tmuxServerStart, type LiveInfo } from './placements.ts';
 import { recordParents } from './chatparents.ts';
 import { gotoPane, launchInPane, closeSession, closeSessionAsync, sendToPane } from './goto.ts';
 import { readTranscript } from './transcript.ts';
@@ -81,8 +81,8 @@ import { gatherShipDetail, isShipRepo, safeRepoPath, shipFileDiff, startShipSess
 import { addProject, defaultProjectDir, listProjects, removeProject, seedProjects, updateProject } from './projects.ts';
 import { trustedFolders } from './orchstart.ts';
 import { MAX_LABEL, setOverride, setShipLabel } from './shipview.ts';
-import { createTag, deleteTag, listTags, setChatTags, updateTag } from './tags.ts';
-import { autoFileLiveChats, listGroups } from './chatgroups.ts';
+import { chatTagMap, createTag, deleteTag, listTags, setChatTags, updateTag } from './tags.ts';
+import { autoFileLiveChats, chatGroupMap, listGroups } from './chatgroups.ts';
 import { unsaveResumed } from './savedresume.ts';
 import { handleOrchRoute, orchPhoneInfo, orchSummary, orchTick } from './orchserver.ts';
 import { actionTick, deliveryHold, scheduledDraftIds, scheduledDrafts, type ActionIo } from './actionserver.ts';
@@ -1253,7 +1253,12 @@ function provisionalForLive(views: ChatView[], live: Record<string, LiveLoc>, st
     const db = openDb();
     try {
       const orchSid = orchSettings.sessionId(db);
-      return provisionalViews(views, live, spawnTitles(db), Date.now(), { exclude: (l) => isStandingChat(standing, l) || isOrchestratorRef(l, orchSid, { run: tmux }) });
+      return provisionalViews(views, live, spawnTitles(db), Date.now(), {
+        exclude: (l) => isStandingChat(standing, l) || isOrchestratorRef(l, orchSid, { run: tmux }),
+        groups: chatGroupMap(db),
+        tags: chatTagMap(db),
+        serverStartedAt: tmuxServerStart() * 1000,
+      });
     } finally {
       db.close();
     }
