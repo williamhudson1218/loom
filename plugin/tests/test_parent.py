@@ -49,7 +49,7 @@ def fake_tmux(dirpath, log):
     """A tmux that logs its argv and answers display(-message) with a pane id / pane info."""
     p = os.path.join(dirpath, "tmux")
     with open(p, "w") as f:
-        f.write('#!/bin/sh\necho "$@" >> "%s"\ncase "$1" in\n  display-message) printf \'sess\\t1\\t0\\t/work\\n\' ;;\n  display) echo %%5 ;;\nesac\n' % log)
+        f.write('#!/bin/sh\necho "$@" >> "%s"\ncase "$*" in *pane_pid*) echo "$FAKE_PANE_PID"; exit ;; esac\ncase "$1" in\n  display-message) printf \'sess\\t1\\t0\\t/work\\n\' ;;\n  display) echo %%5 ;;\nesac\n' % log)
     os.chmod(p, os.stat(p).st_mode | stat.S_IEXEC)
 
 
@@ -128,7 +128,8 @@ class PlacementHook(HomeCase):
         fake_tmux(self.bin, os.path.join(self.bin, "tmux.log"))
 
     def fire(self, hook, parent=None):
-        env = dict(os.environ, TMUX="/tmp/x,1,0", TMUX_PANE="%3", HOME=self.home, PATH=self.bin + os.pathsep + os.environ["PATH"])
+        env = dict(os.environ, TMUX="/tmp/x,1,0", TMUX_PANE="%3", HOME=self.home, PATH=self.bin + os.pathsep + os.environ["PATH"],
+                   FAKE_PANE_PID=str(os.getpid()))  # the hook records only a caller running under the pane
         env.pop("LOOM_PARENT", None)
         env.pop("CLAUDE_PLUGIN_ROOT", None)
         env.pop("CODEX_HOME", None)
@@ -145,6 +146,7 @@ class PlacementHook(HomeCase):
             with self.subTest(hook=os.path.relpath(hook, os.path.dirname(REPO_HOOK))):
                 row = self.fire(hook, parent)
                 self.assertEqual(row["session_id"], "kid-1")
+                self.assertEqual(row["server"], "1")
                 self.assertEqual(row.get("parent"), expect)
 
     def test_records_a_valid_parent(self):

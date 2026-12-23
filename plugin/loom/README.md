@@ -1,6 +1,6 @@
 # Loom plugin
 
-Hooks, a `loom` command line and six skills that connect Claude Code chats to Loom. Loom installs it from
+Hooks, a `loom` command line and nine skills that connect Claude Code chats to Loom. Loom installs it from
 Settings > Helpers through Claude Code's own `claude plugin` commands; nothing edits `settings.json` by hand.
 
 - **Hooks:** `record-placement.sh` (which tmux pane a chat lives in), `thread-ownership.py` (a pasted Slack thread belongs

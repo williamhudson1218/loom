@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { chatTermsTick, chatTermsView, closeChatTerm, foregroundOf, GONE_GRACE_MS, openChatTerm, parkChatTerms, parseTermPanes, readTermPanes, REOPEN_AFTER_MS, runningTerms, syncChatTerms, termRows, typedCommand, type TermPane } from '../src/chatterms.ts';
+import { chatTermsTick, chatTermsView, closeChatTerm, closeOwnTerm, commandRefusal, readTerm, sendTermKeys, typeCommand, typeIntoNew, foregroundOf, GONE_GRACE_MS, openChatTerm, parkChatTerms, parseTermPanes, readTermPanes, REOPEN_AFTER_MS, runningTerms, syncChatTerms, termRows, typedCommand, type TermPane } from '../src/chatterms.ts';
 import { CHAT_EDITS_SCHEMA_SQL } from '../src/schema.ts';
 import { CHAT_TERM_SESSION, tmux } from '../src/tmux.ts';
 import { isChatSession } from '../src/terminals.ts';
@@ -119,6 +119,28 @@ describe('terminals follow their chat', () => {
     expect(runningTerms(db, 'claude', 'c1', panes())).toEqual([]);
   });
 
+  it('an agent types only into an idle terminal of its own chat', () => {
+    const idle = { tmux: fake, panes: () => [pane()] };
+    const busy = { tmux: fake, panes: () => [pane({ running: true, command: 'yarn dev' })] };
+    const other = { agent: 'claude', session_id: 'c2' };
+    for (const r of [typeCommand(db, other, 1, 'ls', true, idle), readTerm(db, other, 1, 9, idle), sendTermKeys(db, other, 1, ['C-c'], idle), closeOwnTerm(db, other, 1, true, idle)]) {
+      expect(r).toMatchObject({ ok: false, code: 404 });
+    }
+    expect(typeCommand(db, chat, 1, 'ls', true, busy)).toMatchObject({ ok: false, code: 409 });
+    expect(calls).toEqual([]);
+    expect(typeCommand(db, chat, 1, '-n x', false, idle)).toEqual({ ok: true });
+    expect(calls).toEqual([['send-keys', '-t', '%1', 'C-e', 'C-u'], ['send-keys', '-t', '%1', '-l', '--', '-n x']]);
+  });
+
+  it('refuses a command that would run part of itself, and anything that is not a key', () => {
+    expect(commandRefusal('a\nb')).toMatch(/single line/);
+    expect(commandRefusal('  ')).toBeTruthy();
+    expect(commandRefusal('a && b | c')).toBeNull();
+    const idle = { tmux: fake, panes: () => [pane()] };
+    expect(sendTermKeys(db, chat, 1, ['y', 'Enter', 'kill-server'], idle)).toMatchObject({ ok: false, code: 400 });
+    expect(calls).toEqual([]);
+  });
+
   it('never kills a pane whose id now belongs to something else', () => {
     parkChatTerms(db, 'claude', 'c1', { tmux: fake, panes: () => [pane({ term_id: 9 })] });
     expect(killed()).toEqual([]);
@@ -176,6 +198,21 @@ describe('against a real tmux', () => {
     expect(read().map((p) => p.term_id)).toEqual([2]);
     parkChatTerms(db, 'claude', 'c1');
     expect(read()).toEqual([]);
+  });
+
+  it('fills in without running, replaces what is on the prompt, runs, reads and stops', async () => {
+    const db = mem();
+    expect(openChatTerm(db, chat, { refusal: () => null }).ok).toBe(true);
+    typeIntoNew(db, 1, 'echo left-over', false);
+    const screen = () => (readTerm(db, chat, 1, 50) as { screen: string }).screen;
+    await until(() => /% echo left-over$/.test(screen()));
+    expect(typeCommand(db, chat, 1, 'echo out-$((40+2)); sleep 300', true)).toEqual({ ok: true });
+    await until(() => /^out-42$/m.test(screen()) && runningTerms(db, 'claude', 'c1').length === 1);
+    expect(screen()).not.toMatch(/^left-over/m);
+    expect(typeCommand(db, chat, 1, 'ls', true)).toMatchObject({ ok: false, code: 409 });
+    expect(sendTermKeys(db, chat, 1, ['C-c'])).toEqual({ ok: true });
+    await until(() => !runningTerms(db, 'claude', 'c1').length);
+    expect(closeOwnTerm(db, chat, 1, false)).toEqual({ ok: true });
   });
 
   it('keeps terminals through a tmux crash and reopens them with the chat', async () => {

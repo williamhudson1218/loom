@@ -219,6 +219,81 @@ export function closeChatTerm(db: Database.Database, id: number, stop: boolean, 
   return { ok: true };
 }
 
+/* ------------------------------------------------ for the chat's own agent */
+
+// What an agent may do from `loom term` (src/routes/chatterms.ts). It names its own chat, and an
+// id outside that chat is not found, so one chat never types into another's terminals.
+
+export type ActResult = { ok: true; screen?: string; running?: boolean } | { ok: false; code: 400 | 404 | 409; detail: string };
+type ActDeps = { tmux?: Tmux; panes?: () => TermPane[] };
+
+const KEY = /^(C-[a-z]|Enter|Escape|Tab|BTab|Space|BSpace|Up|Down|Left|Right|PageUp|PageDown|[!-~])$/;
+export const MAX_COMMAND = 4000;
+
+/** Why this text cannot go on a command line, or null. A newline would run whatever came before it. */
+export function commandRefusal(text: unknown): string | null {
+  if (typeof text !== 'string' || !text.trim()) return 'Give a command.';
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x1f\x7f]/.test(text)) return 'The command must be a single line, with no tabs or control characters.';
+  return text.length > MAX_COMMAND ? `The command is longer than ${MAX_COMMAND} characters.` : null;
+}
+
+function ownPane(db: Database.Database, chat: { agent: string; session_id: string }, id: number, deps: ActDeps): { pane: TermPane; tmux: Tmux } | Extract<ActResult, { ok: false }> {
+  const tmux = deps.tmux ?? ((a) => runTmux(a));
+  const row = rowsOf(db, chat.agent, chat.session_id).find((r) => r.id === id);
+  if (!row) return { ok: false, code: 404, detail: `This chat has no terminal ${id}. See: loom term list` };
+  const pane = row.pane_id ? (deps.panes ?? (() => readTermPanes(tmux)))().find((p) => p.term_id === id && p.pane_id === row.pane_id) : undefined;
+  return pane ? { pane, tmux } : { ok: false, code: 409, detail: `Terminal ${id} is not open right now.` };
+}
+
+/** Put a command on the prompt, and press Enter when `run`. Refused while something runs: the text would go to that program. */
+export function typeCommand(db: Database.Database, chat: { agent: string; session_id: string }, id: number, text: unknown, run: boolean, deps: ActDeps = {}): ActResult {
+  const bad = commandRefusal(text);
+  if (bad) return { ok: false, code: 400, detail: bad };
+  const t = ownPane(db, chat, id, deps);
+  if ('ok' in t) return t;
+  if (t.pane.running) return { ok: false, code: 409, detail: `Terminal ${id} is running ${t.pane.command}. Stop it (loom term keys ${id} C-c) or open another.` };
+  const send = (...a: string[]) => t.tmux(['send-keys', '-t', t.pane.pane_id, ...a]);
+  // A resumed terminal has its last command sitting on the prompt: replace it rather than add to it.
+  send('C-e', 'C-u');
+  send('-l', '--', text as string);
+  if (run) send('Enter');
+  return { ok: true };
+}
+
+/** Type into a terminal opened a moment ago. The shell reads it once it is up, so there is no prompt to check or clear. */
+export function typeIntoNew(db: Database.Database, id: number, text: string, run: boolean, tmux: Tmux = (a) => runTmux(a)): void {
+  const row = db.prepare(`SELECT * FROM chat_terminals WHERE id = ?`).get(id) as TermRow;
+  tmux(['send-keys', '-t', row.pane_id, '-l', '--', text]);
+  if (run) tmux(['send-keys', '-t', row.pane_id, 'Enter']);
+}
+
+export function closeOwnTerm(db: Database.Database, chat: { agent: string; session_id: string }, id: number, stop: boolean, deps: ActDeps = {}): CloseResult {
+  if (!rowsOf(db, chat.agent, chat.session_id).some((r) => r.id === id)) return { ok: false, code: 404, detail: `This chat has no terminal ${id}. See: loom term list` };
+  return closeChatTerm(db, id, stop, deps);
+}
+
+/** Keys for whatever is in front: C-c to stop it, `y Enter` to answer it. */
+export function sendTermKeys(db: Database.Database, chat: { agent: string; session_id: string }, id: number, keys: unknown, deps: ActDeps = {}): ActResult {
+  if (!Array.isArray(keys) || !keys.length || keys.length > 50) return { ok: false, code: 400, detail: 'Give 1 to 50 keys.' };
+  const bad = keys.find((k) => typeof k !== 'string' || !KEY.test(k));
+  if (bad !== undefined) return { ok: false, code: 400, detail: `Not a key: ${String(bad)}. Use single characters, Enter, Escape, Tab, Space, arrows or C-c style keys.` };
+  const t = ownPane(db, chat, id, deps);
+  if ('ok' in t) return t;
+  for (const k of keys as string[]) t.tmux(['send-keys', '-t', t.pane.pane_id, ...(k.length === 1 ? ['-l', '--', k] : [k])]);
+  return { ok: true };
+}
+
+/** The last `lines` lines of a terminal, scrollback included. */
+export function readTerm(db: Database.Database, chat: { agent: string; session_id: string }, id: number, lines: number, deps: ActDeps = {}): ActResult {
+  const t = ownPane(db, chat, id, deps);
+  if ('ok' in t) return t;
+  const n = Math.min(2000, Math.max(1, Math.floor(lines) || 60));
+  const all = t.tmux(['capture-pane', '-p', '-J', '-S', `-${n}`, '-t', t.pane.pane_id]).split('\n').map((l) => l.trimEnd());
+  while (all.length && !all[all.length - 1]) all.pop();
+  return { ok: true, screen: all.slice(-n).join('\n'), running: t.pane.running };
+}
+
 /** What a chat's terminals are running right now: Close and Save ask about these first. */
 export function runningTerms(db: Database.Database, agent: string, sid: string, panes?: TermPane[]): string[] {
   const rows = rowsOf(db, agent, sid).filter((r) => r.pane_id);

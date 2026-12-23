@@ -37,6 +37,12 @@
                                                      the agent's memory; for the end of a chat, nothing when nothing is worth keeping
   loom persona whoami                                the agent this chat belongs to, or that it is an ordinary chat
   loom test-links add <url> [--label "<what to check>"] | list [--json] | clear [<url>]
+  loom term list [--json]                            the terminals attached to this chat (tabs beside it in Loom)
+  loom term new [--run "<cmd>" | --type "<cmd>"] [--cwd <dir>]   open one; --type fills the command in without running it
+  loom term run <id> "<cmd>" | type <id> "<cmd>"     run a command in one, or only fill it in for the person to run
+  loom term read <id> [--lines 60]                   the end of its output
+  loom term keys <id> <key> [<key> ...]              keys for what is running there: C-c, Enter, y, Up ...
+  loom term close <id> [--stop]                      close it; --stop when something is still running
   loom action add --title "<step>" --when <trigger> --then <action> [--ask-first]   append a step to this chat's chain
   loom action done <id> | fail <id> --why "<reason>" | remove <id> | close-when-done on|off | list [--json]
       <trigger>: now | manual | at:<07:00|7am|2026-11-17T07:00> | pr-merged:<owner/repo#n|PR url> | pr-shipped:<same> |
@@ -881,6 +887,81 @@ def cmd_test_links(args):
         die("usage: loom test-links add <url> [--label ...] | list | clear [<url>]", 2)
 
 
+# ---------- terminals attached to this chat ----------
+
+TERM_USAGE = ('usage: loom term list [--json] | new [--run "<cmd>" | --type "<cmd>"] [--cwd <dir>] | run <id> "<cmd>" | type <id> "<cmd>"'
+              ' | read <id> [--lines N] | keys <id> <key>... | close <id> [--stop]')
+
+
+def term_call(method, path, **body):
+    body.update(session=need_session(), agent=c.session_agent())
+    try:
+        if method == "GET":
+            return c.http("GET", "/api/cli/terms%s?%s" % (path, urllib.parse.urlencode(body)))
+        return c.http("POST", "/api/cli/terms" + path, body, timeout=10.0)
+    except c.LoomUnavailable as e:
+        die("Loom is not reachable (%s). Is it running?" % e, 3)
+    except c.LoomError as e:
+        try:
+            detail = json.loads(e.body).get("detail") or e.body
+        except (ValueError, AttributeError):
+            detail = e.body
+        if e.status == 404 and "terminal" not in detail:
+            detail = "this Loom is too old for loom term; update it"
+        die("term: " + detail, 4)
+
+
+def term_command(words):
+    """One quoted argument is the command as written; several are quoted back into one line."""
+    return words[0] if len(words) == 1 else shlex.join(words)
+
+
+def cmd_term(args):
+    sub, rest = (args[0], args[1:]) if args else ("", [])
+    # Parsed by hand: a command carries its own --flags, which opts() would take for ours.
+    if sub == "list" and rest in ([], ["--json"]):
+        terms = term_call("GET", "")["terminals"]
+        if rest:
+            print(json.dumps(terms, indent=2))
+            return
+        for t in terms:
+            state = "running" if t["running"] else "idle" if t["open"] else "reopens on resume"
+            print("%-4s %-18s %-28s %s" % (t["id"], state, t["name"], t["cwd"]))
+        if not terms:
+            print("no terminals on this chat")
+        return
+    if sub == "new":
+        body = {}
+        while rest:
+            if len(rest) < 2 or rest[0] not in ("--run", "--type", "--cwd") or (rest[0] != "--cwd" and "text" in body):
+                die(TERM_USAGE, 2)
+            if rest[0] == "--cwd":
+                body["cwd"] = os.path.abspath(os.path.expanduser(rest[1]))
+            else:
+                body.update(text=rest[1], run=rest[0] == "--run")
+            rest = rest[2:]
+        print("opened terminal %s" % term_call("POST", "/new", **body)["id"])
+        return
+    if not rest or not rest[0].isdigit():
+        die(TERM_USAGE, 2)
+    tid, rest = int(rest[0]), rest[1:]
+    if sub in ("run", "type") and rest:
+        term_call("POST", "/type", id=tid, text=term_command(rest), run=sub == "run")
+        print("running in terminal %d" % tid if sub == "run" else "filled in on terminal %d, not run" % tid)
+    elif sub == "read" and (not rest or (len(rest) == 2 and rest[0] == "--lines" and rest[1].isdigit())):
+        r = term_call("GET", "/read", id=tid, lines=rest[1] if rest else 60)
+        print(r["screen"])
+        print("loom: terminal %d is %s" % (tid, "still running" if r["running"] else "at its prompt"), file=sys.stderr)
+    elif sub == "keys" and rest:
+        term_call("POST", "/keys", id=tid, keys=rest)
+        print("sent")
+    elif sub == "close" and rest in ([], ["--stop"]):
+        term_call("POST", "/close", id=tid, stop=bool(rest))
+        print("closed terminal %d" % tid)
+    else:
+        die(TERM_USAGE, 2)
+
+
 # ---------- action items ----------
 
 WHEN_PREFIXES = ("at:", "pr-merged:", "pr-shipped:", "slack-reply:", "draft-sent:")
@@ -1314,7 +1395,7 @@ def cmd_whoami(_args):
 
 COMMANDS = {
     "outbox": cmd_outbox, "thread": cmd_thread, "ship-label": cmd_ship_label, "ship-lock": cmd_ship_lock,
-    "route": cmd_route, "persona": cmd_persona, "whoami": cmd_whoami, "test-links": cmd_test_links, "action": cmd_action, "trees": cmd_trees,
+    "route": cmd_route, "persona": cmd_persona, "whoami": cmd_whoami, "test-links": cmd_test_links, "term": cmd_term, "action": cmd_action, "trees": cmd_trees,
     "watcher": cmd_watcher, "slack": cmd_slack, "settings": cmd_settings,
 }
 
