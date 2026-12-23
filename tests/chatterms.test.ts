@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import Database from 'better-sqlite3';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -153,7 +153,7 @@ describe('terminals follow their chat', () => {
   });
 });
 
-describe('against a real tmux', () => {
+describe('against a real tmux', { timeout: 20_000 }, () => {
   const saved = process.env.LOOM_TMUX_SOCKET;
   const savedZ = process.env.ZDOTDIR;
   beforeAll(() => {
@@ -200,12 +200,27 @@ describe('against a real tmux', () => {
     expect(read()).toEqual([]);
   });
 
-  it('fills in without running, replaces what is on the prompt, runs, reads and stops', async () => {
+  // tmux takes its shell from $SHELL when its server starts, so each run gets a server of its own.
+  it.each(['/bin/zsh', '/bin/bash'])('fills in without running, replaces what is on the prompt, runs, reads and stops (%s)', async (shell) => {
+    const was = { SHELL: process.env.SHELL, LOOM_TMUX_SOCKET: process.env.LOOM_TMUX_SOCKET };
+    process.env.SHELL = shell;
+    process.env.LOOM_TMUX_SOCKET = `loom-test-${randomBytes(4).toString('hex')}`;
+    onTestFinished(() => {
+      try {
+        tmux(['kill-server']); // this run's throwaway socket
+      } catch {
+        /* closing its only terminal already ended it */
+      }
+      for (const [k, v] of Object.entries(was)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    });
     const db = mem();
     expect(openChatTerm(db, chat, { refusal: () => null }).ok).toBe(true);
     typeIntoNew(db, 1, 'echo left-over', false);
     const screen = () => (readTerm(db, chat, 1, 50) as { screen: string }).screen;
-    await until(() => /% echo left-over$/.test(screen()));
+    await until(() => /[%$] echo left-over$/.test(screen()));
     expect(typeCommand(db, chat, 1, 'echo out-$((40+2)); sleep 300', true)).toEqual({ ok: true });
     await until(() => /^out-42$/m.test(screen()) && runningTerms(db, 'claude', 'c1').length === 1);
     expect(screen()).not.toMatch(/^left-over/m);
