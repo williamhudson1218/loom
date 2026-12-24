@@ -81,6 +81,19 @@ function getMic(have) {
   if (micLive(have)) return Promise.resolve(have);
   return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
 }
+// Calls away when the app is backgrounded or the page goes, back when it is on screen again.
+// Returns the function that stops watching.
+function onLeave(away, back) {
+  var vis = function () { if (document.hidden) away(); else if (back) back(); };
+  document.addEventListener('visibilitychange', vis);
+  window.addEventListener('pagehide', away);
+  if (back) window.addEventListener('pageshow', back);
+  return function () {
+    document.removeEventListener('visibilitychange', vis);
+    window.removeEventListener('pagehide', away);
+    if (back) window.removeEventListener('pageshow', back);
+  };
+}
 
 // ---- audio out -----------------------------------------------------------------------
 function unlockAudio() {
@@ -189,12 +202,15 @@ function open(opts) {
   t.pill.addEventListener('click', function () { expand(); });
   host.appendChild(t.pill);
   wake(t);
-  t.onVis = function () {
-    if (T !== t) return;
-    if (document.hidden) { if (t.state === 'holding') { t.held = false; t.rec = null; stopMic(t); listen(t); } return; }
-    wake(t); if (t.state === 'listening' || t.state === 'heard') { stopMic(t); listen(t); }
-  };
-  document.addEventListener('visibilitychange', t.onVis);
+  // Leaving the app always lets the mic go, Mic stays on or not: on iOS a mic Loom keeps open
+  // stops dictation in every other app. Coming back picks up where it was parked.
+  t.offLeave = onLeave(function () {
+    t.away = true;
+    if (micState(t)) { t.held = false; t.rec = null; listen(t); } else stopMic(t, true);
+  }, function () {
+    t.away = false; wake(t);
+    if (t.parked && t.state === 'idle') listen(t);
+  });
   set(t, 'transcribing'); t.label.textContent = 'Starting…';
   req('/m/api/voice/status').then(function (r) {
     if (!t.alive) return;
@@ -248,7 +264,7 @@ function close() {
   if (AUD) { try { AUD.pause(); } catch (e) {} }
   if (t.lock) { try { t.lock.release(); } catch (e) {} }
   if (t.ctx && t.ctx.close) { try { t.ctx.close(); } catch (e) {} }
-  document.removeEventListener('visibilitychange', t.onVis);
+  t.offLeave();
   t.ov.remove();
   if (t.pill) t.pill.remove();
   if (t.onClose) t.onClose(t.log);
@@ -301,9 +317,16 @@ function stopMic(t, off) {
 }
 // A mic that arrived after the moment passed.
 function dropMic(t, stream) {
-  if (!t.alive) { if (t.mic !== stream) stream.getTracks().forEach(function (k) { k.stop(); }); return; }
-  if (!t.mic) t.mic = stream;
-  stopMic(t);
+  if (!t.alive || (t.mic && t.mic !== stream)) { if (t.mic !== stream) stream.getTracks().forEach(function (k) { k.stop(); }); return; }
+  t.mic = stream;
+  stopMic(t, t.away || t.min);
+}
+// Two requests can be out at once (press, release, press): the first mic in is the one used, and
+// a second one is dropped rather than replacing it, which would leave the first open for good.
+function takeMic(t, stream) {
+  if (t.mic !== stream && micLive(t.mic)) { dropMic(t, stream); return false; }
+  t.mic = stream;
+  return true;
 }
 
 // ---- mute and push to talk ---------------------------------------------------------------
@@ -410,8 +433,7 @@ function pttStart(t) {
   click(t.ctx, true);
   getMic(t.mic).then(function (stream) {
     if (!t.alive || !t.held || t.state !== 'holding') return dropMic(t, stream);
-    t.mic = stream;
-    capture(t, stream, true);
+    if (takeMic(t, stream)) capture(t, stream, true);
   }, function () {
     if (!t.alive) return;
     t.held = false;
@@ -432,6 +454,8 @@ function pttEnd(t) {
 function listen(t) {
   // Detached: never reach for the mic in the background — park quietly until the overlay is back.
   if (t.min) { stopMic(t, true); set(t, 'idle'); return; }
+  t.parked = !!t.away;
+  if (t.away) { stopMic(t, true); set(t, 'idle'); return; }
   if (t.muted && !t.ptt) { stopMic(t, true); set(t, 'muted'); return; }
   if (t.ptt) { stopMic(t); set(t, 'ptt'); return; }
   set(t, 'listening');
@@ -439,8 +463,7 @@ function listen(t) {
   if (t.ctx.resume) t.ctx.resume();
   getMic(t.mic).then(function (stream) {
     if (!t.alive || (t.state !== 'listening')) return dropMic(t, stream);
-    t.mic = stream;
-    capture(t, stream);
+    if (takeMic(t, stream)) capture(t, stream);
   }, function () {
     if (!t.alive) return;
     // iOS asks again after the mic was released and no tap started this: one tap brings it back.
@@ -624,7 +647,11 @@ function dictate(opts) {
   var ctx = new AC(); if (ctx.resume) ctx.resume();
   var chunks = [], stream = null, src = null, node = null, ended = false, cancelled = false, resolve, reject;
   var done = new Promise(function (a, b) { resolve = a; reject = b; });
+  // The clock backs up the sample count below: iOS can pause the audio callbacks and leave the mic open.
+  var cap = setTimeout(function () { api.stop(); }, VAD.maxMs * 2 + 5000);
+  var offLeave = onLeave(function () { api.stop(); });
   function release() {
+    clearTimeout(cap); offLeave();
     if (node) { try { node.disconnect(); } catch (e) {} node.onaudioprocess = null; node = null; }
     if (src) { try { src.disconnect(); } catch (e) {} src = null; }
     if (stream) { stream.getTracks().forEach(function (k) { k.stop(); }); stream = null; }
