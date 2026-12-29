@@ -86,3 +86,18 @@ describe('provisionalViews', () => {
     expect(provisionalViews([], { 'claude:x': live['claude:x'] }, spawn, 1000, { ...opts, serverStartedAt: 600 })[0].title).toBe('PR #9');
   });
 });
+
+describe('transcriptProjectDir', () => {
+  it('reads the cwd off a transcript outside the board window, and null when there is none', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { transcriptProjectDir } = await import('../src/liveindex.ts');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tp-'));
+    fs.mkdirSync(path.join(root, '-w-app'));
+    fs.writeFileSync(path.join(root, '-w-app', 'sid1.jsonl'), '{"type":"summary"}\n{"type":"user","cwd":"/w/my app","message":{}}\n');
+    expect(transcriptProjectDir('sid1', root)).toBe('/w/my app');
+    expect(transcriptProjectDir('ghost', root)).toBeNull();
+    fs.rmSync(root, { recursive: true });
+  });
+});

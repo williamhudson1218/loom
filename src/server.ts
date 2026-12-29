@@ -102,7 +102,7 @@ import { reapplyPhoneAccess, serveMobileStatic, setMobileDeps, setMobileHeaders,
 import { deviceStore } from './mobile/devices.ts';
 import { currentUpdateHost } from './routes/update.ts';
 import { DraftWatch, chatEventPush, pushSoon, watcherPush } from './mobile/push-triggers.ts';
-import { provisionalViews, spawnTitles } from './liveindex.ts';
+import { provisionalViews, spawnTitles, transcriptProjectDir } from './liveindex.ts';
 import { isOrchestratorRef } from './orchsession.ts';
 import { isStandingChat, splitStanding, standingRefs, type StandingRef } from './standingchats.ts';
 import { configureWatcherRuntime, isDryRun, startWatcherTicks, BRIEFS_DIR as WATCHER_BRIEFS_DIR, type EngineDeps, type TestDeps } from './watchers/engine.ts';
@@ -882,7 +882,9 @@ async function deliverToChat(sid: string, prompt: string, proj: string | null = 
 async function resumeIntoPane(sid: string, prompt: string, proj: string | null = null, systemPromptFile?: string, views = snapshot().views): Promise<{ ok: boolean; detail: string; paneId?: string }> {
   if (resumesInFlight.has(sid)) return { ok: false, detail: 'the chat is being resumed already' };
   // proj: where a chat Loom never indexed ran (the phone's archive search knows it from the transcript).
-  const target = resolveLaunchTarget(views, sid, proj);
+  // A chat idle past the board window is not in `views`, and a wake step carries no project dir: read it off the transcript.
+  const known = views.some((x) => x.session_id === sid);
+  const target = resolveLaunchTarget(views, sid, proj ?? (known ? null : transcriptProjectDir(sid)));
   if (!target.ok) return { ok: false, detail: 'the chat has ended and cannot be resumed: ' + target.detail };
   resumesInFlight.add(sid);
   try {

@@ -42,6 +42,31 @@ export function locateTranscript(sessionId: string, cwd = '', root = CLAUDE_PROJ
   return null;
 }
 
+/**
+ * The directory a Claude chat ran in, read from its transcript's own cwd. A chat idle for longer than the
+ * board window is not in the board, and a wake step carries no project dir, so this is how it is resumed.
+ */
+export function transcriptProjectDir(sessionId: string, root = CLAUDE_PROJECTS_DIR): string | null {
+  const file = locateTranscript(sessionId, '', root);
+  if (!file) return null;
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(65536);
+      const n = fs.readSync(fd, buf, 0, buf.length, 0);
+      for (const line of buf.subarray(0, n).toString('utf8').split('\n')) {
+        const m = /"cwd":"((?:[^"\\]|\\.)*)"/.exec(line);
+        if (m) return JSON.parse('"' + m[1] + '"') as string;
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    /* unreadable transcript */
+  }
+  return null;
+}
+
 export interface LiveIndexerDeps {
   locate: (sessionId: string, cwd: string) => string | null;
   mtimeOf: (file: string) => number | null;
