@@ -56,6 +56,8 @@ import { STAY_AWAKE_CHOICES, formatLeft, probeStayAwake, readRun, restoreLidSlee
 import { defaultRunner } from '../src/analyzer.ts';
 import { startWatcherTicks } from '../src/watchers/engine.ts';
 import { startManagedTicks } from '../src/managed.ts';
+import { startCleanupTicks } from '../src/cleanup.ts';
+import { countChats, trayTitle, type TrayCounts } from '../src/traycounts.ts';
 import { LiveIndexer, indexedMtimes } from '../src/liveindex.ts';
 import { isOrchestratorRef, ORCH_ROLE } from '../src/orchsession.ts';
 import { orchSessionId } from '../src/orchserver.ts';
@@ -324,8 +326,6 @@ function readSetting<K extends 'ghostty_attach_cmd' | 'pane_tint' | 'pane_tint_b
   }
 }
 
-type TrayCounts = { live: number; working: number; yourTurn: number; watchers?: number };
-
 // liveSessions() inlined so the pane list it builds can be reused for the tint
 // reconciliation, rather than shelling out to tmux a second time. The 4 s tick
 // reads the panes asynchronously (trayTickAsync); a menu rebuild reads them here.
@@ -385,22 +385,19 @@ function trayTickFrom(panes: TmuxPane[], agents: ReturnType<typeof agentPaneIds>
       }
     }
 
-    let working = 0;
-    let yourTurn = 0;
-    for (const key of live.keys()) {
+    const chats = [...live.keys()].flatMap((key) => {
       const v = byKey.get(key);
-      if (!v) continue;
+      if (!v) return [];
       const mt = lastActive.get(key);
-      if (mt !== undefined && now - mt < WORKING_MS) working++;
-      if (v.state === 'waiting_on_user' && !(v.agent === 'claude' && refs.has(v.session_id))) yourTurn++;
-    }
+      return [{ working: mt !== undefined && now - mt < WORKING_MS, waiting: v.state === 'waiting_on_user', standing: v.agent === 'claude' && refs.has(v.session_id) }];
+    });
 
     paneTints.apply(
       desiredTints(live, lastActive, now, SESSION_PREFIX, { enabled: readSetting('pane_tint'), base: readSetting('pane_tint_base') }),
       new Set(panes.map((p) => p.pane_id)),
     );
 
-    return { live: live.size, working, yourTurn, watchers };
+    return { ...countChats(chats), watchers };
   } catch {
     // tmux or the DB is unavailable this tick; leave the tints exactly as they are.
     return { live: 0, working: 0, yourTurn: 0 };
@@ -507,11 +504,7 @@ async function updateTrayAsync(): Promise<void> {
 
 function showTrayCounts(c: TrayCounts): void {
   if (!tray) return;
-  const parts: string[] = [];
-  if (c.working) parts.push(`⚡${c.working}`);
-  if (c.yourTurn) parts.push(`🔵${c.yourTurn}`);
-  if (c.watchers) parts.push(`◉${c.watchers}`);
-  tray.setTitle(parts.length ? ' ' + parts.join(' ') : '');
+  tray.setTitle(trayTitle(c));
   tray.setToolTip(`Loom — ${c.live} live · ${c.working} working · ${c.yourTurn} your turn` + (c.watchers ? ` · ${c.watchers} watcher${c.watchers === 1 ? '' : 's'} need${c.watchers === 1 ? 's' : ''} you` : ''));
   const compactItem = trayMenu?.getMenuItemById('compact');
   if (compactItem) compactItem.checked = compactEnabled();
@@ -1208,6 +1201,8 @@ app.whenReady().then(() => {
   startWatcherTicks();
   // Reap Loom-managed windows whose agent has exited (src/managed.ts).
   startManagedTicks();
+  // End what closed panes left running (src/cleanup.ts). Does nothing until it is turned on in Settings.
+  startCleanupTicks();
   // The orchestrator session (src/orchsession.ts): started on the board tick that
   // startGhTicks runs, restarted when it dies. Its MCP server is dist/orchmcp.js,
   // run by this same binary as plain node; asarUnpack keeps it a real file.

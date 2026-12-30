@@ -14,6 +14,7 @@
 import { KEYMAP } from './keymap.ts';
 import { logoSvg } from './logo.ts';
 import { DEVICES_VIEW_CSS, DEVICES_VIEW_JS } from './devicesview.ts';
+import { CLEANUP_VIEW_JS } from './cleanupview.ts';
 
 // What the Help list needs of the keymap; the page resolves `setting` rows itself.
 const KEYMAP_JSON = JSON.stringify(KEYMAP.map((k) => ({ keys: k.keys, label: k.label, scope: k.scope, setting: k.setting ?? '' }))).split('<').join('');
@@ -125,6 +126,7 @@ var SX_SECS=[
  {id:'orch',label:'Orchestrator',what:'Runs a supervising chat that summarises and manages your other chats.',needs:'Claude Code login. Optional Remote Control needs a supported account.'},
  {id:'watchers',label:'Watchers',what:'Watches a Slack channel, your live chats or pull requests, and starts a chat, messages one, notifies you or tells the orchestrator when a rule matches.',needs:'Slack source: Direct app. Pull requests: gh. Chats: nothing.'},
  {id:'helpers',label:'Helpers',what:'Manages the hooks and skills Loom installs into Claude Code.',needs:'Claude Code on this machine. Loom adds a local plugin; it never edits settings.json.'},
+ {id:'cleanup',label:'Clean up',what:'Ends browsers, dev servers and other processes your chats left running, and lists what else is using memory.',needs:'Nothing. Off until you turn it on.'},
  {id:'advanced',label:'Advanced',what:'Low-level tmux, lane, resource and server settings. Most people never need these.',needs:'Nothing.'},
  {id:'updates',label:'Updates',what:'Keeps Loom up to date from its GitHub releases: checks, downloads and verifies a new version, then installs it when Loom restarts.',needs:'Loom running as the app, installed in a folder you can write to, such as Applications.'},
  {id:'help',label:'Help',what:'Replays the welcome screen, the tour or setup, and lists keyboard shortcuts.',needs:'Nothing.'},
@@ -210,6 +212,7 @@ function sxStatus(id){var sl=SX.data.slack,mode=sxv('slack_mode'),pl=SX.data.plu
   if(id==='watchers')return sxv('watchers_enabled')?['ok','On']:['off','Off'];
   if(id==='helpers'){if(!pl)return ['off','Checking'];if(pl.status==='installed')return ['ok','Installed'];if(pl.status==='update_available')return ['warn','Update available'];if(pl.status==='not_installed')return ['warn','Not installed'];if(pl.status==='disabled')return ['warn','Disabled'];return ['err','Error'];}
   if(id==='advanced'){var ch=Object.keys(SET.settings).filter(function(k){var s=SET.settings[k];return s.section==='advanced'&&s.source==='stored'&&JSON.stringify(s.value)!==JSON.stringify(s['default']);}).length;return ch?['off',ch+' changed']:['ok','Defaults'];}
+  if(id==='cleanup')return sxv('cleanup_enabled')?['ok','On']:['off','Off'];
   if(id==='updates')return sxUpdatesStatus();
   if(id==='about'){var us=(typeof UPD!=='undefined'&&UPD&&UPD.state)||{};return ['off',us.current?'Loom '+us.current:'Version'];}
   return ['ok','Tour and setup'];}
@@ -446,7 +449,7 @@ function sxHelp(){var hk=sxv('slack_goto_hotkey');
    '<div class="def" style="margin-top:12px">Loom data is kept in your Loom data folder; see Advanced.</div>';}
 
 /* ---- the page ---- */
-function sxBody(id){if(id==='general')return sxGeneral();if(id==='projects')return sxProjects();if(id==='terminal')return sxTerminal();if(id==='agents')return sxAgents();if(id==='slack')return sxSlackSection();if(id==='github')return sxGithub();if(id==='shortcut')return sxShortcut();if(id==='outbox')return sxOutbox();if(id==='ship')return sxShip();if(id==='devices')return sxDevices();if(id==='orch')return sxOrch();if(id==='watchers')return sxWatchers();if(id==='helpers')return sxHelpers();if(id==='advanced')return sxAdvanced();if(id==='updates')return sxUpdates();if(id==='about')return sxAbout();return sxHelp();}
+function sxBody(id){if(id==='general')return sxGeneral();if(id==='projects')return sxProjects();if(id==='terminal')return sxTerminal();if(id==='agents')return sxAgents();if(id==='slack')return sxSlackSection();if(id==='github')return sxGithub();if(id==='shortcut')return sxShortcut();if(id==='outbox')return sxOutbox();if(id==='ship')return sxShip();if(id==='devices')return sxDevices();if(id==='orch')return sxOrch();if(id==='watchers')return sxWatchers();if(id==='helpers')return sxHelpers();if(id==='cleanup')return sxCleanup();if(id==='advanced')return sxAdvanced();if(id==='updates')return sxUpdates();if(id==='about')return sxAbout();return sxHelp();}
 // Settings > About. Copy diagnostics is Copy details with no error in it (src/errorview.ts).
 var SX_LOGO='__SX_LOGO__';
 function sxAbout(){var s=(typeof UPD!=='undefined'&&UPD&&UPD.state)||{};
@@ -456,6 +459,7 @@ function renderSettings(){var el=$('#settings-body');
   if(!SET){el.innerHTML='<p class="meta">'+loadingMark(14)+'loading…</p>';sxLoadSettings();return;}
   sxPrefetch();
   if(SX.sec==='devices')devEnter();
+  if(SX.sec==='cleanup')clnEnter();else CLN.in=false;
   if(SX.sec==='general')sxLoad('probe');if(SX.sec==='github'&&!SX.ghLoaded){SX.ghLoaded=1;cnGhLoad(sxRerender);}if(SX.sec==='outbox'&&!SX.gmLoaded){SX.gmLoaded=1;cnGmLoad(sxRerender);}if(SX.sec==='orch')sxLoad('prompt');if(SX.sec==='slack')sxLoad('dir');
   var old=$('#sxpane'),top=old?old.scrollTop:0;
   var sec=SX_SECS.filter(function(s){return s.id===SX.sec;})[0]||SX_SECS[0];SX.sec=sec.id;
@@ -512,6 +516,7 @@ function sxStartRec(){SX.rec=true;SX.recMsg='';SX.recH=function(ev){ev.preventDe
   window.addEventListener('keydown',SX.recH,true);}
 function sxPollPractice(){clearTimeout(SX.pollT);sxJ('/api/shortcut/practice').then(function(j){if(!j.ok)return;SX.practice=j.practice;sxRerender();if(j.practice&&j.practice.state==='armed'&&tab==='settings'&&SX.sec==='shortcut')SX.pollT=setTimeout(sxPollPractice,1500);});}
 function sxAct(a,arg,btn){
+  if(a.indexOf('cln_')===0){clnAct(a,arg,btn);return;}
   if(a.indexOf('dev_')===0){devAct(a,arg,btn);return;}
   if(a==='updcheck'||a==='updapply'){sxUpdatesAct(a,btn);return;}
   if(a==='prm'){sxConfirm({title:'Remove this project',body:'Loom stops listing its chats. Files and sessions are not touched.',ok:'Remove'}).then(function(y){if(y)sxPost('/api/projects/remove',{id:+arg}).then(function(){sxProjRefresh();});});return;}
@@ -560,4 +565,4 @@ function sxAct(a,arg,btn){
    var txt2=JSON.stringify({settings:snap,chats:DATA.chats.length,projects:(ALLP||[]).length,slackMode:DATA.slackMode,codexVisible:!!DATA.codexVisible,archiveSearch:!!DATA.archiveSearch,helpers:SX.data.plugin?SX.data.plugin.status:null,page:location.origin},null,2);
    if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(txt2).then(function(){toast('Support info copied');},function(){sxBad('Could not copy');});return;}
 }
-`.split('__SX_KEYMAP__').join(KEYMAP_JSON).split('__SX_LOGO__').join(logoSvg(40, 'sx')) + DEVICES_VIEW_JS;
+`.split('__SX_KEYMAP__').join(KEYMAP_JSON).split('__SX_LOGO__').join(logoSvg(40, 'sx')) + DEVICES_VIEW_JS + CLEANUP_VIEW_JS;

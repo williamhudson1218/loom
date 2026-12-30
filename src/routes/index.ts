@@ -24,6 +24,7 @@ import { routes as groupsRoutes } from './groups.ts';
 import { routes as chatTermsRoutes } from './chatterms.ts';
 import { routes as devicesRoutes } from './devices.ts';
 import { routes as personasRoutes } from './personas.ts';
+import { routes as cleanupRoutes } from './cleanup.ts';
 import { MOBILE_ROUTES, tailnetHostNow } from '../mobile/api.ts';
 import { deviceCookie, deviceStore, type Device } from '../mobile/devices.ts';
 
@@ -183,6 +184,7 @@ export const MODULE_ROUTES: RouteDef[] = [
   ...chatTermsRoutes,
   ...devicesRoutes,
   ...personasRoutes,
+  ...cleanupRoutes,
 ];
 
 export const ROUTES: RouteDef[] = [...CORE_ROUTES, ...MODULE_ROUTES];

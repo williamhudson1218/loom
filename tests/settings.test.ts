@@ -53,6 +53,7 @@ const DESIGN_KEYS = [
   'orchestrator_enabled', 'orchestrator_autostart', 'orchestrator_notify', 'orchestrator_trust', 'orchestrator_model', 'orchestrator_fresh_at_tokens', 'orchestrator_session_id', 'orchestrator_pane_id',
   'watchers_enabled', 'watcher_brief_prune_days', 'watchers_ignore_self', 'watcher_default_target',
   'plugin_state', 'codex_hook',
+  'cleanup_enabled', 'cleanup_every_min', 'cleanup_protect',
   'last_project_dir', // kept beside new_thread_dir=last
   'agents_shelf', // the sidebar's agents shelf: open | collapsed | hidden
   'tmux_socket', 'session_prefix', 'tmux_tmpdir', 'reap_idle_min', 'min_free_mb', 'max_load_per_cpu', 'port', 'find_chat_bin',
@@ -134,6 +135,9 @@ const TODAY: Record<string, unknown> = {
   watcher_default_target: 'managed', // the migration takes an install's lane from its watcher spawns
   plugin_state: {},
   codex_hook: true, // setup.sh installs it when Codex is present
+  cleanup_enabled: false,
+  cleanup_every_min: 30,
+  cleanup_protect: [],
   tmux_socket: DEFAULT_SOCKET, // tmux.ts: no -L flag
   session_prefix: 'loom-', // paths.SESSION_PREFIX
   tmux_tmpdir: '/tmp', // app/main.ts forces it

@@ -34,6 +34,7 @@ export const SECTIONS = [
   'orch',
   'watchers',
   'helpers',
+  'cleanup',
   'advanced',
   'updates',
   'help',
@@ -565,6 +566,21 @@ export const SETTINGS = [
   boolDef({
     key: 'codex_hook', section: 'helpers', label: 'Codex placement hook', help: 'Consent to add Loom’s placement hook to ~/.codex/hooks.json.',
     defaultNew: false, legacyUnset: true, restart: false,
+  }),
+
+  // ---- Clean up (src/cleanup.ts)
+  boolDef({
+    key: 'cleanup_enabled', section: 'cleanup', label: 'Clean up on a schedule',
+    help: 'End browsers, dev servers, test runs and node processes left behind by a tmux pane that has closed.',
+    defaultNew: false, legacyUnset: false, restart: false,
+  }),
+  intDef(5, 1440, {
+    key: 'cleanup_every_min', section: 'cleanup', label: 'Clean up every (min)', help: 'How often leftovers are ended.',
+    defaultNew: 30, legacyUnset: 30, restart: false,
+  }),
+  listDef((s) => s.length >= 3 && s.length <= 200, 'texts of 3 to 200 characters', {
+    key: 'cleanup_protect', section: 'cleanup', label: 'Never touch', help: 'Leave alone any process whose command contains one of these.',
+    defaultNew: [], legacyUnset: [], restart: false,
   }),
 
   // ---- Advanced

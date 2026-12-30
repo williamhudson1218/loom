@@ -62,7 +62,8 @@ You can reopen the tour or the wizard from Settings › Help (**Take the tour**,
 - **Ship.** A per-project button that releases the staged work in a repo (see below).
 - **Orchestrator.** One chat that sees all the others and reports what needs you. Optional.
 - **Watchers.** Rules like "tell me when a chat is stuck" (see below). Optional.
-- **Menu-bar icon.** Live counts of chats that are working and waiting on you. Its **Stay awake** item keeps the Mac running with the lid closed for 30 minutes to 4 hours, shows the time left, puts lid-close sleep back by itself when the time is up, and can be stopped early from the same menu or from the phone's Settings. The first start asks for your password once, to install a sudoers rule (`/etc/sudoers.d/loom-stay-awake`) that lets your user run the two `pmset -b disablesleep` commands without one; delete that file to undo it.
+- **Clean up.** Settings › Clean up ends headless browsers, dev servers, test runs and node processes left running by a tmux pane that has closed: on a schedule (off until you turn it on) or with **Clean up now**. It also lists heavy processes, chats idle for days and merged worktrees, each with its own button, and never ends those by itself. Text under **Never touch** keeps a process out of it (`src/cleanup.ts`).
+- **Menu-bar icon.** Live counts of chats that are working and waiting on you, then the total open. Its **Stay awake** item keeps the Mac running with the lid closed for 30 minutes to 4 hours, shows the time left, puts lid-close sleep back by itself when the time is up, and can be stopped early from the same menu or from the phone's Settings. The first start asks for your password once, to install a sudoers rule (`/etc/sudoers.d/loom-stay-awake`) that lets your user run the two `pmset -b disablesleep` commands without one; delete that file to undo it.
 
 ## The plugin
 

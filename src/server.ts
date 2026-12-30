@@ -70,6 +70,7 @@ import { EMOJI_MAP } from './emojimap.ts';
 import { PTY_WARN_RATIO, ptyRefusal, ptyUsage } from './ptys.ts';
 import { confirmLaunches, dismissLaunch, indexFreshLaunches, launchById, launchView, paneStage, recentLaunches, startThread, startThreadAsync, waitForShellReady, waitForShellReadyAsync } from './newthread.ts';
 import { pickLog } from './picklog.ts';
+import { startCleanupTicks } from './cleanup.ts';
 import { acquireManagedPane, pickStrategy, startManagedTicks } from './managed.ts';
 import { readThreads } from './slack.ts';
 import { claimThread, dismissStart, getChannelProjects, recentStarts, replaceStart, setChannelProject, setLastProject } from './slackowner.ts';
@@ -3215,5 +3216,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   startGhTicks();
   startWatcherTicks();
   startManagedTicks();
+  startCleanupTicks();
 
 }
