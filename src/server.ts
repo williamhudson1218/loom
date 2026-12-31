@@ -2992,6 +2992,11 @@ export function createServer(): http.Server {
       const sid = url.searchParams.get('session') || '';
       const agent = selectedAgent(url);
       if (!agent) return json(res, 400, { ok: false, detail: 'invalid agent' });
+      const { views, live } = snapshot();
+      // Already running: answer with its pane, so the page opens it. A second `--resume` would put two
+      // processes on one transcript. A branch, or a start with the other agent, is a new session.
+      const running = url.pathname === '/resume' ? live[agentSessionKey(agent, sid)] : undefined;
+      if (running) return json(res, 200, { ok: true, detail: 'already running', pane_id: running.pane_id, managed: false });
       // `lane=` launches into that lane's next open pane, resolved now rather than
       // when the dashboard listed it; `pane=` names the pane outright.
       // Under launch_target=managed a lane is ignored: the chat gets a managed window.
@@ -3002,7 +3007,6 @@ export function createServer(): http.Server {
         pane = nextOpenPane(lane, readWorld())?.pane_id ?? '';
         if (!pane) return json(res, 409, { ok: false, detail: `no open pane in lane ${lane}` });
       }
-      const { views } = snapshot();
       const target = resolveLaunchTarget(views, sid, url.searchParams.get('proj'));
       if (!target.ok) return json(res, target.code, { ok: false, detail: target.detail });
       const fork = url.pathname === '/branch';

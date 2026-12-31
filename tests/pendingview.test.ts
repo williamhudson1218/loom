@@ -66,7 +66,7 @@ describe('Resume on the board', () => {
     expect(p.beacons.map((b) => b.event)).toEqual(['resume-click']);
   });
   it('opens the terminal on the pane the reply names, without waiting for the board to see it live', async () => {
-    const p = page();
+    const p = page([{ agent: 'claude', session_id: 's1' }]);
     p.lib.doLaunch('s1', 'claude', '', {}, p.picker, 'resume', '', 'claude');
     p.calls[0].resolve({ ok: true, detail: 'resumed; no focus', pane_id: '%77', managed: true });
     await tick();
@@ -76,6 +76,23 @@ describe('Resume on the board', () => {
     expect(p.els['#mpending']).toBeUndefined();
     expect(p.log).toContain('renderMain');
     expect(p.log.indexOf('renderMain')).toBeLessThan(p.log.indexOf('refresh'));
+    expect(p.beacons.map((b) => b.event)).toEqual(['resume-click', 'resume-reply', 'resume-view']);
+  });
+  it('leaves the archived view: waits for the chat to reach the board, then opens it there', async () => {
+    const p = page();
+    p.lib.doLaunch('s1', 'claude', '', {}, p.picker, 'resume', '', 'claude');
+    p.calls[0].resolve({ ok: true, pane_id: '%77' });
+    for (let i = 0; i < 5; i++) await tick();
+    // Not on the board yet: redrawing now would show the archived "Not running" page again.
+    expect(p.log).not.toContain('renderMain');
+    expect(p.els['#mpending'].innerHTML).toContain('Opening this chat');
+    p.DATA.chats.push({ agent: 'claude', session_id: 's1' });
+    p.timers.splice(0).forEach((fn) => fn());
+    for (let i = 0; i < 5; i++) await tick();
+    expect(p.log).toContain('open:s1');
+    expect(p.lib.mtab).toBe('terminal');
+    expect(p.lib.PENDING_LIVE['claude:s1'].pane_id).toBe('%77');
+    expect(p.els['#mpending']).toBeUndefined();
     expect(p.beacons.map((b) => b.event)).toEqual(['resume-click', 'resume-reply', 'resume-view']);
   });
   it('drops the stand-in pane once the board sees the chat live', () => {

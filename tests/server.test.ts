@@ -6,6 +6,7 @@ import { movePane, ungroupPane, readWorld, type LanePane } from '../src/compact.
 import { launchInPane } from '../src/goto.ts';
 import { acquireManagedPane } from '../src/managed.ts';
 import { currentTerminal } from '../src/terminal.ts';
+import { liveSessions, type LiveInfo } from '../src/placements.ts';
 import { openDb } from '../src/db.ts';
 import { parseJsonlFile } from '../src/parser.ts';
 import { upsertChat } from '../src/indexer.ts';
@@ -20,6 +21,11 @@ vi.mock('../src/compact.ts', async (importOriginal) => ({
   movePane: vi.fn(),
   ungroupPane: vi.fn(),
   readWorld: vi.fn(),
+}));
+// Which chats are running comes from the real tmux server; no chat is, unless a test says so.
+vi.mock('../src/placements.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/placements.ts')>()),
+  liveSessions: vi.fn(() => new Map()),
 }));
 // A managed window is a real tmux window; the routes stop at the call.
 vi.mock('../src/managed.ts', async (importOriginal) => ({
@@ -203,6 +209,38 @@ describe('lane launch routes', () => {
 
     expect(response.status).toBe(200);
     expect(vi.mocked(launchInPane).mock.calls[0][0]).toEqual(expect.objectContaining({ paneId: '%9', fork: false }));
+  });
+
+  const running = (sid: string): Map<string, LiveInfo> =>
+    new Map([[`claude:${sid}`, { agent: 'claude', session_id: sid, pane_id: '%31', tmux_session: 'loom-tp-4', window_index: '1', pane_index: '0', running: true, cwd: process.cwd() }]]);
+
+  it('a resume of a chat already running answers with its pane and starts no second process', async () => {
+    vi.mocked(liveSessions).mockReturnValueOnce(running('s1'));
+    vi.mocked(acquireManagedPane).mockReset();
+    vi.mocked(readWorld).mockReturnValue({ focused: null, panes: [shell('%9', 'loom-tp-4', '2')] });
+    const response = await request(createServer(), 'POST', `/resume?agent=claude&session=s1&lane=tp&proj=${proj}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ ok: true, pane_id: '%31' });
+    expect(launchInPane).not.toHaveBeenCalled();
+    expect(acquireManagedPane).not.toHaveBeenCalled();
+  });
+
+  it('a branch of a running chat still launches', async () => {
+    vi.mocked(liveSessions).mockReturnValueOnce(running('s1'));
+    vi.mocked(launchInPane).mockReturnValue({ ok: true, detail: 'launched' });
+    const response = await request(createServer(), 'POST', `/branch?agent=claude&session=s1&pane=%2542&proj=${proj}`);
+
+    expect(response.status).toBe(200);
+    expect(vi.mocked(launchInPane).mock.calls[0][0]).toEqual(expect.objectContaining({ paneId: '%42', fork: true }));
+  });
+
+  it('starting a running chat fresh with the other agent still launches', async () => {
+    vi.mocked(liveSessions).mockReturnValueOnce(running('s1'));
+    vi.mocked(launchInPane).mockReturnValue({ ok: true, detail: 'launched' });
+    await request(createServer(), 'POST', `/resume?agent=codex&session=s1&pane=%2542&proj=${proj}`);
+
+    expect(launchInPane).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a lane with no open pane', async () => {

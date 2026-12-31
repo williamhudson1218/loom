@@ -20,8 +20,13 @@ function doLaunch(sid,sourceAgent,lane,el,p,action,proj,selectedAgent){const bus
     p.dataset.open='';p.innerHTML='';
     if(!j.ok){flash(el,j.detail||'failed','#8a2b2e');if(resuming){setPending({label:'Could not resume this chat',detail:j.detail||'failed',state:'error'});pickBeacon(trace,'resume-failed',{ms:Date.now()-t0});}refresh();return;}
     flash(el,okmsg,'#1f6f3f');
-    if(resuming&&j.pane_id){PENDING_LIVE[selectedAgent+':'+sid]={pane_id:j.pane_id,at:Date.now()};if(TERM_TOKEN)mtab='terminal';}
-    setPending(null);renderMain();if(resuming)pickBeacon(trace,'resume-view',{ms:Date.now()-t0,terminal:mtab==='terminal'});
+    const viewed=()=>{if(resuming)pickBeacon(trace,'resume-view',{ms:Date.now()-t0,terminal:mtab==='terminal'});};
+    // An archived chat (idle past the board window) is selected as an archive hit, and redrawing that
+    // shows "Not running" again: open it as a board chat once the board has it.
+    const archived=(typeof sel!=='undefined'&&!!sel&&!!sel.arch&&sel.sid===sid)||!DATA.chats.some(x=>x.session_id===sid&&x.agent===selectedAgent);
+    if(resuming&&j.pane_id&&archived){window.loomOpenResumed(selectedAgent,sid,j.pane_id,false,'',viewed);}
+    else{if(resuming&&j.pane_id){PENDING_LIVE[selectedAgent+':'+sid]={pane_id:j.pane_id,at:Date.now()};if(TERM_TOKEN)mtab='terminal';}
+      setPending(null);renderMain();viewed();}
     refresh();setTimeout(refresh,1500);setTimeout(refresh,3500);}).catch(()=>{p.innerHTML='<span class="muted">server off?</span>';if(resuming)setPending({label:'Could not resume this chat',detail:'The Loom server did not answer.',state:'error'});});}
 // ---- Opening / resuming states -------------------------------------------------
 // The main area says what is happening the moment a chat is asked for (Resume here, or
@@ -89,13 +94,13 @@ function pendingScreenTail(snap){if(!snap||typeof snap.screen!=='string')return 
   return lines.slice(-12).join('\n');}
 // how: 'started' for a chat the Slack hotkey just started (its session id is known up front), which
 // waits the same way, and polls faster than the board's 5 s refresh so it opens as soon as it is live.
-window.loomOpenResumed=function(agent,sid,pane,retried,how){const verb=how==='started'?'started':'resumed';
+window.loomOpenResumed=function(agent,sid,pane,retried,how,onOpen){const verb=how==='started'?'started':'resumed';
   const find=function(){return DATA.chats.find(x=>x.session_id===sid&&x.agent===agent);};
   const open=function(){
     if(pane)PENDING_LIVE[agent+':'+sid]={pane_id:pane,at:Date.now()};
     const q=$('#q');if(q&&q.value)q.value='';onlyGroup=null;
     openInBoard(sid,agent);if(TERM_TOKEN)mtab='terminal';renderMain();setPending(null);
-    setTimeout(refresh,1500);return true;};
+    if(onOpen)onOpen();setTimeout(refresh,1500);return true;};
   if(find())return open();
   // The chat is not on the board yet: a resumed chat is only seen once its process shows up, a few
   // seconds on. Say "Opening…" and keep looking, up to PENDING_WAIT_MS; the call returns now so the
