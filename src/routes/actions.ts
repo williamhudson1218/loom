@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { openDb as realOpenDb } from '../db.ts';
-import { addStep, chatFlags, getStep, listSteps, newStepId, openChains, setCloseWhenDone, setStep, stepSummary } from '../actions.ts';
+import { addStep, chatFlags, getStep, isWatch, listSteps, newStepId, openChains, setCloseWhenDone, setStep, stepSummary } from '../actions.ts';
 import { currentStep } from '../actioneval.ts';
 import { listWatchers } from '../watchers/model.ts';
 import { logAction } from '../actionserver.ts';
@@ -101,7 +101,7 @@ export function scheduledList(db: Database.Database): { steps: ScheduledStep[]; 
       steps.push({
         id: s.id, session_id: sid, position: s.position, title: s.title, summary: stepSummary(s), trigger_type: s.trigger_type,
         at: s.trigger_type === 'clock' ? Number(s.trigger_params.at) || 0 : 0, action_type: s.action_type,
-        status: s.status, status_why: s.status_why, current: s === cur,
+        status: s.status, status_why: s.status_why, current: s === cur || isWatch(s),
       });
     }
   }

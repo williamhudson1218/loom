@@ -26,6 +26,8 @@ export interface ActionIo {
   preSend?: PreSendWork;
   /** Read a slack_reply step's thread (server.ts builds the real one). Absent: replies stay pending. */
   fresh?: ActionFactsOpts['fresh'];
+  /** Search a slack_from step's person's posts since a time (server.ts builds the real one). Absent: they stay pending. */
+  posts?: ActionFactsOpts['posts'];
   /**
    * Post a draft as the person: the outbox's own send path. `rev` is the revision
    * the pre-send check read; a draft changed since is refused. Absent: refused.
@@ -95,6 +97,8 @@ export interface ActionFactsOpts {
   slackOff?: () => string;
   /** Read a thread's new messages (server.ts: cachedFresh over the live Slack reads). Absent: a step's replies stay pending. */
   fresh?: (t: FreshTarget, key: string) => Promise<FreshResult>;
+  /** One person's posts after `sinceMs`, anywhere the user can see. Absent: a slack_from step stays pending. */
+  posts?: (userId: string, sinceMs: number) => Promise<FreshResult>;
 }
 
 export function actionFacts(_snap: Snap, now: number, opts: ActionFactsOpts = {}): ActionFacts {
@@ -138,7 +142,9 @@ export function actionFacts(_snap: Snap, now: number, opts: ActionFactsOpts = {}
     sendInFlight,
     replies: (s) => {
       if (facts.slackOff()) return 'off';
-      if (!opts.fresh) return 'pending';
+      const { fresh, posts } = opts;
+      const from = s.trigger_type === 'slack_from';
+      if (from ? !posts : !fresh) return 'pending';
       // The baseline is the moment the step became current: a reply before it is never seen.
       const key = `action:${s.id}:${s.current_at}`;
       let e = repliesByStep.get(key);
@@ -152,8 +158,7 @@ export function actionFacts(_snap: Snap, now: number, opts: ActionFactsOpts = {}
           created_at: stamp(s.current_at),
           seen: { at: s.current_at, slack: (s.current_at / 1000).toFixed(6) },
         };
-        entry.p = opts
-          .fresh(t, key)
+        entry.p = (from ? posts!(String(s.trigger_params.user), s.current_at) : fresh!(t, key))
           .catch((x: Error): FreshResult => ({ ok: false, error: x?.message || 'unknown error', items: [] }))
           .then((r) => {
             entry.r = r;
@@ -485,8 +490,8 @@ function wakeStep(db: Database.Database, s: ActionItem, d: Decision, sid: string
   const p = d.patch;
   const job: Job = { kind: 'wake', stepId: s.id, sid, agent, title: s.title, prompt: buildWakePrompt(s, d.why ?? ''), firedAt: p.fired_at ?? now };
   const claimed = db
-    .prepare(`UPDATE action_items SET status = 'running', fired_at = ?, status_why = ? WHERE id = ? AND status = 'waiting' AND fired_at = ?`)
-    .run(p.fired_at ?? now, p.status_why ?? '', s.id, s.fired_at).changes === 1;
+    .prepare(`UPDATE action_items SET status = 'running', fired_at = ?, status_why = ?, current_at = ? WHERE id = ? AND status = 'waiting' AND fired_at = ?`)
+    .run(p.fired_at ?? now, p.status_why ?? '', p.current_at ?? s.current_at, s.id, s.fired_at).changes === 1;
   if (!claimed) return;
   // Queue the job before anything else can throw: a claimed row with no job would sit running until the timeout.
   waking.add(s.id);
@@ -517,7 +522,7 @@ export async function actionTick(snap: Snap, now: number = Date.now(), io: Actio
   const jobs: Job[] = [];
   try {
     io.preSend?.beginTick();
-    const facts = (io.facts ?? ((s, n) => actionFacts(s, n, { preSend: io.preSend, fresh: io.fresh })))(snap, now);
+    const facts = (io.facts ?? ((s, n) => actionFacts(s, n, { preSend: io.preSend, fresh: io.fresh, posts: io.posts })))(snap, now);
     withDb((db) => {
       for (const [sid, chain] of openChains(db)) {
         // One bad chain must not stop the ones after it.

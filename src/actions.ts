@@ -7,7 +7,7 @@ import { parseSlackThread } from './slackref.ts';
 // Action items: a per-chat chain of steps, each a trigger and an action. This
 // file is storage and grammar only; the evaluator that fires steps lives apart.
 
-export type TriggerType = 'now' | 'manual' | 'pr_merged' | 'pr_shipped' | 'slack_reply' | 'draft_sent' | 'clock';
+export type TriggerType = 'now' | 'manual' | 'pr_merged' | 'pr_shipped' | 'slack_reply' | 'slack_from' | 'draft_sent' | 'clock';
 export type ActionType = 'none' | 'send_draft' | 'wake_chat' | 'ready_draft';
 export type StepStatus = 'waiting' | 'due' | 'running' | 'held' | 'done' | 'failed' | 'removed';
 
@@ -181,6 +181,24 @@ export function parseWhen(s: string, now: number = Date.now()): Parsed<TriggerTy
     }
     return { type: 'slack_reply', params };
   }
+  if (head === 'slack-from') {
+    const [who, ...opts] = rest.split(',').map((x) => x.trim());
+    if (!/^[UW][A-Z0-9]{6,}$/.test(who)) return { error: 'slack-from needs a Slack user id like U0123456789' };
+    const params: Record<string, unknown> = { user: who };
+    for (const o of opts) {
+      const eq = o.indexOf('=');
+      const key = eq < 0 ? o : o.slice(0, eq);
+      const val = eq < 0 ? '' : o.slice(eq + 1).trim();
+      if (key === 'name' && val) params.name = val;
+      else if (key === 'until') {
+        const c = parseClock(val, now);
+        if ('error' in c) return { error: c.error.replace(/^at:/, 'until=') };
+        params.until = c.at;
+        params.until_label = c.label;
+      } else return { error: `slack-from: unknown option ${JSON.stringify(key)} (use name= and until=)` };
+    }
+    return { type: 'slack_from', params };
+  }
   if (head === 'draft-sent') {
     if (!DRAFT_ID_RE.test(rest)) return { error: 'draft-sent needs a draft id like d0123456789ab' };
     return { type: 'draft_sent', params: { draft_id: rest } };
@@ -190,7 +208,15 @@ export function parseWhen(s: string, now: number = Date.now()): Parsed<TriggerTy
     if ('error' in c) return c;
     return { type: 'clock', params: c };
   }
-  return { error: 'expected now, manual, at:, pr-merged:, pr-shipped:, slack-reply: or draft-sent:' };
+  return { error: 'expected now, manual, at:, pr-merged:, pr-shipped:, slack-reply:, slack-from: or draft-sent:' };
+}
+
+/**
+ * A step that watches until a set time: it fires on every match, not once. It runs beside its chat's chain
+ * (it neither waits for the steps before it nor holds the ones after it), and `loom action done` re-arms it.
+ */
+export function isWatch(s: Pick<ActionItem, 'trigger_type' | 'trigger_params'>): boolean {
+  return s.trigger_type === 'slack_from' && Number(s.trigger_params.until) > 0;
 }
 
 /** The `--then` grammar. */
@@ -247,6 +273,7 @@ export function addStep(
   const why: string[] = [];
   if ('error' in w) why.push(`couldn't read --when '${input.when}': ${w.error}`);
   if ('error' in t) why.push(`couldn't read --then '${input.then}': ${t.error}`);
+  if (!why.length && !('error' in w) && !('error' in t) && w.params.until && t.type !== 'wake_chat') why.push('until= repeats, so it needs --then wake:"<instruction>"');
   const when = 'error' in w ? { type: 'manual' as TriggerType, params: {} } : w;
   const then = 'error' in t ? { type: 'none' as ActionType, params: {} } : t;
   const pos = (db.prepare(`SELECT COALESCE(MAX(position), 0) AS p FROM action_items WHERE session_id = ?`).get(input.session_id) as { p: number }).p + 1;
@@ -342,6 +369,9 @@ export function stepSummary(s: ActionItem): string {
       break;
     case 'slack_reply':
       when = `When ${p.from ? String(p.from) : 'someone'} replies`;
+      break;
+    case 'slack_from':
+      when = `When ${p.name || p.user} posts in Slack${p.until ? `, until ${p.until_label}` : ''}`;
       break;
     case 'draft_sent':
       when = `When draft ${p.draft_id} is sent`;

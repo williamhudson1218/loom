@@ -5,7 +5,7 @@ import { TOOL_DIR } from './paths.ts';
 import { addDraft, closeDraft, setHold, updateDraft, type StoreOpts } from './outbox.ts';
 import { keepMark } from './redraft.ts';
 import { claimForChat, recordAck, releaseThread, setThreadStage, syncLegacyThreads, type ClaimMode, type LegacyThreadRec } from './slackowner.ts';
-import { addStep, getStep, setStep, setCloseWhenDone } from './actions.ts';
+import { addStep, getStep, isWatch, setStep, setCloseWhenDone } from './actions.ts';
 import { addTestLink, clearTestLinks } from './testlinks.ts';
 import { parseSlackThread, type ThreadRef } from './slackref.ts';
 import { setSetting } from './settingsSchema.ts';
@@ -181,6 +181,11 @@ export function applyEvent(db: Database.Database, e: LoomEvent, opts: IngestOpts
         return { ok: true, detail: 'removed' };
       }
       if (e.kind === 'action.done') {
+        // A watch goes again until its end time. current_at stays: it marks the last message that fired it.
+        if (isWatch(step) && (step.status === 'running' || step.status === 'failed') && at < Number(step.trigger_params.until)) {
+          setStep(db, step.id, { status: 'waiting', status_why: '', fired_at: 0 });
+          return { ok: true, detail: 'watching again' };
+        }
         setStep(db, step.id, { status: 'done', status_why: '', done_at: at, current_at: at });
         return { ok: true, detail: 'done' };
       }

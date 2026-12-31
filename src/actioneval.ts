@@ -1,4 +1,4 @@
-import type { ActionItem } from './actions.ts';
+import { isWatch, type ActionItem } from './actions.ts';
 import { WAKE_TIMEOUT_MS, type PreSend } from './actionsend.ts';
 import type { RedraftMark } from './redraft.ts';
 import type { FreshItem } from './outboxfresh.ts';
@@ -18,7 +18,7 @@ export interface ActionFacts {
   sendInFlight(stepId: string): boolean;
   /** Why Loom cannot post to Slack right now ('' when it can). */
   slackOff(): string;
-  /** Replies in a slack_reply step's thread since the step became current. Never blocks: 'pending' until the first read lands. */
+  /** Replies in a slack_reply step's thread (or a slack_from step's person's posts) since the step became current. Never blocks: 'pending' until the first read lands. */
   replies(s: ActionItem): { items: FreshItem[] } | { error: string } | 'pending' | 'off';
   /** Does this reply answer the step's question? Asked of the cheap model, never awaited. */
   answers(s: ActionItem, item: FreshItem): 'yes' | 'no' | 'pending' | 'unavailable';
@@ -37,12 +37,13 @@ export interface Decision {
   log?: string;
 }
 
-/** The first step that is neither removed nor done. */
+/** The first step that is neither removed nor done. A watch runs beside the chain, so it is never the current step. */
 export function currentStep(chain: ActionItem[]): ActionItem | null {
-  return chain.find((s) => s.status !== 'removed' && s.status !== 'done') ?? null;
+  return chain.find((s) => s.status !== 'removed' && s.status !== 'done' && !isWatch(s)) ?? null;
 }
 
-export type TriggerState = { fired: true; why: string } | { fired: false; why: string };
+/** `seen`: the newest message that fired it (ms), where a watch looks from next. */
+export type TriggerState = { fired: true; why: string; seen?: number } | { fired: false; why: string };
 
 export function triggerState(s: ActionItem, facts: ActionFacts, now: number): TriggerState {
   switch (s.trigger_type) {
@@ -73,6 +74,8 @@ export function triggerState(s: ActionItem, facts: ActionFacts, now: number): Tr
     }
     case 'slack_reply':
       return slackReplyState(s, facts);
+    case 'slack_from':
+      return slackFromState(s, facts);
     case 'clock': {
       // Late, not skipped: a tick after the time (Loom was asleep or closed) still fires.
       const at = Number(s.trigger_params.at);
@@ -103,6 +106,19 @@ function slackReplyState(s: ActionItem, facts: ActionFacts): TriggerState {
     return { fired: false, why: v === 'unavailable' ? `${i.author} replied; couldn't check it answers the question` : `checking whether ${i.author}'s reply answers the question` };
   }
   return { fired: false, why: 'waiting for a reply that answers the question' };
+}
+
+/** Anything the person posted, in a channel, a thread or a DM. */
+function slackFromState(s: ActionItem, facts: ActionFacts): TriggerState {
+  const who = String(s.trigger_params.name || s.trigger_params.user);
+  const r = facts.replies(s);
+  if (r === 'off') return { fired: false, why: "Slack direct mode is off, so posts can't be watched" };
+  if (r === 'pending') return { fired: false, why: 'checking Slack' };
+  if ('error' in r) return { fired: false, why: `can't search Slack: ${r.error}` };
+  if (!r.items.length) return { fired: false, why: `waiting for ${who} to post` };
+  const n = r.items.length;
+  const links = r.items.slice(0, 5).map((i) => i.url).filter(Boolean).join(' ');
+  return { fired: true, why: `${who} posted${n > 1 ? ` ${n} messages` : ''}${links ? `: ${links}` : ''}`, seen: Math.max(...r.items.map((i) => i.at)) };
 }
 
 const draftIdOf = (s: ActionItem): string => String(s.action_params.draft_id ?? '');
@@ -148,13 +164,27 @@ function sendDraftAfterFire(s: ActionItem, facts: ActionFacts, now: number): Dec
 }
 
 export function evaluateChain(chain: ActionItem[], facts: ActionFacts, now: number): Decision[] {
+  const watches = chain.filter((s) => isWatch(s) && s.status !== 'done' && s.status !== 'removed');
+  const steps = watches.length ? chain.filter((s) => !watches.includes(s)) : chain;
+  return [...evaluateSteps(steps, currentStep(steps), facts, now), ...watches.flatMap((w) => evaluateWatch(w, facts, now))];
+}
+
+/** A watch ends at its time; before that it is evaluated on its own, as if it were the whole chain. */
+function evaluateWatch(w: ActionItem, facts: ActionFacts, now: number): Decision[] {
+  if (w.status === 'waiting' && !w.fired_at && now >= Number(w.trigger_params.until)) {
+    return [{ id: w.id, patch: { status: 'done', status_why: 'the watch ended', done_at: now }, log: `${w.title}: the watch ended` }];
+  }
+  return evaluateSteps([w], w, facts, now);
+}
+
+function evaluateSteps(chain: ActionItem[], current: ActionItem | null, facts: ActionFacts, now: number): Decision[] {
   const out: Decision[] = [];
   for (const x of chain) {
     const d = settled(x, facts, now);
     if (d) out.push(d);
   }
   if (out.length) return out; // the chain moved; the next step is evaluated next tick
-  let s = currentStep(chain);
+  let s = current;
   if (!s) return out;
   // A waiting step behind the current one is not current yet: clear any stamp (rows from before the stamp
   // moved to becoming current) so its baseline is taken when it really starts.
@@ -180,10 +210,11 @@ export function evaluateChain(chain: ActionItem[], facts: ActionFacts, now: numb
     if (t.why !== s.status_why) out.push({ id: s.id, patch: { status_why: t.why } });
     return out;
   }
+  const seen = t.seen ? { current_at: t.seen } : {};
   if (s.action_type === 'send_draft') return [...out, ...sendDraftFired(s, t.why, approved, facts, now)];
   if (s.action_type === 'wake_chat' && (approved || !s.ask_first)) {
     // The one place a wake starts: the step goes running here, and a running step is never woken again.
-    out.push({ id: s.id, patch: { status: 'running', fired_at: now, status_why: `${t.why}; waiting for the chat to report` }, effect: 'wake', why: t.why, log: `${s.title}: ${t.why}; waking the chat` });
+    out.push({ id: s.id, patch: { status: 'running', fired_at: now, ...seen, status_why: `${t.why}; waiting for the chat to report` }, effect: 'wake', why: t.why, log: `${s.title}: ${t.why}; waking the chat` });
     return out;
   }
   // ready_draft clears its draft's hold and finishes; Run on an ask-first one goes through the Run route.
@@ -195,7 +226,7 @@ export function evaluateChain(chain: ActionItem[], facts: ActionFacts, now: numb
   if (s.action_type === 'none' && !s.ask_first) {
     out.push({ id: s.id, patch: { status: 'done', status_why: '', done_at: now }, log: `${s.title}: ${t.why}; done` });
   } else {
-    out.push({ id: s.id, patch: { status: 'due', fired_at: now, status_why: `${t.why}; waiting for Run` } });
+    out.push({ id: s.id, patch: { status: 'due', fired_at: now, ...seen, status_why: `${t.why}; waiting for Run` } });
   }
   return out;
 }

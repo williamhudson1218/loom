@@ -28,6 +28,10 @@ loom action add --title "<what this step is>" --when <trigger> --then <action> [
 - `slack-reply:<thread url>[,from=<name>][,answers=<question>]`: fires on a reply in the thread, optionally only
   from one person, optionally only when the reply answers the question. `answers=` must come last and runs to the
   end of the string, so commas inside the question are fine.
+- `slack-from:<user id>[,name=<who>][,until=<time>]`: fires when that person posts anywhere the user can see, thread
+  replies included. Without `until=` it fires once. With it (same times as `at:`) the step is a watch: it needs
+  `--then wake:`, fires on each new message, runs beside this chat's other steps, and ends at that time.
+  `loom action done <id>` after a wake starts it watching again; `fail` stops it.
 
 `--then` (the action):
 

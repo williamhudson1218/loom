@@ -49,7 +49,7 @@ import { suggestTick, suggestionViews } from './personasuggest.ts';
 import { firstPaint } from './routes/wizard.ts';
 import { connectionsSafe } from './connections.ts';
 import { slackFeatureOn, slackMode, slackOffDetail, SLACK_OFF } from './slackmode.ts';
-import { authTest, conversationsReplies } from './slackapi.ts';
+import { authTest, conversationsReplies, searchMessages } from './slackapi.ts';
 import { ghDetailVia, ghNotificationsVia } from './watchers/sources/activity.ts';
 import { getSetting, onSettingChanged } from './settingsSchema.ts';
 import type { ThreadRef } from './slackref.ts';
@@ -61,7 +61,7 @@ import { cachedHead, ghRun, githubPoster, headMoved } from './outboxreview.ts';
 import { cliAdapter, cliRunner, EMAIL_OFF_DETAIL, resolveEmailCli, type EmailAdapter } from './outboxemail.ts';
 import { chooseEmailRoute, gmailAdapter } from './gmailapi.ts';
 import { googleAccessToken, listGoogleAccounts, markGoogleReconnect, type GoogleAccount } from './googleoauth.ts';
-import { cachedFresh, checkFresh, clearFreshCache, currentSeen, ghActivityVia, ghMeVia, type FreshDeps } from './outboxfresh.ts';
+import { cachedFresh, checkFresh, clearFreshCache, currentSeen, ghActivityVia, ghMeVia, postsQuery, postsSince, type FreshDeps } from './outboxfresh.ts';
 import { ensureUsers, getDirectory as getDirectoryRaw, readDirectory } from './slackdir.ts';
 import { execFile } from 'node:child_process';
 import { notifyScript, notifyUser } from './notify.ts';
@@ -761,6 +761,8 @@ function actionIo(): ActionIo {
       if (!slackFeatureOn('send')) Object.assign(deps, { slackMe: undefined, slackReplies: undefined, slackHistory: undefined });
       return cachedFresh(key, t, deps);
     },
+    // A slack_from step: one search a minute (actionFacts caches it).
+    posts: async (userId, sinceMs) => ({ ok: true, items: postsSince(await searchMessages(postsQuery(userId, sinceMs), { limit: 100 }), userId, sinceMs, slackNames()) }),
   };
 }
 

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type Database from 'better-sqlite3';
-import type { ActionItem } from './actions.ts';
+import { isWatch, type ActionItem } from './actions.ts';
 import { parseBoolVerdict } from './orchjudge.ts';
 import type { Draft } from './outbox.ts';
 import type { FreshItem, FreshResult } from './outboxfresh.ts';
@@ -44,7 +44,8 @@ export function buildWakePrompt(s: ActionItem, why: string = s.status_why): stri
     "No one is watching this run. Act only if things look the way this step expected. If they don't (a reply asking for changes, a red check, a merge conflict, anything you'd want a person to see first), do not act: run\n" +
     `  loom action fail ${s.id} --why "<one line>"\n` +
     'and stop. When the instruction is done, run\n' +
-    `  loom action done ${s.id}`
+    `  loom action done ${s.id}` +
+    (isWatch(s) ? `\nThis step keeps watching until ${s.trigger_params.until_label}: done starts it again, fail stops it.` : '')
   );
 }
 

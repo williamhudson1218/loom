@@ -129,6 +129,19 @@ async function slackNew(t: FreshTarget, deps: FreshDeps): Promise<FreshItem[]> {
     }));
 }
 
+/** One person's posts after `sinceMs`, oldest first. The search query is by day, so the time is checked here. */
+export function postsSince(matches: (SlackMsgLite & { permalink?: string })[], userId: string, sinceMs: number, names: Record<string, string>): FreshItem[] {
+  return matches
+    .filter((m) => m.user === userId && tsMs(m.ts) > sinceMs)
+    .sort((a, b) => Number(a.ts) - Number(b.ts))
+    .map((m) => ({ id: 'slack:' + m.ts, kind: 'slack' as const, author: names[userId] || userId, at: tsMs(m.ts), snippet: clip(m.text ?? ''), ...(m.permalink ? { url: m.permalink } : {}) }));
+}
+
+/** The search for them. Two days of slack: `after:` excludes its own day and reads it in Slack's timezone. */
+export function postsQuery(userId: string, sinceMs: number): string {
+  return `from:<@${userId}> after:${new Date(sinceMs - 2 * 86_400_000).toISOString().slice(0, 10)}`;
+}
+
 /** Email: messages in the thread after the baseline, not from the account itself and not unsent drafts. */
 async function emailNew(t: FreshTarget, deps: FreshDeps): Promise<FreshItem[]> {
   const e = t.email;
