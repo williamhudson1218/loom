@@ -690,16 +690,23 @@ function dictate(opts) {
 }
 
 // ---- read one message aloud ------------------------------------------------------------
-// The chat screen calls read() when an agent message has been held, and unlock() from the
-// touchend that follows: iOS only lets an audio element play once a gesture has touched it,
-// and the audio itself arrives seconds later. If playback is refused anyway, the pill turns
-// into the tap that starts it.
+// The chat screen calls read() and unlock() from a tap on a message's speaker button: iOS only
+// lets an audio element play once a tap has started it, and the audio itself arrives seconds
+// later. If playback is refused anyway, the pill turns into the tap that starts it.
+// R.node is that button; paintBtn turns it into a stop button while its message is read.
 var R = null;
+function paintBtn(b, on, wait) {
+  if (!b) return;
+  b.classList.toggle('on', on); b.classList.toggle('wait', !!wait);
+  b.setAttribute('aria-label', on ? 'Stop reading' : 'Play message');
+}
+// The transcript rebuilt the message being read: its new button takes over.
+function adopt(text, b) { if (R && R.text === String(text || '')) { R.node = b; paintBtn(b, true, !R.ready); } }
 function stopReading() {
   if (!R) return;
   var r = R; R = null;
   if (AUD) { AUD.onended = null; AUD.onerror = null; try { AUD.pause(); } catch (e) {} }
-  if (r.node) r.node.classList.remove('reading', 'wait');
+  paintBtn(r.node, false);
   r.pill.remove();
 }
 function failReading(r, msg) {
@@ -709,7 +716,7 @@ function failReading(r, msg) {
 }
 function playReading(r) {
   r.blocked = false;
-  if (r.node) r.node.classList.remove('wait');
+  paintBtn(r.node, true);
   r.label.textContent = 'Reading aloud';
   AUD.muted = false;
   var p = AUD.play();
@@ -718,29 +725,20 @@ function playReading(r) {
 function readAloud(text, node) {
   stopReading();
   if (T) return;
-  var r = R = { node: node || null, text: String(text || ''), blocked: false, ready: false, got: PRE && PRE.text === String(text || '') ? PRE.got : {}, total: 0 };
-  PRE = null;
+  var r = R = { node: node || null, text: String(text || ''), blocked: false, ready: false, got: {}, total: 0 };
   r.pill = el('div', 'readpill'); r.pill.setAttribute('role', 'status');
   r.label = el('span', '', 'Preparing the voice…');
   r.pill.appendChild(r.label);
   r.pill.appendChild(btn('readstop', 'Stop', function (e) { e.stopPropagation(); stopReading(); }, 'Stop reading'));
   r.pill.addEventListener('click', function () { if (R === r && r.ready && r.blocked) playReading(r); });
   document.body.appendChild(r.pill);
-  if (r.node) r.node.classList.add('reading', 'wait');
+  paintBtn(r.node, true, true);
   playPart(r, 0);
 }
 // The Mac speaks a message a few sentences at a time: each part is asked for once, and the one
 // after it is made while this one plays, so the voice starts quickly and keeps going.
-// The hold calls this as it begins, so the first part is already made (or nearly) when the hold completes.
-var PRE = null;
-function prepareRead(text) {
-  text = String(text || '');
-  if (T || (PRE && PRE.text === text)) return;
-  PRE = { text: text, got: {} };
-  getPart(PRE, 0);
-}
-// iOS lets an audio element play without a tap only after it has once been started inside one,
-// and the end of a long hold does not count as a tap. So the first ordinary tap anywhere
+// iOS lets an audio element play without a tap only after it has once been started inside one.
+// So the first ordinary tap anywhere
 // in the app starts the element on a moment of silence, muted so it never interrupts music that
 // is playing; after that a read can begin on its own.
 var primed = false;
@@ -777,25 +775,23 @@ function playPart(r, i) {
     if (i + 1 < r.total) getPart(r, i + 1);
   });
 }
-window.LoomTalk = { open: open, close: close, minimize: minimize, expand: expand, current: current, dictate: dictate, read: readAloud, stopReading: stopReading, unlock: unlockAudio, prepare: prepareRead, _wav: wavBlob, _resample: resample, _earcon: earcon };
+window.LoomTalk = { open: open, close: close, minimize: minimize, expand: expand, current: current, dictate: dictate, read: readAloud, stopReading: stopReading, unlock: unlockAudio, adopt: adopt, _wav: wavBlob, _resample: resample, _earcon: earcon };
 })();
 `;
 
 export const VOICE_CSS = String.raw`
-.m-asst { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
-.m-asst.reading { border-color:var(--accent, #7aa8ff); }
 .readpill { position:fixed; z-index:55; left:50%; transform:translateX(-50%); top:calc(env(safe-area-inset-top) + 60px); max-width:calc(100vw - 32px); display:flex; align-items:center; gap:12px;
   padding:8px 8px 8px 16px; border-radius:999px; font:500 14px/1.2 inherit; background:var(--toast, #2b3040); color:#fff; box-shadow:0 6px 24px rgba(0,0,0,.3); }
 .readpill span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-/* The hold before a read: the held message fills with colour from the left over the hold's 1.2 s. */
-.m-asst { position:relative; overflow:hidden; }
-.m-asst::after { content:''; position:absolute; inset:0; pointer-events:none; background:var(--accent, #7aa8ff); opacity:.2; transform:scaleX(0); transform-origin:left center; will-change:transform; }
-.m-asst.holding.fill::after { transform:scaleX(1); transition:transform 1200ms linear; }
-/* The tint stays once the hold completes: breathing while the voice is fetched, steady and lighter while it reads. */
-.m-asst.reading::after { transform:scaleX(1); opacity:.12; transition:opacity .3s; }
-.m-asst.reading.wait::after { opacity:.2; animation:readwait 1s ease-in-out infinite alternate; }
-@keyframes readwait { from { opacity:.2; } to { opacity:.1; } }
-@media (prefers-reduced-motion: reduce) { .m-asst.reading.wait::after { animation:none; } }
+/* The speaker under an agent message (webapp.ts sayBtn). The negative margins keep the 40 px tap area from adding height. */
+.saybtn { display:flex; align-items:center; justify-content:center; width:40px; height:40px; margin:-8px -12px -12px auto; padding:0; border:0; background:none; color:var(--muted); -webkit-user-select:none; user-select:none; }
+.saybtn .ico { display:flex; }
+.saybtn .ico:last-child, .saybtn.on .ico:first-child { display:none; }
+.saybtn.on .ico:last-child { display:flex; }
+.saybtn.on { color:var(--accent, #7aa8ff); }
+.saybtn.wait { animation:readwait 1s ease-in-out infinite alternate; }
+@keyframes readwait { from { opacity:1; } to { opacity:.4; } }
+@media (prefers-reduced-motion: reduce) { .saybtn.wait { animation:none; } }
 .readstop { border:0; border-radius:999px; padding:8px 14px; font:600 13px/1 inherit; background:rgba(255,255,255,.16); color:#fff; }
 .talk { position:fixed; inset:0; z-index:60; display:flex; flex-direction:column; background:var(--bg, #0d0f15); color:var(--text, #e8eaf0);
   padding:calc(env(safe-area-inset-top) + 10px) 16px calc(env(safe-area-inset-bottom) + 12px); }

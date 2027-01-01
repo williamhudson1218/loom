@@ -498,3 +498,23 @@ describe('agent faces on the phone', () => {
     expect(routedKey({ ok: true, pane_id: '%9' })).toBe('');
   });
 });
+
+describe('outside links and playing a message', () => {
+  it('hands https links to Safari, except the ones with their own app', () => {
+    const m = /function safariUrl\(href\) \{[\s\S]*?\n\}\n/.exec(APP_JS)!;
+    const safariUrl = new Function(m[0] + 'return safariUrl;')() as (u: string) => string;
+    expect(safariUrl('https://example.com/a?b=1#c')).toBe('x-safari-https://example.com/a?b=1#c');
+    expect(safariUrl('https://notgithub.com/x')).toBe('x-safari-https://notgithub.com/x');
+    expect(safariUrl('https://example.com/github.com')).toBe('x-safari-https://example.com/github.com');
+    for (const u of ['https://github.com/a/b/pull/1', 'https://acme.slack.com/archives/C1/p1', 'http://localhost:3000/', 'mailto:a@example.com', '#s=x']) expect(safariUrl(u), u).toBe('');
+  });
+
+  it('plays from a speaker button, and leaves message text selectable', () => {
+    expect(APP_JS).toContain("class: 'saybtn', type: 'button', 'aria-label': 'Play message'");
+    expect(APP_JS).not.toContain("closest('.m-asst')");
+    expect(APP_JS).toContain('return selecting() || scrollBusy(');
+    const css = String(mobileFile('/m/app.css')!.body);
+    expect(css).toMatch(/\.saybtn \{[^}]*width:40px; height:40px/);
+    expect(css).not.toMatch(/\.m-asst[^{]*\{[^}]*user-select/);
+  });
+});

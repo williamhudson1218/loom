@@ -44,8 +44,7 @@ function append(el, kids) {
   });
 }
 // Plain text with its http(s) links made tappable. Slack's <url|label> markup shows the label.
-// Links open outside the app: a slack.com or github.com link opens the Slack or GitHub app
-// when it's installed (iOS universal links), Safari otherwise.
+// Where they open: see safariUrl.
 var URL_RE = /<(https?:\/\/[^|>\s]+)\|([^>]+)>|<(https?:\/\/[^>\s]+)>|(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'])/g;
 function linked(text) {
   var f = document.createDocumentFragment(), s = String(text == null ? '' : text), i = 0, m;
@@ -178,6 +177,7 @@ var ICONS = {
   search: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>',
   plus: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>',
   back: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg>',
+  speaker: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.500h3.500L12 5.500v13l-4.500-4H4z"></path><path d="M15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"></path></svg>',
   stop: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor"></rect></svg>',
   send: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"></path></svg>',
   warn: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="flex:none;margin-top:1px"><path d="M12 9v4M12 17h.01M10.3 3.9L2 18a2 2 0 001.7 3h16.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"></path></svg>',
@@ -1282,7 +1282,9 @@ function detailScreen(r) {
   // whole chat). Once the reader scrolls up or loads earlier, fromIdx pins the window's start, and
   // every poll asks for everything from there, so older pages stay put while new messages arrive.
   var histStart = 0, fromIdx = null, paging = false;
-  function busyNow() { return scrollBusy(touching, lastScrollAt, Date.now()); }
+  // Text selected in the transcript also counts as busy: a repaint or a jump to the bottom would drop it.
+  function selecting() { var g = window.getSelection && window.getSelection(); return !!(g && !g.isCollapsed && g.anchorNode && msgsEl.contains(g.anchorNode)); }
+  function busyNow() { return selecting() || scrollBusy(touching, lastScrollAt, Date.now()); }
   function setTop(v) { wantTop = Math.max(0, Math.min(v, scroller.scrollHeight - scroller.clientHeight)); scroller.scrollTop = wantTop; }
   function toBottom() { setTop(scroller.scrollHeight); }
   function toBottomIfFollowing() { if (!follow) return; if (busyNow()) scheduleIdle(); else toBottom(); }
@@ -1327,48 +1329,6 @@ function detailScreen(r) {
   scroller.addEventListener('touchstart', function (e) { kbY = document.activeElement === ta && e.touches[0] ? e.touches[0].clientY : null; }, { passive: true });
   scroller.addEventListener('touchmove', function (e) { if (kbY !== null && e.touches[0] && Math.abs(e.touches[0].clientY - kbY) > 12) { kbY = null; ta.blur(); } }, { passive: true });
   scroller.addEventListener('touchend', function () { if (kbY !== null) { kbY = null; ta.blur(); } }, { passive: true });
-  // Hold an agent message for a second and a half to hear it (voiceapp.ts readAloud). Nothing plays
-  // on a shorter hold. The Mac starts making the first part of the voice almost at once (RD_PREP),
-  // so it is ready when the hold completes; after a moment the message starts filling with colour
-  // from the left (CSS .holding.fill, 1.2 s, which must equal RD_HOLD - RD_SHOW). A tick is felt as
-  // the fill starts and again as it completes, and the tint stays on while the message is read.
-  // Lifting or moving the finger first cancels.
-  var rd = null, RD_PREP = 120, RD_SHOW = 300, RD_HOLD = 1500;
-  // A short tick: vibration where the browser has it; on iOS, which has none, flipping a hidden
-  // switch control gives the system's own tick.
-  function tick() {
-    try {
-      if (navigator.vibrate) { navigator.vibrate(10); return; }
-      var l = document.createElement('label'), i = document.createElement('input');
-      i.type = 'checkbox'; i.setAttribute('switch', ''); l.style.cssText = 'position:fixed;left:-99px;top:0;opacity:0;pointer-events:none';
-      l.appendChild(i); document.body.appendChild(l); l.click(); l.remove();
-    } catch (e) {}
-  }
-  function rdCancel() { if (rd) { clearTimeout(rd.timer); clearTimeout(rd.prep); rd.el.classList.remove('holding', 'fill'); rd = null; } }
-  scroller.addEventListener('touchstart', function (e) {
-    rdCancel();
-    var el = e.touches.length === 1 && e.target && e.target.closest ? e.target.closest('.m-asst') : null;
-    if (!el || !el._text || !window.LoomTalk || !window.LoomTalk.read) return;
-    var d = rd = { el: el, x: e.touches[0].clientX, y: e.touches[0].clientY, armed: false, timer: 0, prep: 0 };
-    d.prep = setTimeout(function () { if (rd === d) window.LoomTalk.prepare(el._text); }, RD_PREP);
-    d.timer = setTimeout(function () {
-      if (rd !== d) return;
-      el.classList.add('holding');
-      requestAnimationFrame(function () { requestAnimationFrame(function () { if (rd === d) el.classList.add('fill'); }); });
-      tick();
-      d.timer = setTimeout(function () {
-        if (rd !== d) return;
-        d.armed = true;
-        window.LoomTalk.read(el._text, el);
-        el.classList.remove('holding', 'fill');
-        tick();
-      }, RD_HOLD - RD_SHOW);
-    }, RD_SHOW);
-  }, { passive: true });
-  scroller.addEventListener('touchmove', function (e) { if (rd && !rd.armed && e.touches[0] && Math.abs(e.touches[0].clientX - rd.x) + Math.abs(e.touches[0].clientY - rd.y) > 10) rdCancel(); }, { passive: true });
-  scroller.addEventListener('touchend', function () { if (rd && rd.armed) window.LoomTalk.unlock(); rdCancel(); }, { passive: true });
-  scroller.addEventListener('touchcancel', rdCancel, { passive: true });
-  scroller.addEventListener('contextmenu', function (e) { if (e.target && e.target.closest && e.target.closest('.m-asst')) e.preventDefault(); });
   function touchEnd() { touching = false; lastScrollAt = Date.now(); scheduleIdle(); }
   scroller.addEventListener('touchend', touchEnd, { passive: true });
   scroller.addEventListener('touchcancel', touchEnd, { passive: true });
@@ -1453,6 +1413,20 @@ function detailScreen(r) {
     });
   }
   function msgKey(m) { return m.role + '\u0001' + (m.src ? m.src.kind + ':' + m.src.label : '') + '\u0001' + m.text; }
+  // The speaker at the bottom right of an agent message: tap to hear it, tap again to stop. The
+  // message keeps its plain touch behaviour, so a hold selects text. unlock() has to run inside the
+  // tap: iOS only lets audio that arrives later play on an element a tap has started.
+  function sayBtn(text) {
+    if (!window.LoomTalk || !window.LoomTalk.read) return null;
+    var b = h('button', { class: 'saybtn', type: 'button', 'aria-label': 'Play message', on: { click: function () {
+      var T = window.LoomTalk;
+      if (b.classList.contains('on')) { T.stopReading(); return; }
+      if (T.current && T.current()) { toast('End the conversation first to play a message'); return; }
+      T.read(text, b); T.unlock();
+    } } }, icon('speaker'), icon('stop'));
+    window.LoomTalk.adopt(text, b); // rebuilt while it is being read
+    return b;
+  }
   function msgEl(m) {
     if (m.role === 'user' && m.src) return h('div', { class: 'm-agent k-' + m.src.kind + (m.src.kind === 'agent' ? ' md' : '') }, h('div', { class: 'm-from', text: m.src.kind === 'agent' ? 'from ' + m.src.label : m.src.label }), m.src.kind === 'agent' ? mdView(m.text) : agentize(m.text));
     if (m.role === 'user') {
@@ -1463,9 +1437,7 @@ function detailScreen(r) {
     if (m.role === 'thinking') return thinkingRow(m.text);
     if (m.role === 'event') return h('div', { class: 'm-event', role: 'separator' }, h('span', { text: m.text }));
     if (m.role === 'tool') return h('div', { class: 'm-tool' }, h('span', { 'aria-hidden': 'true', text: '▸' }), h('span', { text: m.text }));
-    var a = h('div', { class: 'm-asst md' }, mdView(m.text));
-    a._text = m.text; // what a hold reads aloud
-    return a;
+    return h('div', { class: 'm-asst' }, h('div', { class: 'md' }, mdView(m.text)), sayBtn(m.text));
   }
   function paintMsgs(msgs) {
     var keys = msgs.map(msgKey);
@@ -1761,7 +1733,7 @@ function detailScreen(r) {
   var p = poll(function () { if (liveOn || Date.now() - lastLoad >= 2900) load(); }, 1500);
   // Leaving the chat detaches conversation mode (keeps it running, shows the pill) rather than ending
   // it, so the voice follows you around the app. The red End button inside the overlay still closes it.
-  return { stop: function () { alive = false; if (dict) { dict.cancel(); dict = null; } p.stop(); sentQ.forEach(dropSent); sentQ = []; kit.stop(); rdCancel(); if (window.LoomTalk) { window.LoomTalk.stopReading(); window.LoomTalk.minimize(); } } };
+  return { stop: function () { alive = false; if (dict) { dict.cancel(); dict = null; } p.stop(); sentQ.forEach(dropSent); sentQ = []; kit.stop(); if (window.LoomTalk) { window.LoomTalk.stopReading(); window.LoomTalk.minimize(); } } };
 }
 
 // ---- drafts: the card and its sheets, shared by the Outbox tab and a chat's dock -------
@@ -2215,6 +2187,33 @@ function itemsScreen() {
 // ---- push ------------------------------------------------------------------------
 function iosLike() { return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
 function standalone() { return !!(navigator.standalone || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)); }
+// On the iPhone a Home Screen app opens an outside link in a browser sheet inside itself. iOS hands
+// an x-safari-https: address to Safari instead (undocumented, https only). slack.com and github.com
+// links keep the ordinary way: that one can open their apps.
+function safariUrl(href) {
+  var m = /^https:\/\/([^\/?#]+)/i.exec(href);
+  if (!m || /(^|\.)(slack|github)\.com$/i.test(m[1])) return '';
+  return 'x-safari-' + href;
+}
+var lastOut = { url: '', at: 0 };
+document.addEventListener('click', function (e) {
+  var a = e.target && e.target.closest ? e.target.closest('a[target="_blank"]') : null;
+  if (!a) return;
+  var now = Date.now(), url = a.href;
+  // A second tap while the first is still opening would only make a second tab.
+  if (lastOut.url === url && now - lastOut.at < 1500) { e.preventDefault(); return; }
+  lastOut = { url: url, at: now };
+  var out = iosLike() && standalone() ? safariUrl(url) : '';
+  if (!out) return;
+  e.preventDefault();
+  // Loom leaves the screen when the handoff works. Still here after a moment: open it the old way.
+  var timer = setTimeout(function () { done(); if (!document.hidden) window.open(url, '_blank', 'noopener'); }, 900);
+  function done() { clearTimeout(timer); document.removeEventListener('visibilitychange', done); window.removeEventListener('pagehide', done); window.removeEventListener('blur', done); }
+  document.addEventListener('visibilitychange', done);
+  window.addEventListener('pagehide', done);
+  window.addEventListener('blur', done);
+  location.href = out;
+}, true);
 function pushSupported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
 function b64ToBytes(s) {
   var pad = '='.repeat((4 - s.length % 4) % 4);

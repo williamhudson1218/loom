@@ -23,7 +23,7 @@ import { voicePaths, voiceStatus, whisperBin, WHISPER_MODEL, KOKORO_FILES, type 
 //   POST /m/api/voice/transcribe        WAV bytes (10 MB max) -> { text }
 //   GET  /m/api/voice/turn?key=         { working, at_prompt, since_user, last_user, can_reply, live_status, idle_ms, say: [{ i, text }] }
 //   POST /m/api/voice/summary {key, spoken?}  { text, audio: id | null, parts }   (audio is part 0 of text; the phone asks /say for the rest)
-//   POST /m/api/voice/say {text, part}  { audio: id, part, parts }   (hold a message on the phone to hear it, a few sentences at a time)
+//   POST /m/api/voice/say {text, part}  { audio: id, part, parts }   (the speaker button on a message, a few sentences at a time)
 //   GET  /m/api/voice/audio?id=         the audio (device auth, pruned after 15 min)
 
 export const VOICE = {
